@@ -3036,3 +3036,65 @@ to fail with its fix removed; typecheck, lint, build, `check:tsql` and
 
 Consequences: none for responses, business results, audit rows or the
 accepted D16 findings and limitations.
+
+## 2026-11-22 — M13 decision register: organizational users and sign-in (approved, not yet implemented)
+
+Context: M13 replaces the demo personas with the organization's users and
+sign-in ([TASKS.md](../TASKS.md) §5 M13). Its plan was agreed over four
+planning rounds against the repository at `d439a79`, read-only inspection of
+the shared DEV database's catalog (no People row was read), and the
+organization's reference files for its sign-in flow (`getUser.ts`,
+`proxy.ts`, the `/api/user` route, `usersDAL.ts`, `session.ts`,
+`next.config.ts`), which are not in this repository. The M12 register had to
+be reconstructed afterwards because its plan was never written down here, so
+this one is recorded at approval. **This entry is the exception to "an entry
+is added after the decision is implemented", and it is marked as such: every
+row below is approved and none is implemented.** Each slice's own entry will
+record what was actually built and verified, and any departure from a row
+here is a new entry that references this one.
+
+Facts the decisions rest on, verified on DEV unless marked:
+
+- `Events_*` and `dbo.People` are in the same database on DEV. In production
+  they are in different databases on the same SQL Server instance (stated by
+  the user); the production database name is configured by the organization.
+- `People.UserName` is `nvarchar(50)`, nullable, with a non-unique index, so
+  the schema does not guarantee one row per username. `PersonID` is the key;
+  `FirstName`, `LastName` and `IsActive` are `NOT NULL`; `Email` is nullable;
+  there is no job-title column.
+- The organization links its own per-application permission tables to People
+  by `UserName`, without a foreign key.
+- Five foreign keys, the keys of `Events_EventCoHosts` and
+  `Events_EventInvites`, the `(EventId, UserId)` unique key on registrations,
+  and the append-only audit rows all depend on `Events_Users.Id`.
+- A three-part name for People (`[database].[dbo].[People]`) works on DEV
+  as well as the two-part one, and DEV's People and `Events_*` collations
+  match.
+- IIS preserves the `/MFT_Events` application prefix when it forwards a
+  request to Next.js, and sends the authenticated identity in the
+  `Authorization` header on every request, API calls included (both verified
+  by the user in the organization's environment). Next.js cannot be reached
+  except through IIS. The site is served over HTTP for now.
+
+| Id | Decision | Why | Status |
+|---|---|---|---|
+| M13-D1 | **`Events_Users` stays, as a minimal mapping** (the plan's "alternative B"): the UUID key and every foreign key are kept; a nullable `UserName` with a unique index over non-null values is added; the display columns become nullable, keeping their values for the fixtures and staying empty for employees; a row is created on demand, at an employee's first sign-in or first invitation. Nothing from People is copied, so nothing is synchronized. | Replacing the UUID with a People key ("C") needs destructive changes to keys and foreign keys, orphans the fixtures and the audit history, or requires writing to People. A full local copy ("A") duplicates personal data and needs a sync that can go stale. | Approved, not implemented (S1, S3, S4) |
+| M13-D2 | **People is reached through one configured name.** `dbo.People` on DEV; in production a configurable two- or three-part name. The setting is server-only, every part is validated against a strict identifier pattern and bracket-quoted, it is read in one module under `lib/data/`, and only that trusted value is ever placed in SQL text; every value stays a parameter. One connection, no synonym or view (both are refused by `check:tsql`). | Lets the same queries run in both environments by changing one setting, without a second connection and without any object in the organization's database. | Approved, not implemented (S3) |
+| M13-D3 | **`Events_UserRoles`**: `UserName` primary key, a text `Role` limited by a `CHECK` to `member`, `organizer` or `admin`, optional `UpdatedAt` and `UpdatedBy`. No row means `member`; a `member` row means the same. The external permissions application uses `INSERT` and `UPDATE`; `DELETE` is optional. No `IsActive` column, no foreign key, and not touched by `db:reset` or the seed. | A role can be granted before someone first opens the board, People stays the only authority on activity, and the organization's application needs no numeric role ids. | Approved, not implemented (S1, S3) |
+| M13-D4 | **Eligibility is `IsActive = 1` with a non-null `UserName`, nothing more.** No filter on `IsLegacyCopy` or `PersonType`. Sign-in refuses a username that matches more than one People row. | No authoritative definition exists for the other fields; the schema does not enforce one row per username. | Approved, not implemented (S3, S5) |
+| M13-D5 | **The organization's session pattern, hardened.** A cookie holding a JWT signed with HS256 by `jose` (a new, pinned dependency). The signing and verifying code lives in a `server-only` module and is never `"use server"`. Changes from the reference: claim types are validated, the secret must be at least 32 bytes, one setting drives both the token and the cookie lifetime, an `aud` claim, a secret and cookie name of the Events Board's own, and `log` instead of `console`. Fixed one-hour sessions. Claims: `uid` (`Events_Users.Id`), `sub` (the username), `name`, `role`, `iat`, `exp`, `aud`. | A `"use server"` export is a callable endpoint, so in the reference anyone could have a token signed for any user. Fewer claims mean less to go stale and less personal data in a token that is readable over HTTP. The claims let `getCurrentUser()` answer without a database query; staleness of role and activity up to an hour was accepted. | Approved, not implemented (S2) |
+| M13-D6 | **The IIS identity is compared with the token's `sub` on every request.** One server-side helper reads and normalizes the header (strip `Bearer `, trim, strip the configured domain prefix, check the username pattern, compare case-insensitively). In production a missing or malformed header is refused (a page goes to `/unauthorized`, an API answers `401 identity_unavailable`), and a header that names someone else is treated as an expired session. `proxy.ts` only assigns the request id and redirects a page request that has no session cookie; it is not an authorization boundary, and all verification is server code. | Over HTTP a cookie can be copied; the copy is useless to anyone who signs in to IIS as themselves. Rejecting a missing header keeps that boundary from silently disappearing if the infrastructure changes. | Approved, not implemented (S2, S3) |
+| M13-D7 | **Sessions start at a `/api/user` Route Handler**, as in the organization's flow: read the identity, one directory read (People with the role and the mapping row), create the mapping row if missing, sign the token and verify it straight away, set the cookie (`HttpOnly`, `SameSite=Lax`, path the application's base path, `Secure` only when the configured application URL is `https`), redirect to a checked path inside the application. Not audited, like the persona routes (M12 D13). | The redirect pattern is what the organization runs; a self-check of the new token stops a misconfigured secret from becoming a redirect loop; `Secure` following the configured URL makes HTTPS a configuration change. | Approved, not implemented (S2, S3) |
+| M13-D8 | **An expired session on an API call** is answered `401 session_expired`, before anything is written; `fetchJson` then reloads the page and the person repeats the action. APIs never redirect, and nothing is replayed. | A replay is only safe if every refusal is guaranteed to precede every write; a reload is simple and also refreshes a page that has been open for an hour. | Approved, not implemented (S2) |
+| M13-D9 | **Personas stay, for development only** (the plan's "option A"). Under `next dev` the switcher signs a token through the same code, carrying `dev: true`; a production build returns 404 from the persona route, renders no switcher, ignores the organization's `USER_NAME` fallback, and refuses any token carrying `dev: true`. Under `next dev` only, a missing IIS header is accepted. | Keeps one token, one verifier and one permission path, and the persona walkthrough [CLAUDE.md](../CLAUDE.md) asks for. | Approved, not implemented (S2) |
+| M13-D10 | **Hosting uses Next.js `basePath: "/MFT_Events"`**, from a build-time setting that is empty for local development, because IIS preserves the prefix. The `/events` route stays. Next.js adds the prefix to its own links, redirects and navigation; `fetchJson`, absolute URLs (built from the configured application URL, never from the request), the cookie path, share links and email links add it explicitly, in one place each, so nothing is prefixed twice. No `assetPrefix`-only setup and no change to IIS rewrite rules. | The reference application's `next.config.ts` uses `assetPrefix` alone, which suits a proxy that removes the prefix; IIS here keeps it, so `basePath` is the setting Next.js documents for a sub-path. `basePath` is fixed at build time, so each environment is built with its own value. | Approved, not implemented (S6) |
+| M13-D11 | **One People search endpoint with an explicit purpose**, `GET /api/events/[id]/people?q=…&purpose=invite\|share`, open only to someone who may manage the event, returning at most five `{ name, username or user id }` and never an email. `invite` leaves out whoever `getInvitationAvailability()` refuses — people already invited and people who already manage the event. `share` does **not** leave out people already invited; whoever the share action would refuse (yourself, someone who cannot see the event) is not offered. The final route shape is checked against the repository's conventions in S5. | A host must still be able to email someone they invited yesterday. Using the same `lib/permissions.ts` rules for the offer and for the action keeps the picker from offering what the server then refuses, and the server-side checks stay the authority. | Approved, not implemented (S5) |
+| M13-D12 | **Inviting and sharing accept an employee by username** as well as a known user by id. Inviting creates the mapping row if needed and runs the existing rules; sharing creates no row and keeps every existing check (not yourself, can see the event, plausible address; inactive recipients refused). An invitation grants no role. | Lets a host reach an employee who has never opened the board without storing anything for a one-off email. | Approved, not implemented (S5) |
+| M13-D13 | **`AllowEmails` is not read in M13.** The existing email rule has no consent concept, and the field's meaning is undocumented; it is an open business question to settle with People's owner before production. | Avoids inventing a rule — in either direction — from an undocumented field. | Approved; question open |
+| M13-D14 | **No job title for employees**; the fixtures keep theirs. **Inactive employees keep their registrations**, `going` ones still count, hosts remove them with the existing controls, and nothing cleans them up automatically. | People has no title column; deleting or ignoring history would change capacity and audit meaning. | Approved, not implemented (S4) |
+| M13-D15 | **Route Handlers remain the default**; Server Actions are allowed where a concrete need justifies one. M13 needs none. Token, session and data-access helpers are never Server Actions. | Every M13 endpoint either needs `withErrorHandling` (request id, logging, audit) or is a redirect, which the organization also writes as a Route Handler. See [CLAUDE.md](../CLAUDE.md) "API routes". | Approved; the convention change is made in S0 |
+| M13-D16 | **Database safety.** Migration 0005 is additive and is applied to shared DEV only with separate approval; test data on DEV is scoped and approved per slice; People and every organization-owned object stay untouched; the runtime login needs only `SELECT` on People. | DEV is shared with other developers and holds the organization's data. | Approved |
+
+Consequences: nothing changes in the application until S1. The slice plan,
+its approval boundaries and the checks that only the organization's
+environment can answer are in [s_status.md](s_status.md).

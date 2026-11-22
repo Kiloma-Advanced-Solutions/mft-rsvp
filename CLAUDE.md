@@ -61,8 +61,13 @@ wrong is thrown as an `ApiError`; success returns a plain object. Client code
 calls `fetchJson` from `lib/api.ts`, which unwraps the payload and throws the
 server's message on failure.
 
-Route handlers, not Server Actions — that is the convention here, so the
-authorisation boundary is a single obvious layer.
+Route handlers are the default, so the authorisation boundary is a single
+obvious layer and every action gets the request id, logging and audit of
+`withErrorHandling`. A Server Action is allowed only where a concrete need
+justifies one, and it checks identity and permissions exactly as a handler
+does. Never put `"use server"` on a module of helpers — session and token
+code, `lib/db.ts` or `lib/data/` — because every export of such a module
+becomes an endpoint anyone can call.
 
 ## Logging and audit
 

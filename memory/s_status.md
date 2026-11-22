@@ -5,29 +5,56 @@ progresses — it is current state, not a changelog.
 
 ## Active milestone
 
-**M12, application logging and the audit log — implemented, not yet merged**,
-on `yardenah/m12-logging-observability`, as one PR into
-`yardenah/events-board` built in six slices. S1 (`8162ba9`: the application
-log, the request context and request ids), S2 (`8bdbb01`: logging
-application errors and system failures), S3 (`8aa437e`: the audit table and
-its writer), S4 (`1b297e2`: auditing the 14 API actions), S5 (`0a82b83`:
-auditing the three page views) are committed; S6 is the documentation.
-Migration 0004 is applied to the shared DEV database. Three separate things:
+**M13, organizational users and sign-in — planned and approved; S1–S7 not started.**
+On `yardenah/m13-organizational-auth`, created from `yardenah/events-board`
+at `d439a79`. S0 is documentation only — the M13 requirements, the
+decision register and this plan; nothing in the application has changed, and
+no implementation slice has started. The requirements
+are in [TASKS.md](../TASKS.md) §5 M13, the approved decisions in the M13
+register in [dec_log.md](dec_log.md) (2026-11-22, every row "not
+implemented"). Until S2 lands, the product still runs on personas, as
+described below.
 
-- **Functional verification** on DEV is done for S4 (refusals and success
-  paths for all 14 operations, fault injection, a reduced race test) and S5
-  (session 1).
-- **Formal performance acceptance (D16) is not achieved.** S4 fails the p50
-  criterion at concurrency 5 and its 20-concurrent verification was not
-  completed; S5's exploratory page benchmark left a p95 warning on the board,
-  with its p50 not conclusively within the limit, and the rerun and any
-  further benchmark are deferred. None of these passed.
-- **These findings do not block the merge**: you accepted them as known
-  risks and waived D16's merge gate for them only (2026-11-17, see
-  [dec_log.md](dec_log.md)). M12 is still not declared ready to merge -- see
-  "Blockers".
+Slices, each finished with the command chain in [CLAUDE.md](../CLAUDE.md)
+before the next starts, and each started only on explicit approval:
 
-The decision register for M12 is in [dec_log.md](dec_log.md) (2026-11-17).
+| Slice | Scope | Verified locally | Needs your approval or the organization's environment |
+| --- | --- | --- | --- |
+| S0 | Documentation: this file, [TASKS.md](../TASKS.md) M13, the M13 register, the Server Actions convention in [CLAUDE.md](../CLAUDE.md) and [a_system.md](a_system.md) | Review | Your review |
+| S1 | Migration 0005, additive: `Events_Users.UserName` and nullable display columns; `Events_UserRoles` | `check:tsql`, script review | Applying it to shared DEV |
+| S2 | Session core: `jose`, the server-only token module, cookie and identity helpers, `getCurrentUser()` from the token, the `proxy.ts` redirect, `/unauthorized` and `/server-error`, development personas on the same token, `401 session_expired` and the reload in `fetchJson`, a new `check:auth` self-test | `check:auth`; click-through as all five personas | — |
+| S3 | Sign-in: `/api/user`, the configured People name, creating the mapping row, auth logging, a `db:check` probe of People | Production build on DEV with a simulated IIS header | Which DEV usernames to test with; any test role rows |
+| S4 | Reading users: joined to People and the role table, only the users a page needs, no title for employees | Persona click-through; nothing leaks | — |
+| S5 | People search with `purpose=invite` and `purpose=share`, inviting and sharing by username, the pickers | Host and non-host; at most five results; invited people still offered for sharing; inactive and no-email cases | — |
+| S6 | Hosting: `basePath: "/MFT_Events"` from a build-time setting, the `fetchJson` prefix, absolute URLs from the configured application URL, the cookie path, share and email links with the prefix | Production build with the prefix set; click-through | — |
+| S7 | Architecture and environment documentation; the deployment checklist | — | Running the checklist |
+
+Checks only the organization's environment can answer. None of them blocks
+local work; all of them come before production:
+
+- IIS **replaces** the `Authorization` header with the authenticated identity
+  rather than passing on a value the browser sent, on POST requests too: a
+  request through IIS carrying someone else's name must still act as the
+  signed-in person.
+- The production People name, a `SELECT`-only grant on it for the
+  application's login, and whether the People and Events databases share a
+  collation (a mismatch breaks the joins between them).
+- The production domain prefix and username pattern.
+- `X-Request-Id` still reaches the browser through IIS; one session secret
+  shared by every PM2 instance; `NODE_ENV=production`; the build-time
+  `/MFT_Events` prefix.
+- End to end: a real sign-in, expiry and reload after an hour, a role granted
+  and revoked by the permissions application, a deactivated employee refused
+  at the next session, an invitation to someone who has never opened the
+  board.
+- What `AllowEmails` means — a business question for People's owner, not a
+  technical check.
+
+**M12, application logging and the audit log — merged** (PR #56, merge
+commit `d439a79`, 2026-11-17). The D16 performance findings and the
+unverified flush of an in-flight audit write on a graceful stop were accepted
+as known risks, not passed. The decision register for M12 is in
+[dec_log.md](dec_log.md) (2026-11-17).
 
 **C6, host participation — merged** (PR #54). The last of the pre-M11
 stabilization branches. Hosts — the organizer and each co-host — take part in
@@ -77,7 +104,7 @@ shareable event links and email sharing (PR #38). The UI is also
 localized to Hebrew and RTL (PR #25), which changed presentation only; what it
 fixed in place is in [a_system.md](a_system.md).
 
-M12 is
+M13 is
 specified in [TASKS.md](../TASKS.md) §5. The
 rest of the original stretch list — the calendar view first, then the waitlist,
 search, "my events", optimistic UI and a theme toggle — is unstarted.
@@ -555,24 +582,13 @@ names, or as the default persona if it names none — see
 
 ## Blockers
 
-**No D16 performance finding blocks the merge.** The open findings -- S4's
-concurrency-5 p50 failure and incomplete 20-concurrent verification, S5's
-board p95 warning and inconclusive p50, the missing formal performance
-acceptance and the deferred benchmarks -- are accepted as known risks, not
-passed (2026-11-17, see [dec_log.md](dec_log.md)). So is the unverified
-flush of an in-flight audit write on a graceful stop.
+**None for M13's local work.** Every slice still needs your approval to start,
+and S1's migration needs a separate approval before it is applied to shared
+DEV. The checks that only the organization's environment can answer are
+listed under "Active milestone"; they come before production, not before the
+slices.
 
-**M12 is not yet declared ready to merge.** The two [TASKS.md](../TASKS.md)
-§7 points are settled -- every unused export M12 added was removed (seven
-S1 types, then ten more found in the pre-PR review), and all five personas,
-Sara (admin) included, have acted on DEV with M12's code (2026-11-17, see
-[dec_log.md](dec_log.md)). The pre-PR review's other two findings -- the
-server host behind `tcp:` or `\instance` reaching the log, and connect
-failures logged as possibly written -- are fixed (same date). Still to do before the PR is
-merged: the command chain in [CLAUDE.md](../CLAUDE.md) on the commit that is
-merged, and the PR description ([TASKS.md](../TASKS.md) §8).
-
-Before production, not before the merge: PM2's settings, `kill_timeout`
+Before production, carried over from M12: PM2's settings, `kill_timeout`
 among them, must be checked ([u_environment.md](u_environment.md) "Logs and
 the audit table in operation").
 
@@ -590,9 +606,7 @@ Verification requirements and their sources are in
 
 ---
 
-Last updated: 2026-11-17 — M12 S1–S6 on
-`yardenah/m12-logging-observability`, not merged. Functional DEV verification
-done; formal D16 performance acceptance not achieved, its findings accepted
-as known risks so they no longer block the merge; the final checks and the PR
-description still to do (see "Blockers"). M11 complete (PRs #46 and #48–#53); C6
+Last updated: 2026-11-22 — M13 planned and approved; S0 (documentation)
+on `yardenah/m13-organizational-auth`; S1–S7 not started.
+M12 merged (PR #56, `d439a79`); M11 complete (PRs #46 and #48–#53); C6
 (host participation) merged (PR #54).

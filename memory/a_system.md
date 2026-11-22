@@ -282,10 +282,11 @@ runs. That is an accepted residual risk, recorded in
 
 ### API layer — `app/api/`
 
-Route handlers, not Server Actions, so the authorisation boundary is one obvious
-layer. Every handler is wrapped in `withErrorHandling`, reads bodies with
-`readJson`, throws `ApiError` for anything the caller got wrong, and returns a
-plain object on success. Client code always goes through `fetchJson`, which
+Route handlers — the default in [CLAUDE.md](../CLAUDE.md), and so far the
+only kind — so the authorisation boundary is one obvious layer. Every
+handler is wrapped in `withErrorHandling`, reads bodies with `readJson`,
+throws `ApiError` for anything the caller got wrong, and returns a plain
+object on success. Client code always goes through `fetchJson`, which
 unwraps the payload and throws the server's message — as a `RequestError`,
 an ordinary `Error` that also carries the HTTP status, for the caller that has
 to tell a stale page (4xx) from a failed service behind the route (5xx).
