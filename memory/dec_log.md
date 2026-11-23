@@ -3098,3 +3098,50 @@ Facts the decisions rest on, verified on DEV unless marked:
 Consequences: nothing changes in the application until S1. The slice plan,
 its approval boundaries and the checks that only the organization's
 environment can answer are in [s_status.md](s_status.md).
+
+## 2026-11-23 — M13 S1: migration 0005 applied to shared DEV (M13-D1, D3, D16)
+
+Context: S1 implemented `migrations/0005_add_user_name_and_user_roles.sql`
+(commit `c314a88`) as M13-D1 and M13-D3 describe. M13-D16 required a separate,
+explicit approval before applying it to the shared DEV database, after a
+read-only preflight and with the other developers notified.
+
+Decision: applied once, on 2026-11-23 at 07:52:32 UTC (history `AppliedAt`
+07:52:32.879), from `yardenah/m13-organizational-auth` at `c314a88`, with the
+migration file unchanged since that commit. The target was identified before
+anything ran: Azure SQL (engine edition 5), database `AccessPoint`, default
+collation `SQL_Latin1_General_CP1_CI_AS`. Immediately before: 0005 the only
+pending migration, no locks or DDL on `Events_*` objects, the migration's own
+precondition satisfied (all six display columns with their 0001 type, length
+and the database default collation), every fixture row already valid under
+the new constraints, and only the two expected CHECK constraints depending on
+the altered columns. The runner exited 0 after 16 batches. Nothing was seeded,
+reset or retried, and no test row was inserted.
+
+Verified afterwards with read-only catalog queries against a snapshot taken
+before: migrations 0001–0005 applied, none pending, 0005 recorded once.
+`Events_Users.UserName` is `nvarchar(50) NULL`; the six display columns are
+nullable with their original types, lengths and collation;
+`IX_Events_Users_UserName` is unique and filtered to non-null values; all six
+CHECK constraints (Role, Accent, UserName and LocalComplete on `Events_Users`,
+Role and UserName on `Events_UserRoles`) are enabled and trusted;
+`dbo.Events_UserRoles` has its clustered primary key on `UserName`, the
+approved four columns and zero rows. Unchanged: every row count, the fixture
+ids and values (compared by hash), the five foreign keys to `Events_Users`,
+the other `Events_*` constraints and indexes, People's catalog metadata (no
+People row was read) and every object outside the `Events_*` tables
+(compared by hash). Only `Events_UserRoles` was added as a table.
+
+Consequences: S1 is complete and marked Done on Monday.com; S2 has not
+started. Migration 0005 has **not** been applied to production. Success on
+Azure SQL does not prove it runs on SQL Server 2008 R2: before production the
+feature floor and the driver, TLS and TDS connection must be verified there,
+the precondition must pass on the production database, the Events database's
+default collation must be compared with People's (its case sensitivity decides
+whether usernames that differ only in case match), and the grants are needed
+(`SELECT` on People for the runtime login; `INSERT` and `UPDATE` on
+`Events_UserRoles` for the permissions application). Any extra index, view or
+user-created statistic on the six columns there would make the migration fail and roll
+back. On DEV, code from before M13 still assumes the display columns are never
+NULL, so the other developers are told before S3 inserts the first
+organizational row.

@@ -5,11 +5,13 @@ progresses — it is current state, not a changelog.
 
 ## Active milestone
 
-**M13, organizational users and sign-in — planned and approved; S1–S7 not started.**
+**M13, organizational users and sign-in — S0 and S1 done; S2–S7 not started.**
 On `yardenah/m13-organizational-auth`, created from `yardenah/events-board`
-at `d439a79`. S0 is documentation only — the M13 requirements, the
-decision register and this plan; nothing in the application has changed, and
-no implementation slice has started. The requirements
+at `d439a79`. S0 (`552d283`) is documentation only — the M13 requirements,
+the decision register and this plan. S1 (`c314a88`) is migration 0005, applied
+to shared DEV on 2026-11-23 and verified there; it is **not** applied to
+production (see [dec_log.md](dec_log.md), 2026-11-23). No application code has
+changed yet, and S2 waits for your approval. The requirements
 are in [TASKS.md](../TASKS.md) §5 M13, the approved decisions in the M13
 register in [dec_log.md](dec_log.md) (2026-11-22, every row "not
 implemented"). Until S2 lands, the product still runs on personas, as
@@ -21,7 +23,7 @@ before the next starts, and each started only on explicit approval:
 | Slice | Scope | Verified locally | Needs your approval or the organization's environment |
 | --- | --- | --- | --- |
 | S0 | Documentation: this file, [TASKS.md](../TASKS.md) M13, the M13 register, the Server Actions convention in [CLAUDE.md](../CLAUDE.md) and [a_system.md](a_system.md) | Review | Your review |
-| S1 | Migration 0005, additive: `Events_Users.UserName` and nullable display columns; `Events_UserRoles` | `check:tsql`, script review | Applying it to shared DEV |
+| S1 | Migration 0005, additive: `Events_Users.UserName` and nullable display columns; `Events_UserRoles` | `check:tsql`, script review; applied to shared DEV 2026-11-23 and verified | Applying it to production (SQL Server 2008 R2), after the checks below |
 | S2 | Session core: `jose`, the server-only token module, cookie and identity helpers, `getCurrentUser()` from the token, the `proxy.ts` redirect, `/unauthorized` and `/server-error`, development personas on the same token, `401 session_expired` and the reload in `fetchJson`, a new `check:auth` self-test | `check:auth`; click-through as all five personas | — |
 | S3 | Sign-in: `/api/user`, the configured People name, creating the mapping row, auth logging, a `db:check` probe of People | Production build on DEV with a simulated IIS header | Which DEV usernames to test with; any test role rows |
 | S4 | Reading users: joined to People and the role table, only the users a page needs, no title for employees | Persona click-through; nothing leaks | — |
@@ -39,6 +41,10 @@ local work; all of them come before production:
 - The production People name, a `SELECT`-only grant on it for the
   application's login, and whether the People and Events databases share a
   collation (a mismatch breaks the joins between them).
+- Migration 0005 on SQL Server 2008 R2: its precondition passes on the
+  production database, the driver, TLS and TDS connection works, and the
+  permissions application has `INSERT` and `UPDATE` on `Events_UserRoles`.
+  Applying it on Azure SQL DEV proves none of these.
 - The production domain prefix and username pattern.
 - `X-Request-Id` still reaches the browser through IIS; one session secret
   shared by every PM2 instance; `NODE_ENV=production`; the build-time
@@ -582,11 +588,12 @@ names, or as the default persona if it names none — see
 
 ## Blockers
 
-**None for M13's local work.** Every slice still needs your approval to start,
-and S1's migration needs a separate approval before it is applied to shared
-DEV. The checks that only the organization's environment can answer are
-listed under "Active milestone"; they come before production, not before the
-slices.
+**None for M13's local work.** Every slice still needs your approval to start.
+Migration 0005 is applied to shared DEV; on DEV, code from before M13 assumes
+the display columns are never NULL, so the other developers are told before
+S3 inserts the first organizational row. The checks that only the
+organization's environment can answer are listed under "Active milestone";
+they come before production, not before the slices.
 
 Before production, carried over from M12: PM2's settings, `kill_timeout`
 among them, must be checked ([u_environment.md](u_environment.md) "Logs and
@@ -606,7 +613,8 @@ Verification requirements and their sources are in
 
 ---
 
-Last updated: 2026-11-22 — M13 planned and approved; S0 (documentation)
-on `yardenah/m13-organizational-auth`; S1–S7 not started.
+Last updated: 2026-11-23 — M13 S0 and S1 done on
+`yardenah/m13-organizational-auth`; migration 0005 applied to shared DEV, not
+to production; S2–S7 not started.
 M12 merged (PR #56, `d439a79`); M11 complete (PRs #46 and #48–#53); C6
 (host participation) merged (PR #54).

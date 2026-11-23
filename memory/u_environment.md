@@ -105,6 +105,19 @@ application's `dbo.AuditLogs` (plural), which is unrelated. Run the runner with
 `node` directly: `npm run db:migrate --status` without the `--` lets npm
 swallow the flag and **applies** migrations instead.
 
+**Migration `0005` (M13 S1)** adds `dbo.Events_Users.UserName nvarchar(50)
+NULL` with a filtered unique index, makes the six display columns nullable
+(types, lengths and collation unchanged), adds the UserName and
+LocalComplete CHECK constraints, and creates `dbo.Events_UserRoles`. It was
+applied to the shared Azure SQL DEV database (`AccessPoint`) on 2026-11-23 at
+07:52:32 UTC, from the M13 branch at `c314a88`, with explicit approval and
+after the other developers were notified, by the same single runner command
+(exit 0, 16 batches): five migrations applied, none pending, the role table
+empty, and existing rows, foreign keys and every object outside the `Events_*`
+tables unchanged. It is **not** applied to production, and running on Azure
+SQL does not show it runs on SQL Server 2008 R2. The checks and the
+production prerequisites are in [dec_log.md](dec_log.md) (2026-11-23).
+
 `npm run db:check` reports the target's isolation flavour. On Azure SQL DEV it
 reports `READ_COMMITTED_SNAPSHOT` on; C5 additionally observed that optimized
 locking is on there (`DATABASEPROPERTYEX(DB_NAME(), 'IsOptimizedLockingOn')`),
