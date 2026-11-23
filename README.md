@@ -128,6 +128,14 @@ page view or action, kept indefinitely and only ever appended to. No reset
 clears it, and the application has no screen for it — it is read with SQL.
 What it records and why: [memory/a_system.md](memory/a_system.md) "Audit log".
 
+Migration `0005` (M13) prepares the schema for the organization's users:
+`dbo.Events_Users` gains a `UserName` that links a row to the organization's
+People directory, its display columns become optional for those rows, and
+`dbo.Events_UserRoles` holds the roles the organization's permissions
+application grants. Existing rows, ids and relationships are unchanged, and
+no reset clears the role table. Why: the M13 register in
+[memory/dec_log.md](memory/dec_log.md) (2026-11-22).
+
 ### Putting the fixtures back
 
 ```bash
