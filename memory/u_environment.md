@@ -11,11 +11,22 @@ The dev server is launched from the `events-board` configuration in
 Installation and the plain-terminal equivalent are in [README.md](../README.md).
 
 Starting the process is not the same as serving a page. The pool opens on first
-use, so the dev server starts with no database at all. But every page sits
+use, so the dev server starts with no database at all. But every board page sits
 inside the app frame, `AppShell`, which resolves the current or default persona
-from the database — so no framed page serves successfully until the connection
+from the database — so no board page serves successfully until the connection
 string is configured, the schema has been migrated and the fixtures have been
-seeded. Seeding is not optional in practice: the application has no way to
+seeded. Since M13 S2 it also needs `EVENTS_SESSION_SECRET` in the untracked
+local env file, under `next dev` too: without a valid one a board page goes to
+`/server-error` and an API call answers 500 (in a production build a page
+request with no cookie reaches `/unauthorized` first) ([.env.example](../.env.example)
+says how to generate one; never copy a real value anywhere else).
+
+**Worktrees.** `next dev` reads `.env.local` from the folder it runs in, and a
+worktree under `.claude/worktrees/` has none of its own. The M13 worktree uses a
+symbolic link named `.env.local` pointing at the main checkout's file, so there
+is one copy of the secret and the connection string; the `.env*` rule in
+`.gitignore` covers the link too. A dev server started from a worktree with
+neither has no database and no session secret. Seeding is not optional in practice: the application has no way to
 create a user, and the default persona exists only because the fixtures supply
 it. A framework error page rendering is not the app working. The sequence is in
 [README.md](../README.md) "The database".
@@ -199,13 +210,33 @@ through the organization's real mail service has not been verified — see
 
 ## Persona-based development
 
-There is no authentication, and that is deliberate: the exercise is about
-authorisation, not login screens. You "sign in" by picking a persona from the
-switcher at the top of the navigation rail — the avatar in the top bar on a
-narrow screen — which writes the `eb_persona` cookie that the server
-reads on every request. `getCurrentUser()` in
-[lib/session.ts](../lib/session.ts) resolves it, falls back to a default persona
-when the cookie is missing, and never returns null.
+Under `next dev` you "sign in" by picking a persona from the switcher at the top
+of the navigation rail — the avatar in the top bar on a narrow screen. Since
+M13 S2 a choice asks `/api/session` for a **signed one-hour session** for that
+fixture (the `eb_session` cookie, HttpOnly, so it cannot be read or edited in
+the browser); the old `eb_persona` cookie is ignored and deleted.
+`getCurrentUser()` in [lib/session.ts](../lib/session.ts) verifies the session
+on every request. How it works, and what a production build does instead:
+[a_system.md](a_system.md) "Sessions and sign-in".
+
+What to expect while working:
+
+- **No session cookie** — a fresh browser, or one whose session ran out (the
+  browser drops the cookie after its hour) — is the default persona, Maya,
+  marked as a fallback in the audit row. Running out and landing on Maya is
+  accepted, temporary development behaviour (M13-D-S2-5).
+- **A cookie that is present but refused** — tampered with, signed with another
+  secret, or naming someone whose row is gone — is never Maya: a page goes to
+  `/unauthorized`, which offers the five personas to continue, and an API call
+  answers 401. An action pressed on a page whose session is refused this way
+  reloads the page instead of showing an error; repeat it after choosing a
+  persona. (After natural expiry there is no cookie to refuse, so the action
+  simply runs as Maya — the bullet above.)
+- **Changing `EVENTS_SESSION_SECRET`** ends every session signed with the old
+  value.
+- Personas exist only under `next dev`: in a production build (`next start`)
+  there is no switcher, `/api/session` answers 404, and with no organizational
+  sign-in until S3 nobody can be signed in.
 
 **Why this matters for every task:** switching persona is how visibility and
 permission rules get verified. An invite-only event must vanish entirely for

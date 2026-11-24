@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Geist_Mono, Rubik } from "next/font/google";
 
-import { AppShell } from "@/components/layout/AppShell";
 import { ToastProvider } from "@/components/ui";
 import { APP_LABELS } from "@/lib/labels";
 
@@ -55,11 +54,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         {/*
           ToastProvider is a Client Component, but `children` is rendered on the
           server and handed to it as a prop — so wrapping the whole app here
-          does not turn any page into a client component.
+          does not turn any page into a client component. The board's frame,
+          AppShell, is in app/(board)/layout.tsx: it needs a session, and the
+          pages that render without one must not sit inside it.
         */}
-        <ToastProvider>
-          <AppShell>{children}</AppShell>
-        </ToastProvider>
+        <ToastProvider>{children}</ToastProvider>
       </body>
     </html>
   );

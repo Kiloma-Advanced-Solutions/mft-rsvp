@@ -2,10 +2,12 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { Icon } from "@/components/ui";
+import { isDevelopment } from "@/lib/auth/routes";
 import { APP_LABELS, MANAGE_LABELS } from "@/lib/labels";
 import { canCreateEvent } from "@/lib/permissions";
 import { getCurrentUser, listPersonas } from "@/lib/session";
 
+import { CurrentUser } from "./CurrentUser";
 import { PersonaSwitcher } from "./PersonaSwitcher";
 import { RailLink } from "./RailLink";
 import styles from "./AppShell.module.css";
@@ -22,6 +24,11 @@ import styles from "./AppShell.module.css";
  * It is a Server Component so it can read the session and the user list
  * directly, and ask the shared permission rule who may create. Only the
  * persona switcher and the current-page marker cross into the client.
+ *
+ * The persona switcher exists only on a development server (M13-D9);
+ * anywhere else the same place shows who is signed in, with nothing to
+ * switch. It is rendered by `app/(board)/layout.tsx`, so the pages that need
+ * no session never pass through it.
  */
 export async function AppShell({ children }: { children: ReactNode }) {
   const [currentUser, users] = await Promise.all([
@@ -38,7 +45,11 @@ export async function AppShell({ children }: { children: ReactNode }) {
           {APP_LABELS.brand}
         </Link>
 
-        <PersonaSwitcher currentUser={currentUser} users={users} />
+        {isDevelopment() ? (
+          <PersonaSwitcher currentUser={currentUser} users={users} />
+        ) : (
+          <CurrentUser user={currentUser} />
+        )}
 
         <span className={styles.railDivider} aria-hidden />
 

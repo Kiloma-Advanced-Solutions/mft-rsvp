@@ -42,9 +42,15 @@ in [a_system.md](a_system.md).
   away their sight of the event and nothing else: whatever registration they
   hold keeps its status, and a `going` place keeps its seat. Not the same as
   removing an attendee, which takes back the place and leaves the invitation.
-- **persona** — the stand-in for authentication. You "sign in" by picking one from
-  the switcher, which sets a cookie; switching persona is how visibility rules get
-  verified.
+- **persona** — one of the five development fixtures you can act as under
+  `next dev`. Picking one from the switcher issues a signed session for it;
+  switching persona is how visibility rules get verified. Personas do not exist
+  in a production build (M13 S2).
+- **session** — the signed one-hour token in the `eb_session` cookie that says
+  who is making a request, verified on every request by `getCurrentUser()`.
+  A missing or refused session is a `401` on the API and a redirect to
+  `/unauthorized` on a page — except a missing one under `next dev`, which is
+  the default persona. See [a_system.md](a_system.md) "Sessions and sign-in".
 
 → [lib/types.ts](../lib/types.ts) for `UserRole` and `User`; [TASKS.md](../TASKS.md) §3
 for the five seeded personas and what each is useful for.

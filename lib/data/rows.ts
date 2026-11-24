@@ -103,10 +103,9 @@ const UUID =
  * answer "no such thing" would throw instead:
  *
  *   - `/events/garbage` would turn a 404 into a 500;
- *   - and worse, `getCurrentUser()` passes the `eb_persona` cookie straight to
- *     `db.users.get()`, so one stale or hand-edited cookie would take down
- *     every page in the application rather than falling back to the default
- *     persona.
+ *   - and worse, a user id that reached `db.users.get()` from outside -- the
+ *     persona cookie did, before M13 -- would take down every page in the
+ *     application rather than answering "no such user".
  *
  * Callers use it to return `null` early, which is exactly what the in-memory
  * store did when its `find` matched nothing.

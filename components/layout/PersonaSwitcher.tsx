@@ -16,7 +16,9 @@ import type { User } from "@/lib/types";
 import styles from "./PersonaSwitcher.module.css";
 
 /**
- * Stands in for authentication.
+ * Development personas (M13-D9). Rendered by `AppShell` only on a development
+ * server; a choice asks `/api/session` for a signed one-hour session as that
+ * fixture, the same kind of session a real sign-in will produce.
  *
  * Pick a persona and the whole app re-renders as that person — which is how you
  * check that an invite-only event really is invisible to someone who was not

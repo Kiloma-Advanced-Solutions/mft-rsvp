@@ -1303,11 +1303,11 @@ export const APP_LABELS = {
   mainNavigation: "ניווט ראשי",
 };
 
-/** The persona switcher, which stands in for signing in. */
+/** The persona switcher: development servers only (M13-D9). */
 export const PERSONA_LABELS = {
   menuLabel: "צפייה בלוח בתור:",
   footnote:
-    "אין התחברות בפרויקט הזה. החלפת פרסונה מגדירה עוגייה שהשרת קורא בכל בקשה.",
+    "פרסונות קיימות רק בסביבת הפיתוח. בחירה בפרסונה פותחת התחברות חתומה לשעה אחת.",
   switchFailed: "לא הצלחנו להחליף פרסונה",
 };
 
@@ -1363,6 +1363,33 @@ export const NOT_FOUND_LABELS = {
   back: "חזרה ללוח",
 };
 
+/**
+ * `/unauthorized`: the board could not tell who is asking (M13-D6). One
+ * text per `reason`, and a generic one for a link with no known reason.
+ */
+export const UNAUTHORIZED_LABELS = {
+  documentTitle: "נדרשת התחברות",
+  sessionExpiredTitle: "ההתחברות אינה בתוקף",
+  sessionExpiredDescription: "ההתחברות הסתיימה או שאינה תקינה, ולכן לא ניתן להציג את הלוח.",
+  identityUnavailableTitle: "לא ניתן לזהות את המשתמש",
+  identityUnavailableDescription:
+    "השרת לא קיבל את זהות המשתמש המחובר לרשת הארגונית. אם הבעיה נמשכת, יש לפנות לתמיכה.",
+  genericTitle: "נדרשת התחברות",
+  genericDescription: "לא ניתן לזהות את המשתמש המחובר.",
+  retry: "חזרה ללוח",
+  /** Development only: choosing a persona starts a new session. */
+  choosePersona: "בחירת פרסונה להמשך:",
+  personaFailed: "לא הצלחנו לפתוח התחברות לפרסונה הזו",
+};
+
+/** `/server-error`: the board cannot run, through nobody's fault but the server's. */
+export const SERVER_ERROR_LABELS = {
+  documentTitle: "שגיאת שרת",
+  title: "השירות אינו זמין כרגע",
+  description: "אירעה תקלה בהגדרות השרת. יש לנסות שוב מאוחר יותר.",
+  retry: "ניסיון חוזר",
+};
+
 /* ------------------------------------------------------- generic refusals */
 
 /**
@@ -1381,6 +1408,10 @@ export const API_ERRORS = {
   internal: "משהו השתבש.",
   invalidJson: "גוף הבקשה חייב להיות JSON תקין.",
   missingUserId: "חסר `userId`.",
+  /** 401 `session_expired`: the session is missing, expired or not this person's. */
+  sessionExpired: "ההתחברות אינה בתוקף עוד. יש לטעון את הדף מחדש.",
+  /** 401 `identity_unavailable`: the server could not tell who is signed in. */
+  identityUnavailable: "לא ניתן לזהות את המשתמש המחובר.",
 };
 
 /** "בקשה נכשלה עם סטטוס 500." — when the server sent no message of its own. */

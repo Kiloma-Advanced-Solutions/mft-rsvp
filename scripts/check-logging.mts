@@ -228,14 +228,14 @@ function parse(line: Line | undefined): Record<string, unknown> | undefined {
     email: "someone@example.com",
     name: "Synthetic Person",
     body: { message: "private" },
-    headers: { cookie: "eb_persona=x" },
+    headers: { cookie: "eb_session=x" },
   } as unknown as LogFields);
   const parsed = parse(lines[0]);
   const keys = parsed ? Object.keys(parsed).sort().join(",") : "";
   add("allowlist: unknown fields are dropped at run time", keys === "component,event,level,pid,ts", keys);
   add(
     "allowlist: no trace of the dropped values",
-    !/someone@example\.com|Synthetic Person|private|eb_persona/.test(lines[0]?.text ?? ""),
+    !/someone@example\.com|Synthetic Person|private|eb_session/.test(lines[0]?.text ?? ""),
   );
 }
 
@@ -2971,9 +2971,9 @@ const validRow = (input: AuditInput | undefined) => input !== undefined && toAud
 {
   // The three pages, as written.
   const PAGE_FILES: Record<string, PageAuditOperation> = {
-    "app/events/page.tsx": "board.view",
-    "app/events/[id]/page.tsx": "event.view",
-    "app/events/new/page.tsx": "event.create_form.view",
+    "app/(board)/events/page.tsx": "board.view",
+    "app/(board)/events/[id]/page.tsx": "event.view",
+    "app/(board)/events/new/page.tsx": "event.create_form.view",
   };
   const callers = [
     ...(readdirSync(new URL("../app", import.meta.url), { recursive: true }) as string[]).map((file) => `app/${file}`),
@@ -3006,7 +3006,7 @@ const validRow = (input: AuditInput | undefined) => input !== undefined && toAud
   }
   add("s5: each page starts with its audit, and states an outcome before every notFound()", problems.length === 0, problems.join("; "));
 
-  const detail = readFileSync(new URL("../app/events/[id]/page.tsx", import.meta.url), "utf8");
+  const detail = readFileSync(new URL("../app/(board)/events/[id]/page.tsx", import.meta.url), "utf8");
   add(
     "s5: the detail page's view follows its own render conditions (edit when editing, host when the manager lists render)",
     detail.includes('view: editing ? "edit" : viewerCanManage ? "host" : undefined') &&

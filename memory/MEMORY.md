@@ -74,7 +74,7 @@ are the truth.
 | How is work performed in this repository? | [c_conventions.md](c_conventions.md) → routes to each authoritative source |
 | How should Claude write code here? | [CLAUDE.md](../CLAUDE.md) — **authoritative** |
 | Anything about this version of Next.js | [AGENTS.md](../AGENTS.md) → `node_modules/next/dist/docs/` — read before writing Next code |
-| Who is the current user? Can I trust an identity? | [lib/session.ts](../lib/session.ts) — `getCurrentUser()`, the only trusted identity, server only |
+| Who is the current user? Can I trust an identity? | [lib/session.ts](../lib/session.ts) — `getCurrentUser()`, the only trusted identity, server only; how sessions work: [a_system.md](a_system.md) "Sessions and sign-in" |
 | Where does data come from? | [a_system.md](a_system.md) "Data layer" · [lib/db.ts](../lib/db.ts) — the persistence boundary over SQL Server, server only · statements in [lib/data/](../lib/data/) · fixtures defined in [lib/seed.ts](../lib/seed.ts) |
 | Writing SQL or a migration? | [docs/sql-server-2008r2-compatibility.md](../docs/sql-server-2008r2-compatibility.md) — **authoritative** · runner rules in the header of [lib/data/migrate.mts](../lib/data/migrate.mts) · schema in [migrations/](../migrations/) · operating contract in [u_environment.md](u_environment.md) |
 | Changing anything that can make a registration `going`? | [a_system.md](a_system.md) "Seat-taking and concurrency" · [lib/data/seats.ts](../lib/data/seats.ts) — **authoritative** |

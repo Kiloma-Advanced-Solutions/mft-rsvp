@@ -40,7 +40,11 @@
  * and filters, the detail page's `view`), never from a raw query string. The
  * HTTP status is the one that outcome produces -- 200, 404 for `not_found`,
  * `invalid` and `denied` (all three are the page's 404), 500 for `error` --
- * because the callback cannot see the response.
+ * because the callback cannot see the response. One exception (M13 S2): a
+ * page whose session was refused redirects before it decides anything, and
+ * its row is `denied` with status 401 and the refusal's reason -- what an API
+ * route records for the same refusal -- or `error`, 500 and
+ * `session_misconfigured` when the server has no valid session secret.
  *
  * KNOWN LIMITATION (decision D-S5-3). An outcome is set before the page's
  * child components render. If one of them then throws, the row keeps
@@ -191,6 +195,12 @@ async function register(deps: PageAuditDeps, operation: PageAuditOperation): Pro
       const durationMs = Math.round(performance.now() - startedAt);
       const metadata: AuditMetadata = { ...details };
       if (context.actor?.fallback) metadata.actorFallback = true;
+      // A page whose session was refused redirected before it could decide
+      // anything (M13 S2). Recorded as the refusal it was -- `denied` with
+      // the 401 an API would have answered, or the misconfiguration's 500 --
+      // rather than as an unexplained `error`. The response itself was a
+      // redirect.
+      const refusal = outcome === "error" ? context.pageRefusal : undefined;
       await deps.record({
         occurredAt,
         requestId,
@@ -201,9 +211,9 @@ async function register(deps: PageAuditDeps, operation: PageAuditOperation): Pro
         operation,
         eventId: eventParam !== undefined && UUID.test(eventParam) ? eventParam.toLowerCase() : null,
         subject: null,
-        outcome,
-        httpStatus: PAGE_STATUS[outcome],
-        reasonCode,
+        outcome: refusal === undefined ? outcome : refusal.status === 401 ? "denied" : "error",
+        httpStatus: refusal === undefined ? PAGE_STATUS[outcome] : refusal.status,
+        reasonCode: refusal === undefined ? reasonCode : refusal.reason,
         durationMs,
         metadata,
       });

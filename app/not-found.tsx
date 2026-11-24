@@ -1,19 +1,15 @@
-import Link from "next/link";
+import { NotFoundContent } from "@/components/layout/NotFoundContent";
+import { StandalonePage } from "@/components/layout/StandalonePage";
 
-import { EmptyState, buttonClass } from "@/components/ui";
-import { NOT_FOUND_LABELS } from "@/lib/labels";
-
+/**
+ * An address that matches no route. Outside the board's frame since M13 S2:
+ * nothing about an unknown URL needs to know who is asking. A board page's
+ * own `notFound()` renders `app/(board)/not-found.tsx`, inside the frame.
+ */
 export default function NotFound() {
   return (
-    <EmptyState
-      icon="⌀"
-      title={NOT_FOUND_LABELS.title}
-      description={NOT_FOUND_LABELS.description}
-      actions={
-        <Link href="/events" className={buttonClass({ variant: "secondary" })}>
-          {NOT_FOUND_LABELS.back}
-        </Link>
-      }
-    />
+    <StandalonePage>
+      <NotFoundContent />
+    </StandalonePage>
   );
 }

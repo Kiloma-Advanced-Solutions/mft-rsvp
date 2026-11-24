@@ -3145,3 +3145,106 @@ user-created statistic on the six columns there would make the migration fail an
 back. On DEV, code from before M13 still assumes the display columns are never
 NULL, so the other developers are told before S3 inserts the first
 organizational row.
+
+## 2026-11-24 — M13 S2: signed sessions, the IIS identity check, page refusals and development-only personas (M13-D5, D6, D8, D9, D15)
+
+Context: S2 implements the session core of the M13 register (2026-11-22) in
+three approved steps — Foundation, Session, Pages & Client — on
+`yardenah/m13-organizational-auth` on top of `9eb2f15`. Before implementation
+the S2 plan review settled three gaps the register left open. They are
+recorded here as slice decisions, named `M13-D-S2-<n>` after M12's
+`D-S<slice>-<n>`, so they cannot be mistaken for register rows:
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S2-1 | **Development, no cookie: the default persona (Maya) stands in**, marked `actorFallback` in the audit row. A cookie that is present but invalid, tampered with, malformed, expired, for a missing user or for someone else is **never** replaced by Maya, in development either: an API answers 401, a page goes to `/unauthorized`. Production has no fallback. Temporary: revisited in S3. | Keeps `next dev` usable before S3 brings sign-in, without letting someone whose session failed silently become a different person — Maya is an organizer. |
+| M13-D-S2-2 | **One `Events_Users` primary-key read per authenticated request, until S4.** Identity and role come only from the verified token; the row supplies email, title, initials and accent, which today's `User` and its components need and the minimal token does not carry. A missing row refuses the session (`user_missing`); never People. | D5 hoped for no query per request, but making the token carry display fields would put more personal data in a cookie readable over HTTP. S4 reshapes `User` and removes the read. |
+| M13-D-S2-3 | **The `app/(board)` route group.** The board's pages and `AppShell` move into it; URLs are unchanged. `/unauthorized`, `/server-error` and the app-wide 404 render outside it, in `StandalonePage`, without a session. | A page that needs no session must not sit inside a frame that checks one, or a refused session would loop. |
+| M13-D-S2-4 | **How a refusal reaches a page and the browser** — the plan's "settled during implementation" items. `getCurrentUser()` throws the 401 inside a route handler and redirects in a render, telling the two apart from the request context `withErrorHandling` enters; in a render it runs once per render (React `cache`). Targets: `/unauthorized?reason=session_expired` or `?reason=identity_unavailable`, `/server-error` for a missing secret. Until S3 a missing session also goes to `/unauthorized` rather than to the not-yet-existing sign-in route (`MISSING_SESSION_TARGET`, one constant). A refused page's audit row is `denied`, 401, with the reason. `fetchJson` reloads once on `401 session_expired` and never settles; nothing is retried. `jose` 6.2.17, exact. | No caller has to remember a different function; a page never renders as anyone after a refusal; redirecting to a route that 404s until S3 would be a worse dead end than a page that explains; the audit row says what happened rather than `error`; a reload refreshes the page and replays nothing. |
+
+Decision, as implemented:
+
+- **Token and cookie (D5).** `lib/auth/token.ts` signs and verifies an HS256
+  JWT with `EVENTS_SESSION_SECRET` (`lib/auth/config.ts`: at least 32 bytes,
+  10 distinct characters, no `<` or `>`; fails closed with a 500 in every
+  environment). Claims `uid`, `sub`, `name`, `role`, `iat`, `exp`, `aud`
+  (`mft-events-board`), plus `dev: true` and `sub = dev:<uid>` on persona
+  tokens. Verification allows HS256 only, checks signature, audience and
+  expiry, requires exactly 3600 seconds and every claim's type and shape,
+  refuses extra claims and header parameters, and returns a reason code,
+  never a `jose` error. The cookie is `eb_session`: HttpOnly, SameSite=Lax,
+  `Path=/`, `Max-Age=3600`, `Secure` only when `EVENTS_APP_BASE_URL` is https.
+  The unsigned `eb_persona` cookie is ignored and deleted when a session is
+  issued.
+- **The IIS identity (D6).** `lib/auth/identity.ts` compares the
+  `Authorization` header with the token's `sub` on every request: `Bearer `
+  stripped, `EVENTS_IIS_DOMAIN` required as the prefix when set and refused
+  when not, the username pattern checked, case-insensitive. Missing or
+  malformed: `401 identity_unavailable` (a missing header is accepted under
+  `next dev` only); someone else: `401 session_expired`.
+- **Personas (D9).** Under `next dev` only: the switcher, `/api/session`
+  (fixtures only) and persona tokens. Any other build: no switcher
+  (`CurrentUser` shows who is signed in), the route answers 404, persona
+  tokens are refused.
+- **The proxy (D6).** In production, a GET or HEAD page request with no
+  `eb_session` cookie is redirected to `/unauthorized?reason=session_expired`.
+  It checks presence only, never validity, and never `/api`; it is not a
+  security boundary.
+- **Route Handlers only (D15).** No Server Action; no auth, token, session or
+  data module is `"use server"` (`check:auth` scans for it).
+
+Verified: `typecheck`, `lint`, `build`, `check:tsql`, `check:logging`
+(221/221), `check:redaction` (198/198) and `check:auth` (210/210, bare Node,
+synthetic secrets and identities; mutation checks showed the production
+no-fallback and persona-token rules are each caught). Live under `next dev`
+against shared DEV: all five personas through the switcher; persistence across
+reloads and client navigation; garbage, tampered, wrong-secret, expired and
+mismatched sessions refused with 401 on the API and a redirect on pages (and
+on client navigation), never Maya; the `/unauthorized` persona recovery;
+`fetchJson`'s single reload with no retry (the 401 simulated in the page's
+`fetch`, so nothing reached the server). On a **local** production build
+(`next start`) with hand-signed tokens and simulated headers: the proxy
+redirect, no switcher, the persona route 404, persona tokens refused, the
+identity header missing, mismatched and matching. Audit rows carried the right
+actor, `actorFallback` only on the no-cookie fallback, and `denied`/401 with
+the reason for every refusal. Each refused page logged one
+`auth.session_rejected` line, with its request id — which also closed the two
+logging observations from the Session walkthrough (a line without a request
+id when `AppShell` resolved before the page's audit helper, and a duplicate
+line from the layout and page each resolving). No `Events_*` table other than
+`Events_AuditLog` changed (row checksums compared before and after).
+
+Consequences: until S3 nobody can sign in to a production build. Not
+verified, and deployment prerequisites rather than tested facts: that IIS
+**replaces** any `Authorization` header a browser sends; the domain and
+username format IIS really sends, and `EVENTS_IIS_DOMAIN`'s production value;
+one `EVENTS_SESSION_SECRET` shared by every PM2 instance; `NODE_ENV=production`
+on the server. None of the local production-mode tests involved IIS. A
+full render whose layout refuses before the page has started its audit row
+writes no page row; the log line remains. A client-side navigation does not
+re-render the shared layout, so there each page's own `getCurrentUser()` is
+the check — every board page calls it, and `check:auth` holds that.
+
+## 2026-11-24 — A development session that runs out falls back to the default persona, accepted until S3 (M13-D-S2-5)
+
+Context: the S2 Pages & Client walkthrough found that under `next dev` a
+session that simply runs out ends as Maya. M13-D5 gives the token and the
+cookie the same one-hour lifetime, so the browser deletes the cookie at the
+moment the token expires; the next request carries no cookie at all, which the
+server cannot tell from a first visit, and M13-D-S2-1 lets a cookieless
+development request fall back to Maya. Keeping the cookie longer than the
+token would let the server see the expired token and refuse it.
+
+Decision (approved by the user, 2026-11-24): keep both lifetimes at one hour
+and accept the fallback after natural expiry as temporary development
+behaviour. The cookie's lifetime is **not** extended beyond the token's merely
+to tell an expired session from a missing one. M13-D5 is unchanged.
+
+What still holds: a cookie that is present but invalid, malformed, tampered
+with, expired or otherwise refused never falls back to Maya — it is a 401 on
+the API and `/unauthorized` on a page, in development too. Production has no
+fallback at all: a missing cookie is a redirect (pages) or a 401 (API).
+
+Consequences: **S3 follow-up** — when organizational sign-in is implemented,
+revisit the development no-cookie fallback (M13-D-S2-1) and with it this
+behaviour. Not implemented now. Tracked in [s_status.md](s_status.md).

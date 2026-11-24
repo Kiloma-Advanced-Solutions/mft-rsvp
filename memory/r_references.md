@@ -20,7 +20,9 @@ wins. **Supporting** means: useful background, safe to skip.
 | Source | Answers | Standing |
 | --- | --- | --- |
 | [lib/types.ts](../lib/types.ts) | The domain model, with the meaning of every role, access mode and status in its doc comments. Read this first when touching the domain | **Authoritative** |
-| [lib/session.ts](../lib/session.ts) | Who the current user is. `getCurrentUser()` is the only trusted identity on the server; the persona is a cookie | **Authoritative** |
+| [lib/session.ts](../lib/session.ts) | Who the current user is. `getCurrentUser()` is the only trusted identity on the server, from a verified signed session (M13 S2) | **Authoritative** |
+| [lib/auth/](../lib/auth/) | The session token, cookie, secret, IIS identity check, personas and page refusals behind `getCurrentUser()` | **Authoritative** |
+| [scripts/check-auth.mts](../scripts/check-auth.mts) | `npm run check:auth`: the session self-check, bare Node, synthetic secrets and identities | **Authoritative** for what the session rules are tested against |
 | [lib/db.ts](../lib/db.ts) | The persistence boundary over SQL Server, server only: the store contract product code relies on, the application's ownership of ids and timestamps, and why registration writes are narrowed. Its header explains each | **Authoritative** |
 | [lib/data/](../lib/data/) | The SQL itself — one module per concern, the row ↔ domain translation, the connection pool in `client.ts`, and the migrate and seed/reset CLIs | **Authoritative** |
 | [lib/data/seats.ts](../lib/data/seats.ts) | The seat-claim protocol: the only application-runtime path that may produce `going`, and why capacity is a transaction protocol rather than a constraint | **Authoritative** |

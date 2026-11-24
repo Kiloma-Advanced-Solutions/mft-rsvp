@@ -53,6 +53,18 @@ export class ApiError extends Error {
     return new ApiError(400, message, { code: "bad_request", details, reason });
   }
 
+  /**
+   * 401: who is asking could not be established (M13-D6, D8). `code` tells the
+   * client what to do -- `session_expired` means a new session will fix it,
+   * `identity_unavailable` means it will not -- and `reason` says why, for the
+   * audit row and never the response. A 403 is different: the person is known
+   * and is not allowed.
+   */
+  static unauthorized(code: "session_expired" | "identity_unavailable", reason: string) {
+    const message = code === "session_expired" ? API_ERRORS.sessionExpired : API_ERRORS.identityUnavailable;
+    return new ApiError(401, message, { code, reason });
+  }
+
   static forbidden(message = API_ERRORS.forbidden, reason?: string) {
     return new ApiError(403, message, { code: "forbidden", reason });
   }
@@ -99,28 +111,50 @@ export async function readJson<T = unknown>(request: Request): Promise<T> {
  *
  * `details` is the failure's `details` exactly as the server sent it -- for the
  * event form, its field errors. It is untrusted shape, so a caller that reads
- * it checks it first; `undefined` when the response carried none.
+ * it checks it first; `undefined` when the response carried none. `code` is
+ * the failure's `code` (`forbidden`, `identity_unavailable`, ...), so a 401
+ * can be told from a 403 without parsing the message.
  */
 export class RequestError extends Error {
   readonly status: number;
   readonly details?: unknown;
+  readonly code?: string;
 
-  constructor(status: number, message: string, details?: unknown) {
+  constructor(status: number, message: string, details?: unknown, code?: string) {
     super(message);
     this.name = "RequestError";
     this.status = status;
     this.details = details;
+    this.code = code;
   }
 }
+
+/** What `fetchJson` needs from the browser for an expired session; replaced in the self-check. */
+export type SessionExpiryHandler = () => void;
+
+/** Reloads the page: it then asks for a session the way any page does. */
+const reloadPage: SessionExpiryHandler = () => {
+  window.location.reload();
+};
 
 /**
  * Client-side counterpart. Unwraps the success payload, or throws a
  * `RequestError` carrying the server's message so a component can show it
  * directly.
+ *
+ * An expired session (401 `session_expired`, M13-D8) is the one failure it
+ * handles itself: it reloads the page, and the promise it returned never
+ * settles, so the caller shows no error and stays "pending" until the page
+ * goes away. It never sends the request again -- the server refused before
+ * writing anything, and after the reload the person repeats the action if
+ * they still want it. Every other failure, including a 401
+ * `identity_unavailable` (a new session would not fix it) and a 403 (the
+ * person is known and not allowed), is thrown as before.
  */
 export async function fetchJson<T>(
   input: RequestInfo | URL,
   init?: RequestInit,
+  onSessionExpired: SessionExpiryHandler = reloadPage,
 ): Promise<T> {
   const response = await fetch(input, {
     ...init,
@@ -134,10 +168,15 @@ export async function fetchJson<T>(
 
   if (!response.ok) {
     const error = (
-      payload as { error?: { message?: string; details?: unknown } } | null
+      payload as { error?: { message?: string; details?: unknown; code?: string } } | null
     )?.error;
+    const code = typeof error?.code === "string" ? error.code : undefined;
+    if (response.status === 401 && code === "session_expired") {
+      onSessionExpired();
+      return new Promise<never>(() => {});
+    }
     const message = error?.message ?? requestFailedLabel(response.status);
-    throw new RequestError(response.status, message, error?.details);
+    throw new RequestError(response.status, message, error?.details, code);
   }
 
   return payload as T;

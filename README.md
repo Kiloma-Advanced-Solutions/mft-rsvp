@@ -43,6 +43,7 @@ Then open <http://localhost:3000>, which redirects to the board at `/events`.
 | `npm run check:tsql` | Hold the project's T-SQL to the SQL Server 2008 R2 feature floor |
 | `npm run check:logging` | Self-check the application log and the audit log (no database needed) |
 | `npm run check:redaction` | Self-check that connection-string secrets and the server host are masked (no database needed) |
+| `npm run check:auth` | Self-check sessions, the IIS identity check, personas, page redirects and `fetchJson` (no database or server needed) |
 | `npm run db:check` | Read-only preflight against the configured SQL Server target |
 | `npm run db:migrate` | Apply pending schema migrations (`-- --dry-run`, `-- --status`) |
 | `npm run db:seed` | Insert the development fixtures into an empty SQL schema (`-- --status`) |
@@ -54,13 +55,16 @@ Then open <http://localhost:3000>, which redirects to the board at `/events`.
 ```
 app/
   page.tsx              Redirects `/` to the board at `/events`
-  events/               The board and the event detail screen
-  api/session/          Persona switching, and the API house style to copy
+  (board)/              The board's frame (`AppShell`); a route group, not part of any URL
+    events/             The board and the event detail screen
+  unauthorized/         Shown when nobody can be identified; needs no session
+  server-error/         Shown when the server cannot check sessions at all
+  api/session/          Development persona switching, and the API house style to copy
   styles/tokens.css     Design tokens, light and dark
 components/
   ui/                   Generic primitives
   events/               Event cards, badges, date blocks, capacity meters
-  layout/               App shell, brand link, persona switcher
+  layout/               App shell, brand link, persona switcher, the frame for pages with no session
 emails/                 Email templates, their shared shell and images
 lib/
   types.ts              The domain model
@@ -68,6 +72,7 @@ lib/
   data/                 SQL: the statements, the pool, the CLIs
   seed.ts               12 events, 5 people, every state covered
   session.ts            Who the current user is
+  auth/                 Session tokens, the cookie, the IIS identity check (server only)
   api.ts                Route handler and fetch helpers
   labels.ts             User-facing copy
   date.ts               Date formatting and grouping
@@ -75,12 +80,39 @@ lib/
   services/             Sending email through the mail service (server only)
 ```
 
-## There is no authentication
+## Who is signed in
 
-You "sign in" by picking a persona from the top right, which sets a cookie the
-server reads on every request. Switching persona is how you verify the
-visibility rules — an invite-only event should disappear entirely for someone
-who was not invited.
+A person is identified by a **signed session**: the `eb_session` cookie holds a
+token the server signed, and every page and API request verifies it on the
+server before anything is read or written. Nobody can edit the cookie to
+become someone else. The details are in [memory/a_system.md](memory/a_system.md)
+"Sessions and sign-in".
+
+It needs one more setting, server-only, in `.env.local`:
+`EVENTS_SESSION_SECRET`, at least 32 random bytes — generate one with
+`openssl rand -base64 48`. Without a valid secret no session can be checked,
+in any environment, `next dev` included: an API call answers 500, and a board
+page goes to `/server-error` — except, in a production build, a page request
+with no session cookie at all, which the proxy sends to `/unauthorized` before
+the secret is ever read.
+
+**On `npm run dev`** you still "sign in" by picking a persona from the switcher
+in the navigation rail. Each choice issues a signed one-hour session for one of
+the five fixtures. Switching persona is how you verify the visibility rules —
+an invite-only event should disappear entirely for someone who was not
+invited. With no session cookie at all, the board shows the default persona,
+Maya. A cookie that is present but invalid, tampered with or expired is never
+replaced by Maya: an API call answers `401`, and a page goes to
+`/unauthorized`, where you pick a persona to continue. When a session runs out
+after its hour, the browser drops the cookie, so you are back to Maya — a
+known, temporary development behaviour.
+
+**In any other build** there are no personas and no fallback: the switcher is
+not rendered, the persona route answers 404 and persona sessions are refused.
+Each request must also carry the identity IIS authenticated, which must match
+the session. Organizational sign-in arrives with M13 S3; until then a
+production build cannot sign anyone in, and a page with no valid session goes
+to `/unauthorized`.
 
 ## The database
 
@@ -102,7 +134,7 @@ ever lives.
 
 ```bash
 npm install
-cp .env.example .env.local       # then set EVENTS_DB_CONNECTION_STRING
+cp .env.example .env.local       # then set EVENTS_DB_CONNECTION_STRING and EVENTS_SESSION_SECRET
 npm run db:check                 # read-only: can we reach the target at all?
 npm run db:migrate               # create this application's tables
 npm run db:seed                  # 12 events, 5 people — into an empty schema

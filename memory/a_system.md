@@ -33,18 +33,21 @@ Two constraints shape the design, both stated in `TASKS.md` §1:
 
 **Page render (the common path).** `app/layout.tsx` sets the document's
 language, direction and fonts — see "Language and direction" below — and wraps
-everything in `ToastProvider` and `AppShell`. `AppShell` is a Server Component
-that asks [lib/session.ts](../lib/session.ts) for the current user
-(`getCurrentUser()`) and the switcher's personas (`listPersonas()`), which read
-`db.users` in turn. Pages are Server Components too, and load what they show
+everything in `ToastProvider`. The board's pages sit in the route group
+`app/(board)/`, whose layout wraps them in `AppShell` (since M13 S2; a route
+group is not part of the URL). `AppShell` is a Server Component that asks
+[lib/session.ts](../lib/session.ts) for the current user (`getCurrentUser()`)
+and, on a development server, the switcher's personas (`listPersonas()`), which
+read `db.users` in turn. A render whose session is refused redirects instead —
+see "Sessions and sign-in" below. Pages are Server Components too, and load what they show
 through the shared server modules — `lib/session`, `lib/events` — which reach
 the persistence boundary in `lib/db`; what lies beneath that is "Data layer"
 below. No fetch, no API hop. Only leaves that need state or handlers become
 Client Components.
 
 ```
-app/layout.tsx → AppShell (server) → lib/session → lib/db
-               → page (server)     → lib/session, lib/events → lib/db
+proxy.ts → app/layout.tsx → app/(board)/layout.tsx → AppShell (server) → lib/session → lib/db
+                                                   → page (server)     → lib/session, lib/events → lib/db
 ```
 
 **Client mutation.** A Client Component calls `fetchJson` from `lib/api.ts`,
@@ -74,20 +77,134 @@ Routes and composition. The default is a Server Component, with the client
 boundary pushed down to the leaf that needs it — [CLAUDE.md](../CLAUDE.md) states
 the rule. `/events` is the board, `/events/[id]` the detail screen — which is
 also where hosts manage and edit — and `/events/new` the one route that exists
-because there is nothing yet to edit in place. `/` has no page of its own: it
-redirects to `/events`. The frame's navigation is a rail at the inline start —
+because there is nothing yet to edit in place; all three live under
+`app/(board)/`. `/` has no page of its own: it redirects to `/events`.
+`/unauthorized` and `/server-error` (M13 S2) and the 404 for an address that
+matches no route sit outside the group: they render in `StandalonePage`, read
+no session, and so can never loop back into a session check. A board page's
+own `notFound()` renders `app/(board)/not-found.tsx`, inside the frame. The frame's navigation is a rail at the inline start —
 the board, and `/events/new` for whoever may create — which becomes a top bar
 with the brand and the persona on a narrow screen; see
 [dec_log.md](dec_log.md). Placement rules: [CLAUDE.md](../CLAUDE.md).
 
-### Identity boundary — `lib/session.ts`
+### Sessions and sign-in — `lib/session.ts` and `lib/auth/`
 
-`getCurrentUser()` is the **only** source of identity on the server, and it never
-returns null. A `userId` arriving in a request body is never trusted. There is no
-login — identity is a persona cookie, which is what makes the rules testable; the
-mechanics are in [u_environment.md](u_environment.md). See
-[lib/session.ts](../lib/session.ts); the permission rules that depend on it are in
-[TASKS.md](../TASKS.md) §4.
+`getCurrentUser()` is the **only** source of identity on the server. A `userId`
+arriving in a request body is never trusted. Since M13 S2 identity comes from
+a **signed session**, checked on every request; the permission rules that
+depend on it are in [TASKS.md](../TASKS.md) §4 and are unchanged. The approved
+decisions are M13-D5 to D9 in [dec_log.md](dec_log.md); how S2 implemented them
+is the 2026-11-24 entry there.
+
+**The token** ([lib/auth/token.ts](../lib/auth/token.ts)). A JWT signed with
+HS256 by `jose` (pinned) with `EVENTS_SESSION_SECRET`. Claims: `uid`
+(`Events_Users.Id`), `sub`, `name`, `role`, `iat`, `exp`, `aud`
+(`mft-events-board`), and `dev: true` on development persona tokens only, whose
+`sub` is `dev:<uid>` and so can never look like a username. Verification
+accepts HS256 only, checks the signature, audience and expiry, requires a
+lifetime of exactly 3600 seconds and the type and shape of every claim, and
+refuses extra claims. It never throws: it returns a reason code (`expired`,
+`bad_signature`, `malformed`, `dev_token`, …).
+
+**The cookie** ([lib/auth/cookie.ts](../lib/auth/cookie.ts)). `eb_session`:
+`HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age=3600` — the same hour as the
+token — and `Secure` only when `EVENTS_APP_BASE_URL` is `https`, which it is
+not yet. The unsigned `eb_persona` cookie it replaced is ignored, and deleted
+whenever a session is issued.
+
+**The secret** ([lib/auth/config.ts](../lib/auth/config.ts)). Required in every
+environment: at least 32 bytes, at least 10 distinct characters, no `<` or `>`.
+Missing or weak, every session check fails closed with a 500
+(`auth.misconfigured` in the log).
+
+**Each request** ([lib/auth/currentUser.ts](../lib/auth/currentUser.ts)), the
+first failing step deciding:
+
+1. read the cookie, then the configuration;
+2. **no cookie at all:** on a development server only, the default persona
+   (Maya) stands in, marked `actorFallback` in the audit row; anywhere else a
+   refusal (`missing`);
+3. verify the token; a persona token outside development is `dev_token`;
+4. compare the IIS identity with `sub` ([lib/auth/identity.ts](../lib/auth/identity.ts)):
+   the `Authorization` header, `Bearer ` stripped, `EVENTS_IIS_DOMAIN\` required
+   when that is set and refused when it is not, the username pattern checked,
+   compared case-insensitively. Missing or malformed is `identity_unavailable`
+   — except on a development server, where a missing header is accepted;
+   someone else is `identity_mismatch`;
+5. load the `Events_Users` row the token names (temporary, until S4: one
+   primary-key read for the display fields the token does not carry; never
+   People). Gone is `user_missing`.
+
+Identity and role come from the verified token; the row supplies only email,
+title, initials and accent. A cookie that is present but fails steps 3–5 is
+**always** refused — in development too; it never becomes Maya.
+
+**What a refusal does.** Every refusal logs `auth.session_rejected` with the
+reason code and nothing else.
+- **In a route handler** it is a `401` `ApiError`, thrown before the handler
+  reads or writes anything; `withErrorHandling` answers it and audits it as
+  `denied` with the reason. Its `code` is `session_expired` (a new session
+  would fix it: `missing`, `expired`, `bad_signature`, `dev_token`,
+  `identity_mismatch`, `user_missing`, …) or `identity_unavailable` (it would
+  not). A `403` stays what it was: the person is known and not allowed.
+- **In a page or layout render** `getCurrentUser()` redirects instead
+  ([lib/auth/pageRefusal.ts](../lib/auth/pageRefusal.ts)):
+  `/unauthorized?reason=session_expired` or `?reason=identity_unavailable`,
+  or `/server-error` for a missing secret. It tells the two cases apart from
+  the request context `withErrorHandling` enters. In a render the check runs
+  once per render (React `cache`), so `AppShell` and the page share one answer
+  and one log line, and the render's request id is noted first. The page's
+  audit row records `denied`, status 401 and the reason (or `error`, 500,
+  `session_misconfigured`). A full render whose layout refuses before the
+  page has started its audit row writes no page row; the log line still has
+  the request id. On a client-side navigation between board pages Next does
+  not re-render the shared layout, so the page's own `getCurrentUser()`
+  refuses and its row is written — which is why every board page must call
+  it itself (`check:auth` holds that).
+- **In the browser** `fetchJson` handles a `401 session_expired` itself: it
+  reloads the page once and its promise never settles, so no error is shown
+  and nothing is retried — the server refused before writing, and the person
+  repeats the action after the reload. Every other failure, `identity_unavailable`
+  and `403` included, is thrown as a `RequestError`, which now also carries
+  the response's `code`.
+
+**Before S3 there is no sign-in.** `/unauthorized` shows a fixed text for the
+reason. On a development server, for `session_expired`, it offers the five
+personas (`PersonaPicker`), which issue a new session through `/api/session`
+and return to the board; otherwise it links back to the board, which a person
+with no valid session cannot yet get past. S3 sends a missing session to its
+sign-in route instead (`MISSING_SESSION_TARGET` in
+[lib/auth/routes.ts](../lib/auth/routes.ts)).
+
+**The proxy** ([proxy.ts](../proxy.ts)). In production only, a `GET` or
+`HEAD` page request that carries **no** `eb_session` cookie is redirected to
+`/unauthorized?reason=session_expired` before any page code runs. It checks
+only whether the cookie exists, never whether it is valid, never touches
+`/api`, `/unauthorized` or `/server-error`, and writes no audit row. It is a
+shortcut, not a security boundary: every check above runs in server code
+whether or not the proxy redirected.
+
+**Development and production.** Only `NODE_ENV === "development"` (`next dev`)
+counts as development; anything else, unset included, is production.
+
+| | Development (`next dev`) | Any other build |
+| --- | --- | --- |
+| No cookie | Maya, marked as a fallback | Page: proxy redirect to `/unauthorized`. API: `401 session_expired` |
+| Invalid, tampered, expired or rejected cookie | Page: `/unauthorized`. API: `401` | The same |
+| Persona switcher, `/api/session` | Rendered; issues persona sessions | Not rendered (`CurrentUser` shows who is signed in); the route answers 404 |
+| Persona (`dev: true`) token | Accepted | Refused (`dev_token`) |
+| Missing IIS header | Accepted | Refused (`identity_unavailable`) |
+
+A development session that runs out after its hour comes back as Maya: the
+browser drops the cookie when it expires, and a request with no cookie is the
+no-cookie case. Accepted as temporary until S3 ([dec_log.md](dec_log.md),
+2026-11-24, M13-D-S2-5).
+
+**The IIS trust boundary.** The identity comparison only means something if
+IIS replaces any `Authorization` header a browser sends with the identity it
+authenticated. That, the domain and username format IIS really sends, and one
+secret shared by every PM2 instance are **deployment prerequisites**: none of
+them has been tested against a real IIS deployment.
 
 ### Data layer — `lib/db.ts` and `lib/data/`
 
@@ -222,6 +339,9 @@ request id.
   statement. It is an INSERT on the pool, never inside a business transaction.
 - `db.audit.record` joins the two.
 - `getCurrentUser()` records the actor in the request context (`noteActor`).
+  A refused session records no actor: an API row is `denied`, 401, with the
+  reason code; a refused page's row is the same (M13 S2) — see "Sessions and
+  sign-in".
 - **API actions (S4).** The 14 mutating handlers declare their operation where
   they are exported -- `withErrorHandling(handler, { audit: "event.publish" })`
   -- and `withErrorHandling` does the rest after the handler settles: it builds
@@ -242,7 +362,8 @@ request id.
   starts as `error`; the page states `success`, `notFound()` or `denied()`
   before it renders or 404s. The row is written after the response, one per
   render, none for a prefetch. Nothing else -- `AppShell`, the `/` redirect,
-  the not-found page -- writes a row.
+  the not-found page, `/unauthorized`, `/server-error`, the proxy's redirect
+  -- writes a row.
 
 The table is append-only by convention, enforced on application SQL by
 `check:tsql`. It has no foreign keys and is not cleared by `db:reset`.
@@ -322,7 +443,10 @@ logic that lives in the route is turning that answer into a status code. See
   `EventMetaDetails`, `CapacityMeter`), and `EventBackdrop`, the board's
   decorative illustration.
 - `layout/` — the app frame: `AppShell` (the navigation rail, or the top bar on a
-  narrow screen), `RailLink` and `PersonaSwitcher`.
+  narrow screen), `RailLink`, `PersonaSwitcher` (development only) and
+  `CurrentUser` (its read-only replacement elsewhere); and, for pages with no
+  session, `StandalonePage`, `NotFoundContent` and `PersonaPicker` (the
+  development recovery on `/unauthorized`).
 
 `EventCard` renders only what it is passed — deriving counts, attendees and the
 viewer's own status is the caller's job. Check these three directories before
@@ -1465,6 +1589,7 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | Concern | Lives in |
 | --- | --- |
 | Identity | [lib/session.ts](../lib/session.ts) — server only |
+| Session tokens, the cookie, the secret, the IIS identity check, page refusals | [lib/auth/](../lib/auth/) — server only, except [lib/auth/routes.ts](../lib/auth/routes.ts) (paths and the proxy's rule, no secrets) |
 | Persistence boundary, ids and timestamps | [lib/db.ts](../lib/db.ts) — server only |
 | SQL and data access | [lib/data/](../lib/data/) — server only; connection string and pool in [lib/data/client.ts](../lib/data/client.ts) |
 | Soft deletion, the `DeletedAt IS NULL` read filter and the event-row lock (`lockEvent`) | [lib/data/events.ts](../lib/data/events.ts) |
