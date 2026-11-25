@@ -43,10 +43,11 @@ export const POST = withErrorHandling(async (request: Request) => {
   }
 
   // Only a fixture may be a persona; nobody else is looked up.
-  const user = isPersonaId(body.userId) ? await db.users.get(body.userId) : null;
-  if (!user) {
+  const resolved = isPersonaId(body.userId) ? await db.users.get(body.userId) : null;
+  if (!resolved || resolved.standing !== "fixture") {
     throw ApiError.notFound(noSuchPersonaLabel(body.userId));
   }
+  const user = resolved.user;
 
   await issueSession({ kind: "development", uid: user.id, name: user.name, role: user.role });
 

@@ -1303,6 +1303,15 @@ export const APP_LABELS = {
   mainNavigation: "ניווט ראשי",
 };
 
+/**
+ * How a person is shown when the board cannot say who they are (M13 S4, C3):
+ * an organizational user whose username no People row carries any more, or
+ * more than one does. Never a guess at which of them it is.
+ */
+export const USER_LABELS = {
+  unavailable: "משתמש לא זמין",
+};
+
 /** The persona switcher: development servers only (M13-D9). */
 export const PERSONA_LABELS = {
   menuLabel: "צפייה בלוח בתור:",

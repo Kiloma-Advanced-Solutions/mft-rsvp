@@ -38,7 +38,7 @@ everything in `ToastProvider`. The board's pages sit in the route group
 group is not part of the URL). `AppShell` is a Server Component that asks
 [lib/session.ts](../lib/session.ts) for the current user (`getCurrentUser()`)
 and, on a development server, the switcher's personas (`listPersonas()`), which
-read `db.users` in turn. A render whose session is refused redirects instead —
+reads just the five fixtures through `db.users.getMany`. A render whose session is refused redirects instead —
 see "Sessions and sign-in" below. Pages are Server Components too, and load what they show
 through the shared server modules — `lib/session`, `lib/events` — which reach
 the persistence boundary in `lib/db`; what lies beneath that is "Data layer"
@@ -132,15 +132,21 @@ first failing step deciding:
    compared case-insensitively. Missing or malformed is `identity_unavailable`
    — except on a development server, where a missing header is accepted;
    someone else is `identity_mismatch`;
-5. load the `Events_Users` row the token names (temporary, until S4: one
-   primary-key read for the display fields the token does not carry; never
-   People). Gone is `user_missing`.
+5. a development token must name one of the five fixtures (`isPersonaId`);
+   anyone else is `not_persona`. Only the persona route issues one, for
+   nobody else — this states the rule where the token is used too.
 
-Identity and role come from the verified token; the row supplies only email,
-title, initials and accent — empty for an organizational user until S4 reads
-them from People (`toUser` turns their NULL columns into empty strings, so
-nothing that searches or trims a name fails). Every failure is a refusal in
-every environment; nobody is ever resolved as somebody else.
+**The user is the token, and nothing else** (M13 S4, C1). Id, name and role
+come from the verified token; the initials and avatar accent are computed from
+its name and id by [lib/userDisplay.ts](../lib/userDisplay.ts), the same
+functions every list uses, so a person looks the same in the rail as in a list.
+Email and title are empty: nothing shows the signed-in person their own, and a
+route that needs someone's address reads it for that person. **No database
+read happens per request to decide or show who is signed in** — not
+`Events_Users` (S2's temporary primary-key read, M13-D-S2-2, is gone), not
+People. The session is a snapshot of the name and role sign-in found, for its
+one-hour life. Every failure is a refusal in every environment; nobody is ever
+resolved as somebody else.
 
 **What a refusal does.** Every refusal logs `auth.session_rejected` with the
 reason code and nothing else.
@@ -148,7 +154,7 @@ reason code and nothing else.
   reads or writes anything; `withErrorHandling` answers it and audits it as
   `denied` with the reason. Its `code` is `session_expired` (a new session
   would fix it: `missing`, `expired`, `bad_signature`, `dev_token`,
-  `identity_mismatch`, `user_missing`, …) or `identity_unavailable` (it would
+  `identity_mismatch`, `not_persona`, …) or `identity_unavailable` (it would
   not). A `403` stays what it was: the person is known and not allowed.
 - **In a page or layout render** `getCurrentUser()` redirects instead
   ([lib/auth/pageRefusal.ts](../lib/auth/pageRefusal.ts)): in production a
@@ -216,8 +222,73 @@ It logs `auth.sign_in` (`first_sign_in` / `repeat_sign_in`) or
 `auth.sign_in_refused` with a reason code only — never the username, name or
 header — and writes no audit row (M13-D7). What follows is audited as usual,
 with the employee's mapping id and People name as the actor. Nothing reads
-People on an ordinary request: name and role travel in the token, so a change
-in People or in a role takes effect at the next sign-in, within the hour.
+People to decide who is signed in: name and role travel in the token, so a
+change in People or in a role takes effect for the signed-in person at their
+next sign-in, within the hour. Showing *other* people does read People — see
+"Showing people" below.
+
+**Showing people** (M13 S4; [lib/data/users.ts](../lib/data/users.ts),
+`toResolvedUser` in [lib/data/rows.ts](../lib/data/rows.ts)). Every user the
+board shows or reasons about — hosts, attendees, requesters, invitees, picker
+candidates, share recipients, the target of an invite, share or removal — is
+read by one statement shape: the `Events_Users` row, `OUTER APPLY` the first
+People row for its username (by `PersonID`) and the count of such rows, and a
+`LEFT JOIN` to `Events_UserRoles`. One pure function turns each row into a
+`ResolvedUser` — the `User` plus two server-only facts, `standing` and
+`hasEmail`:
+
+| Row | Name, email | Title | Role | `standing` |
+| --- | --- | --- | --- | --- |
+| Development fixture (no `UserName`) | stored | stored | stored | `fixture` |
+| Employee, one active People row | People `FirstName LastName`, People email | none (M13-D14) | role row's `organizer`/`admin`, else `member` — sign-in's rule (`directoryRole`) | `active` |
+| Employee, one inactive People row | People name and email | none | `member` | `inactive` |
+| Employee, no People row, or more than one | the fixed label `USER_LABELS.unavailable` ("משתמש לא זמין"), no email | none | `member` | `unavailable` |
+
+Initials (first letter of the first and the last word of the name, Hebrew and
+English alike; `?` when there is none) and the accent (a stable hash of the id
+over the six accent tokens) are computed for everybody, fixtures included, and
+never stored. The role here is the effective role *other* people's permission
+checks use when they evaluate this person (M13-D-S4-4, Option A) — whether an
+employee admin can see an invite-only event, may be invited, or has a place a
+host can take back; it is never the signed-in person's own role, which comes
+only from their token. An inactive or unidentifiable employee holds no elevated
+role, so a missing or ambiguous directory row never grants anything and a host
+can still take back an inactive employee's place (M13-D14).
+
+Who is read, per screen — never per person, so never N+1:
+
+- **Board:** events and registrations, then one `db.users.getMany` of the
+  hosts of the visible events.
+- **Event page, not a host:** one `getMany` of the hosts and everyone
+  `going`. Nothing host-only is built.
+- **Event page, a host:** `db.users.list()` — the whole directory, in
+  display-name order — because the invite and share pickers choose from
+  everyone. Only the page asks for it (`getEventDetailForViewer(…, { pickers:
+  true })`); until S5 replaces the pickers with a People search (M13-D11),
+  this read grows with every employee who has signed in.
+- **API routes that load the event's detail** (edit, publish, cancel,
+  approve, reject, restore, remove, invite, register): no pickers, so one
+  `getMany` of the hosts and the people involved — for a host, everyone with
+  a registration; the invite and share lists come back `null`.
+- **Invite, share and removal routes:** `db.users.get` of the one target.
+- **Personas:** `getMany` of the five fixtures.
+
+`getMany` de-duplicates the ids, drops malformed ones, and binds at most 500
+per statement (`ID_BATCH`; SQL Server allows 2,100 parameters, and 2008 R2 has
+no `STRING_SPLIT` or JSON to pass a list); no ids, no statement. Lists strip
+the email address — they reach the browser, and screens never show one — and
+keep `hasEmail`; only `get`, which the share route sends with, keeps it.
+
+**New invitations and shares** go only to people `isAddressable()`
+([lib/permissions.ts](../lib/permissions.ts)): a fixture or an active
+employee (C3, C4). The pickers leave everyone else out — and share recipients
+also need `hasEmail` — and the invite (`POST`) and share routes answer anyone
+else with the same `404` as nobody at all (reason `invitee_unavailable` /
+`recipient_unavailable` in the audit row), so the answer does not reveal
+whether someone left. Nothing already there is taken away: an inactive or
+unidentifiable employee stays on the invite list and in the attendee lists,
+keeps their registration, and a `going` one still counts; revoking their
+invitation stays open.
 
 `/unauthorized` shows a fixed text per reason (`no_session`,
 `session_expired`, `identity_unavailable`, `not_eligible`,
@@ -1639,6 +1710,9 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | Identity | [lib/session.ts](../lib/session.ts) — server only |
 | Session tokens, the cookie, the secret, the IIS identity check, sign-in, page refusals | [lib/auth/](../lib/auth/) — server only, except [lib/auth/routes.ts](../lib/auth/routes.ts) (paths, `returnTo` checks and the proxy's rule, no secrets) |
 | The People directory (read-only) and the employee mapping rows | [lib/data/people.ts](../lib/data/people.ts), [lib/data/peopleTable.mts](../lib/data/peopleTable.mts) and `insertUserMapping` in [lib/data/users.ts](../lib/data/users.ts) — server only |
+| Reading and showing users: the People-backed user read, batching, and the resolver | [lib/data/users.ts](../lib/data/users.ts) and `toResolvedUser` in [lib/data/rows.ts](../lib/data/rows.ts) — server only |
+| Initials, avatar accent, a People name and the role rule, shared by sign-in, the session and the lists | [lib/userDisplay.ts](../lib/userDisplay.ts) — pure |
+| Who may be offered as a new invitee or share recipient | `isAddressable` in [lib/permissions.ts](../lib/permissions.ts) |
 | Persistence boundary, ids and timestamps | [lib/db.ts](../lib/db.ts) — server only |
 | SQL and data access | [lib/data/](../lib/data/) — server only; connection string and pool in [lib/data/client.ts](../lib/data/client.ts) |
 | Soft deletion, the `DeletedAt IS NULL` read filter and the event-row lock (`lockEvent`) | [lib/data/events.ts](../lib/data/events.ts) |

@@ -30,6 +30,7 @@ import type {
   AttendeeRemovalAvailability,
   AttendeeRestoreAvailability,
   CancellationAvailability,
+  DirectoryStanding,
   EventRecord,
   InvitationAvailability,
   InvitationListAvailability,
@@ -117,6 +118,18 @@ export function canViewEvent(event: EventRecord, user: User): boolean {
  */
 export function canManageEvent(event: EventRecord, user: User): boolean {
   return user.role === "admin" || isHost(event, user);
+}
+
+/**
+ * May this person be offered, or accepted, as a new invitee or a new share
+ * recipient (M13 S4, C3 and C4)? A development fixture or an employee with
+ * exactly one active People row: yes. An inactive employee, or one the
+ * directory cannot identify, keeps every invitation, registration and place
+ * they already have, and is shown wherever they already appear -- but nobody
+ * starts something new with them. The pickers and the routes both ask this.
+ */
+export function isAddressable(person: { standing: DirectoryStanding }): boolean {
+  return person.standing === "fixture" || person.standing === "active";
 }
 
 /**

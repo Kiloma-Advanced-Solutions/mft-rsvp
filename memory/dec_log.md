@@ -3333,3 +3333,105 @@ the domain format; the production People name with a SELECT-only grant; one
 secret across PM2 instances. Employees display blank in lists until S4.
 `first_sign_in` is logged by every request that found no mapping row, so a
 race logs it more than once while creating one row.
+
+## 2026-11-25 — M13 S4: People-backed user display, batched user reads, and the signed-in user from the token alone (M13-D1, D3, D11, D12, D14, D-S2-2, D-S3-2)
+
+Context: S4 makes the board show employees as People knows them, on top of S3
+(`9cf2b2e`). The S4 plan review settled five questions, recorded here as
+`M13-D-S4-<n>`:
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S4-1 (C1) | **The signed-in user is the verified token and nothing else**, for employees and development personas alike: id, name and role from the token; initials and accent computed from its name and id by the functions every list uses; no email or title. **No per-request read** of `Events_Users` or People. A development token must name one of the five fixtures (`not_persona`), stated where the token is used now that no row read refuses other ids. The personas' avatar colours may change from their stored ones. The token stays a snapshot of identity and role at sign-in; no live role refresh, no lifetime change. **Completes M13-D-S2-2**, whose temporary primary-key read is removed, and with it `user_missing`. | M13-D5's goal of no query per request; one source of identity; the rail and the lists can never disagree. |
+| M13-D-S4-2 (C2) | **Employee initials and accent are computed, never stored**: initials from the first letter of the first and the last word of the name (first and last name for an employee; Hebrew and English); accent a stable hash of the application user id over the existing six accents. The same helpers (`lib/userDisplay.ts`) for everyone, fixtures included. Employees have no job title; fixtures keep theirs (M13-D14). | Nothing copied from People (M13-D1); a person looks the same everywhere. |
+| M13-D-S4-3 (C3) | **A mapping row whose username no People row carries, or more than one does, is never guessed**: the fixed label "משתמש לא זמין" (`USER_LABELS.unavailable`), no email, `member`, never offered as a new invitee or share recipient. Its history — registrations, invitations, hosting — stays and is shown under the label; nothing is deleted or rewritten. | M13-D4's no-guessing rule, applied to display; a missing directory row grants nothing. |
+| M13-D-S4-4 (C4, and Option A of the inactive-employee review) | **Inactive employees keep everything they have and start nothing new.** They are shown by People name wherever they appear, their registrations are kept and a `going` one still counts toward capacity (M13-D14), and nothing is cleaned up automatically. They are left out of the invite and share pickers, and the invite (`POST`) and share routes answer them with the same `404` as nobody at all; revoking their invitation stays open. The rule is `isAddressable()` in `lib/permissions.ts`, asked by both the pickers and the routes. **Option A (approved 2026-11-25): an inactive employee, and one whose People record is missing or ambiguous (M13-D-S4-3), has the effective role `member` whenever another person's permission check evaluates them** — whatever `Events_UserRoles` says. That role is never anyone's own: the signed-in person's role comes only from their token. It changes one outcome: an inactive *former admin* is no longer someone who "may manage" every event, so a host can take back their `going` place through the existing removal control, subject to every existing event rule (approval or invite-only, published, not started, not cancelled). An active admin's place stays protected (`manager`). A former organizer is unaffected — no rule about another person reads `organizer` — and hosts stay protected by hosting, not by role. | M13-D12 refuses inactive recipients; S4 is the first time employees reach these lists with real addresses, and the same 404 does not reveal that someone left. Option A: a manager's place is not removable because a manager leaves by withdrawing (2026-09-30); an inactive employee cannot sign in, so cannot withdraw, and if a former admin kept the role nobody — no host, no other admin — could ever free the seat, contradicting TASKS.md M13 and M13-D14 ("hosts can remove them with the existing controls"). TASKS.md also gives inactive employees no access, so they hold no elevated standing either. Before S4 every employee's role read as empty, so this keeps that for inactive employees while fixing it for active ones. Trade-off: the signed-in person's role is a one-hour snapshot, so someone made inactive mid-session can still act as an admin until their session ends, while other people's checks already treat them as a `member`; a host could remove their place in that window. Accepted: it grants nobody anything new, and status changes take effect at the next session (TASKS.md M13). |
+| M13-D-S4-5 (C5) | **Minimal Events-owned DEV test data for the live check**, created through the application, not by SQL: one draft, invite-only event organized by PersonID 28187's mapping row, and one invitation of PersonID 28185's mapping row. Left in place; cleanup needs explicit approval. The S3 temporary role row is untouched. | No employee hosted or was invited to anything, so the host and invite lists could not otherwise show one. |
+
+What S4 decided without a separate question, all within the approved scope:
+
+- **Other employees' roles come from `Events_UserRoles`** by sign-in's rule
+  (`directoryRole`, now shared by sign-in and the resolver). Before S4 an
+  employee's role read as the NULL `Events_Users.Role` wherever the board
+  reasons about someone else, so an employee admin was offered as an
+  invitee, could not be emailed an invite-only event they may see, and had a
+  removable place. The S4 status row's "and the role table" is this.
+- **The signed-in person's own role is never this effective role**: it comes
+  only from their token, as before.
+- **Lists carry no email address.** The host's pickers now carry every
+  employee who has signed in, and they reach the browser; nothing on a screen
+  shows an address. `hasEmail` is kept server-side; only `db.users.get`, used
+  by the routes that act on one person, keeps the address. Fixtures' stored
+  addresses no longer reach the browser either.
+- **Share recipients also need a usable address**, so a host is not offered
+  someone the send would refuse.
+- **The full-directory read stays for the host's pickers** until S5's search
+  (M13-D11); every other screen reads only the people it shows.
+
+Verified: `typecheck`, `lint`, `build`, `check:tsql`, `check:logging`,
+`check:redaction`, `check:auth` (the resolver for fixtures, active, inactive,
+missing, ambiguous and nameless rows, NULL and blank email, every role value;
+Hebrew and English initials; the accent's stability and spread; de-duplication,
+malformed ids, an empty set reading nothing, 1,200 ids in three statements;
+the statement's shape; the board and detail loaders against a controlled store
+— which ids are read, never the directory for a non-host, who is a candidate,
+recipient or removable; the routes' refusals; the token-only user and the
+persona rule), `db:check`, `git diff --check`. Twelve deliberate breakages
+(an inactive or unidentifiable employee keeping a role, the role table ignored,
+an ambiguous row guessed, batches over the limit, no de-duplication, pickers
+ignoring addressability or addresses, the board reading the directory, the
+accent palette, the persona rule, the rail's accent, the invite route's
+refusal) were each caught, and the code restored. The user read run read-only
+against DEV: 7 rows, both employees resolved with their People names, the
+organizer's role from the role table, no address in a list. Under `next dev`:
+Daniel (organizer) and Tom (member) — board, detail, the invite picker listing
+the two employees by name, the same avatar colour in the rail and the lists,
+an invite-only event a 404 for Tom, no address in any page. On a local
+production build bound to `127.0.0.1` with simulated IIS headers: both
+employees signed in with their existing mapping rows and roles, the rail
+showing the People name and computed initials, the draft created and the
+invitation added through the API, the host's page showing both employees by
+name with no address or username anywhere in it, the draft a 404 for the
+invitee, sharing a draft refused, the persona route a 404.
+
+DEV rows written: one `Events_Events` row,
+`e8bb1eb6-08e2-4f44-acba-dde60cd714cb` ("M13 S4 test — draft, do not
+publish", draft, invite-only), one `Events_EventInvites` row (that event,
+PersonID 28185's mapping row), and the nine audit rows those requests wrote.
+People unchanged (row count and checksum of every row); `Events_Users`,
+`Events_UserRoles`, registrations and co-hosts unchanged.
+
+Review: an independent review of the S4 diff found no correctness or
+authorization defect. It found that every API route which loads the event's
+detail (edit, publish, cancel, approve, reject, restore, remove, invite) read
+the whole directory, joined to People, for a host only to discard the picker
+lists. Fixed: `getEventDetailForViewer` takes `pickers`, which only the event
+page passes; without it a host's load reads just the hosts and the people
+with registrations, and the invite and share lists are `null` (no route reads
+them). `check:auth` holds both paths and that only the page asks; making
+`pickers` the default is caught. It also asked whether the People joins can
+use People's username index: on DEV the compiled plan shows index seeks on
+`IX_People_UserName` for both; production depends on People's collation and
+column type (below). Noted and left as known limitations: an unreadable or
+misconfigured People table now fails every page, not only sign-in, as a
+generic 500; employees have an empty title, so the pickers' title search
+never matches them.
+
+Inactive-employee review (before the commit): traced an active admin, an
+inactive former admin, an inactive former organizer, an inactive member, and
+a missing or ambiguous People record through the resolver, the permission
+rules and the invite, share and removal routes. Option A was approved as
+recorded in M13-D-S4-4. `check:auth` now also holds that a `going` attendee
+with no People row, or two — each with an admin role row — is listed under
+the label, counted, and removable by a host, that the existing event rules
+(draft, cancelled, started, open access) still close removal for them, and
+that an active admin's place stays closed as `manager` while an inactive
+former admin's is open. Letting an unresolved or inactive record keep its
+role row's role is caught.
+
+Consequences: the host's event page reads the whole directory, joined to
+People, until S5 — fine on DEV, growing with every employee who signs in. Every user read joins People by username in this
+database's collation, so in production a People collation that differs would
+keep those joins from using People's username index (a deployment check in
+[s_status.md](s_status.md)). A change in People shows in lists at the next
+page load, but in the signed-in person's own rail only at their next sign-in.

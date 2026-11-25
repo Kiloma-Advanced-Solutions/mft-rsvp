@@ -103,7 +103,10 @@ wanted. Their role is `organizer` or `admin` only if the organization's
 permissions application recorded one in `Events_UserRoles`; otherwise they are
 a `member`. The first sign-in creates their row in `Events_Users`, holding the
 People username and nothing else. Someone People does not know, or knows as
-inactive, sees `/unauthorized`. There are no personas: the switcher is not
+inactive, sees `/unauthorized`. Everywhere the board shows an employee it
+shows their People name, with initials and an avatar colour computed from it,
+and no job title; the session carries only who signed in, so nothing about the
+signed-in person is looked up again until their next sign-in. There are no personas: the switcher is not
 rendered, the persona route answers 404 and persona sessions are refused, and
 each request must carry the identity IIS authenticated, matching the session.
 

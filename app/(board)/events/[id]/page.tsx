@@ -69,7 +69,8 @@ export default async function EventDetailPage({
     searchParams,
   ]);
   audit.forEvent(id);
-  const detail = await getEventDetailForViewer(id, viewer);
+  // The one caller that renders the invite and share pickers (M13 S4).
+  const detail = await getEventDetailForViewer(id, viewer, { pickers: true });
 
   if (!detail) {
     // Missing, hidden or deleted alike -- and `invalid` when `id` is not even

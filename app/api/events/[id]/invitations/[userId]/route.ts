@@ -34,10 +34,11 @@ import {
   canManageEvent,
   getInvitationAvailability,
   getInvitationRevocationAvailability,
+  isAddressable,
 } from "@/lib/permissions";
 import { noteCommitted } from "@/lib/requestContext";
 import { getCurrentUser } from "@/lib/session";
-import type { EventDetailContext, User } from "@/lib/types";
+import type { EventDetailContext, ResolvedUser } from "@/lib/types";
 
 type Context = RouteContext<"/api/events/[id]/invitations/[userId]">;
 
@@ -50,14 +51,15 @@ type Context = RouteContext<"/api/events/[id]/invitations/[userId]">;
  *   - 403 for a caller who can see the event but may not manage it;
  *   - 404 for a target who is not a person in the product -- a malformed id
  *     included, which `db.users.get` answers with `null` rather than a driver
- *     error. Who the people are is no secret (`GET /api/session` lists them),
+ *     error -- and, for a new invitation, for one nobody may invite anew: an
+ *     inactive employee or one the directory cannot identify (M13 S4). Who the people are is no secret (`GET /api/session` lists them),
  *     but this is only reached by a manager anyway.
  *
  * Every refusal comes before any write, and nothing reads a body.
  */
 async function loadInvitationTarget(
   context: Context,
-): Promise<{ detail: EventDetailContext; invitee: User }> {
+): Promise<{ detail: EventDetailContext; invitee: ResolvedUser }> {
   const [viewer, { id, userId }] = await Promise.all([
     getCurrentUser(),
     context.params,
@@ -88,7 +90,13 @@ async function loadInvitationTarget(
  */
 export const POST = withErrorHandling(
   async (_request: Request, context: Context) => {
-    const { detail, invitee } = await loadInvitationTarget(context);
+    const { detail, invitee: resolved } = await loadInvitationTarget(context);
+
+    // An inactive employee, or one the directory cannot identify, is not
+    // invited anew (M13 S4, C3 and C4). The same 404 as nobody at all, so the
+    // answer does not say which it was. Revoking stays open to them.
+    if (!isAddressable(resolved)) throw ApiError.notFound(undefined, "invitee_unavailable");
+    const invitee = resolved.user;
 
     const availability = getInvitationAvailability(detail.event, { invitee });
     if (availability.state === "closed") {
@@ -135,7 +143,10 @@ export const POST = withErrorHandling(
  */
 export const DELETE = withErrorHandling(
   async (_request: Request, context: Context) => {
-    const { detail, invitee } = await loadInvitationTarget(context);
+    const {
+      detail,
+      invitee: { user: invitee },
+    } = await loadInvitationTarget(context);
 
     const availability = getInvitationRevocationAvailability(detail.event, {
       inviteeId: invitee.id,

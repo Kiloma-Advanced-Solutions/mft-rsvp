@@ -246,6 +246,14 @@ temporary `Events_UserRoles` row (`organizer`, `UpdatedBy = 'M13-S3 temporary
 test role'`). Removing that row needs explicit approval. Details: the
 2026-11-25 entries in [dec_log.md](dec_log.md).
 
+**S4 display test data on DEV (M13 S4, 2026-11-25).** Created through the
+application, signed in as those two test identities on a local production
+build: one draft event, `e8bb1eb6-08e2-4f44-acba-dde60cd714cb`, titled "M13
+S4 test — draft, do not publish", organized by 28187's mapping row, invite-only;
+and one row in `Events_EventInvites` inviting 28185's mapping row to it. No
+registration. As a draft it is visible only to its host and admins. Left in
+place; removing either needs explicit approval.
+
 **Why this matters for every task:** switching persona is how visibility and
 permission rules get verified. An invite-only event must vanish entirely for
 someone who was not invited — not be hidden in the browser, but be absent from

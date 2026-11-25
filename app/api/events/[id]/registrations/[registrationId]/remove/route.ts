@@ -75,9 +75,13 @@ export const POST = withErrorHandling(
 
     // The rule needs to know who the place belongs to, because a manager's own
     // place is not removable this way. A registration always has its person --
-    // the foreign key refuses an orphan -- so a miss is the same 404.
-    const attendee = await db.users.get(registration.userId);
-    if (!attendee) throw ApiError.notFound();
+    // the foreign key refuses an orphan -- so a miss is the same 404. An
+    // employee's role is the role table's, as for everyone the board reasons
+    // about; an inactive one, or one the directory cannot identify, is a
+    // member, so their place can still be taken back (M13-D14, S4).
+    const resolved = await db.users.get(registration.userId);
+    if (!resolved) throw ApiError.notFound();
+    const attendee = resolved.user;
 
     const availability = getAttendeeRemovalAvailability(detail.event, {
       registration,

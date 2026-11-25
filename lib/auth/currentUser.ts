@@ -2,12 +2,12 @@
  * Who is making this request: the session check behind `getCurrentUser()`
  * (M13 S2, decisions M13-D5, D6, D8 and D9). SERVER ONLY.
  *
- * Built from its inputs rather than reaching for them -- the cookie, the
- * `Authorization` header and the user lookup are handed in -- the same way
- * `createErrorHandling` in `lib/apiHandler.ts` is handed its audit recorder.
- * `lib/session.ts` binds it to Next's `cookies()` and `headers()` and to
- * `db.users.get`; `scripts/check-auth.mts` binds it to synthetic ones, so
- * every case below is checked without a server or a database.
+ * Built from its inputs rather than reaching for them -- the cookie and the
+ * `Authorization` header are handed in -- the same way `createErrorHandling`
+ * in `lib/apiHandler.ts` is handed its audit recorder. `lib/session.ts` binds
+ * it to Next's `cookies()` and `headers()`; `scripts/check-auth.mts` binds it
+ * to synthetic ones, so every case below is checked without a server or a
+ * database -- and it reads no database at all (M13 S4, C1).
  *
  * THE CHECKS, in order. The first that fails decides the answer.
  *
@@ -21,7 +21,10 @@
  *      lifetime, every claim. A development token outside development fails
  *      here.
  *   4. The IIS identity against the token's subject (`checkIdentity`).
- *   5. The user row the token names. Gone: the session is no longer valid.
+ *   5. A development token must name one of the five development fixtures
+ *      (`isPersonaId`). Only the persona route issues one, and it issues one
+ *      for nobody else; this states the rule where the token is used too, in
+ *      place of the user-row read that used to refuse any other id.
  *
  * Every failure is a refusal in every environment. Nobody is ever resolved as
  * a default persona: someone whose session is missing or expired must not
@@ -35,12 +38,16 @@
  * route handler `withErrorHandling` turns it into the response; in a page
  * render `getCurrentUser()` turns it into a redirect (`./pageRefusal.ts`).
  *
- * TRUSTED AND NOT. Identity and role come only from the verified token. The
- * user row is read for what the token does not carry -- email, title,
- * initials, accent -- because today's `User` and its components need them.
- * That read is `Events_Users` by primary key, never People, and is a
- * temporary S2 measure (M13-D-S2-2) until S4 builds the user
- * from the token and the organization's directory.
+ * FROM THE TOKEN ONLY (M13 S4, C1). Identity, name and role come from the
+ * verified token and nothing else, for an employee and a development persona
+ * alike; the initials and the avatar's accent are computed from the token's
+ * name and id by the same functions every list uses (`lib/userDisplay.ts`),
+ * so the person in the rail looks exactly like the same person in a list.
+ * Nothing is read per request -- not `Events_Users`, not People -- so the
+ * session is a snapshot of who signed in and with what role, for its one-hour
+ * life. The signed-in `User` carries no email or job title: nothing shows the
+ * signed-in person their own, and every route that needs somebody's address
+ * reads it for that person.
  *
  * LOGGING. Every refusal logs `auth.session_rejected` with the reason code and
  * nothing else: no token, cookie, header, username, name or id.
@@ -52,8 +59,10 @@ import { ApiError } from "../api.ts";
 import { log } from "../log.ts";
 import { noteActor } from "../requestContext.ts";
 import type { User } from "../types.ts";
+import { accentFor, initialsFor } from "../userDisplay.ts";
 import { isDevelopment, requireSessionConfig } from "./config.ts";
 import { checkIdentity } from "./identity.ts";
+import { isPersonaId } from "./personas.ts";
 import { verifySession } from "./token.ts";
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -63,8 +72,6 @@ export type CurrentUserSources = {
   readSessionCookie: () => Promise<string | undefined>;
   /** The raw `Authorization` header, as IIS forwarded it. */
   readAuthorization: () => Promise<string | null>;
-  /** `Events_Users` by id. */
-  loadUser: (id: string) => Promise<User | null>;
   /** Read on every call; `process.env` by default. */
   env?: Environment;
   /** The clock; now by default. */
@@ -111,11 +118,17 @@ export function createCurrentUserResolver(sources: CurrentUserSources): () => Pr
       refuse("session_expired", "identity_mismatch");
     }
 
-    const row = await sources.loadUser(session.uid);
-    if (!row) refuse("session_expired", "user_missing");
+    if (session.dev && !isPersonaId(session.uid)) refuse("session_expired", "not_persona");
 
-    // Identity and role from the token; only the display fields from the row.
-    const user: User = { ...row, id: session.uid, name: session.name, role: session.role };
+    const user: User = {
+      id: session.uid,
+      name: session.name,
+      email: "",
+      title: "",
+      role: session.role,
+      initials: initialsFor(session.name),
+      accent: accentFor(session.uid),
+    };
     noteActor(user, false);
     return user;
   };

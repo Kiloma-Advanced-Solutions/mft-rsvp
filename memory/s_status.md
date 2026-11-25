@@ -5,23 +5,27 @@ progresses — it is current state, not a changelog.
 
 ## Active milestone
 
-**M13, organizational users and sign-in — S0, S1 and S2 done; S3 implemented
-and verified, awaiting your approval to commit; S4–S7 not started.**
+**M13, organizational users and sign-in — S0–S3 done; S4 implemented and
+verified, awaiting your approval to commit; S5–S7 not started.**
 On `yardenah/m13-organizational-auth`, created from `yardenah/events-board`
 at `d439a79`. S0 (`552d283`) is documentation only — the M13 requirements,
 the decision register and this plan. S1 (`c314a88`) is migration 0005, applied
 to shared DEV on 2026-11-23 and verified there; it is **not** applied to
 production (see [dec_log.md](dec_log.md), 2026-11-23). S2 (`fd2eed8`) is
 signed sessions, the IIS identity check, page redirects and development-only
-personas ([dec_log.md](dec_log.md), 2026-11-24). S3 — organizational sign-in at
-`/api/user`, the read-only People directory, employee mapping rows, and the
-end of the development default persona — is in the working tree on top of
-`fd2eed8`, not yet committed ([dec_log.md](dec_log.md), 2026-11-25). How it all
+personas ([dec_log.md](dec_log.md), 2026-11-24). S3 (`9cf2b2e`) is
+organizational sign-in at `/api/user`, the read-only People directory, employee
+mapping rows, and the end of the development default persona
+([dec_log.md](dec_log.md), 2026-11-25). S4 — People-backed user display: one
+resolver for every user the board shows, batched reads of only the people a
+screen needs, other employees' roles from `Events_UserRoles`, and the signed-in
+user built from the token alone — is in the working tree on top of `9cf2b2e`,
+not yet committed ([dec_log.md](dec_log.md), 2026-11-25, "M13 S4"). How it all
 works: [a_system.md](a_system.md) "Sessions and sign-in". The requirements are
 in [TASKS.md](../TASKS.md) §5 M13, the approved decisions in the M13 register
 in [dec_log.md](dec_log.md) (2026-11-22). Under `next dev` the board runs on
 development personas; a production build signs employees in through IIS.
-Employees display blank (no name in lists, no initials) until S4.
+Employees show their People name, with computed initials and no job title.
 
 Slices, each finished with the command chain in [CLAUDE.md](../CLAUDE.md)
 before the next starts, and each started only on explicit approval:
@@ -31,8 +35,8 @@ before the next starts, and each started only on explicit approval:
 | S0 | Documentation: this file, [TASKS.md](../TASKS.md) M13, the M13 register, the Server Actions convention in [CLAUDE.md](../CLAUDE.md) and [a_system.md](a_system.md) | Review | Your review |
 | S1 | Migration 0005, additive: `Events_Users.UserName` and nullable display columns; `Events_UserRoles` | `check:tsql`, script review; applied to shared DEV 2026-11-23 and verified | Applying it to production (SQL Server 2008 R2), after the checks below |
 | S2 | Session core: `jose`, the server-only token module, cookie and identity helpers, `getCurrentUser()` from the token, the `proxy.ts` redirect, `/unauthorized` and `/server-error`, development personas on the same token, `401 session_expired` and the reload in `fetchJson`, a new `check:auth` self-test | Done (`fd2eed8`): the full chain with `check:auth`; all five personas against DEV; a local production build with simulated IIS headers | The IIS checks below |
-| S3 | Sign-in: `/api/user`, the configured People name, creating the mapping row, auth logging, a `db:check` probe of People | Done, uncommitted: the full chain with `check:auth` and `db:check`; a local production build on 127.0.0.1 with simulated IIS headers against DEV, two People test accounts | Your approval to commit. The IIS checks below |
-| S4 | Reading users: joined to People and the role table, only the users a page needs, no title for employees | Persona click-through; nothing leaks | — |
+| S3 | Sign-in: `/api/user`, the configured People name, creating the mapping row, auth logging, a `db:check` probe of People | Done (`9cf2b2e`): the full chain with `check:auth` and `db:check`; a local production build on 127.0.0.1 with simulated IIS headers against DEV, two People test accounts | The IIS checks below |
+| S4 | Reading users: joined to People and the role table, only the users a page needs, no title for employees | Done, uncommitted: the full chain with `check:auth` and `db:check`; the user read run read-only against DEV; an organizer and a member persona under `next dev`; a local production build on 127.0.0.1 with simulated IIS headers, the two People test accounts and one draft test event | Your approval to commit. The collation check below |
 | S5 | People search with `purpose=invite` and `purpose=share`, inviting and sharing by username, the pickers | Host and non-host; at most five results; invited people still offered for sharing; inactive and no-email cases | — |
 | S6 | Hosting: `basePath: "/MFT_Events"` from a build-time setting, the `fetchJson` prefix, absolute URLs from the configured application URL, the cookie path, share and email links with the prefix | Production build with the prefix set; click-through | — |
 | S7 | Architecture and environment documentation; the deployment checklist | — | Running the checklist |
@@ -46,7 +50,9 @@ local work; all of them come before production:
   signed-in person.
 - The production People name, a `SELECT`-only grant on it for the
   application's login, and whether the People and Events databases share a
-  collation (a mismatch breaks the joins between them).
+  collation (a mismatch breaks the joins between them; since S4 every user
+  read joins People by username, and a mismatch would also keep those joins
+  from using People's username index).
 - Migration 0005 on SQL Server 2008 R2: its precondition passes on the
   production database, the driver, TLS and TDS connection works, and the
   permissions application has `INSERT` and `UPDATE` on `Events_UserRoles`.
@@ -64,7 +70,7 @@ local work; all of them come before production:
 - What `AllowEmails` means — a business question for People's owner, not a
   technical check.
 
-Open items after S3:
+Open items after S4:
 
 - **Three eligible People usernames** contain characters the board's username
   pattern does not accept (two with Hebrew letters, one with a `#`; counted by
@@ -74,11 +80,26 @@ Open items after S3:
   accounts (PersonID 28185, 28187), and one temporary `Events_UserRoles` row
   (`organizer`, `UpdatedBy = 'M13-S3 temporary test role'`) for 28187.
   Removing that row needs your explicit approval.
+- **DEV test data** from S4, created through the application on 2026-11-25 and
+  left in place: the draft event `e8bb1eb6-08e2-4f44-acba-dde60cd714cb`
+  ("M13 S4 test — draft, do not publish"), organized by PersonID 28187's
+  mapping row, and its one invitation (`Events_EventInvites`, that event and
+  PersonID 28185's mapping row). Removing them needs your explicit approval.
 - **The DEV login can write to People.** The application never does —
   `check:tsql` now also refuses a write through the interpolated People name —
   but production should grant SELECT only (M13-D16).
-- **S4** makes employees display properly: today their name shows only for
-  themselves (it is in their session), and blank in lists, with no initials.
+- **The host's invite and share pickers still read the whole directory**:
+  every `Events_Users` row with its People row, once per render of the event
+  page for a host (the API routes do not). Small on DEV (7 rows); in
+  production it grows with every employee who has signed in. S5 replaces the
+  pickers with a People search (M13-D11).
+- **Every page now depends on People being readable**: an invalid
+  `EVENTS_PEOPLE_TABLE`, or a login without SELECT on People, fails the board
+  and the event pages with a generic 500 (and, under `next dev`, the persona
+  page) — not only sign-in. Not named in the log as a People problem.
+- **A signed-in session is a snapshot** (S4, C1): name and role are the ones
+  sign-in put in the token, for up to an hour, as before; the board no longer
+  reads the session's user row on every request.
 
 **M12, application logging and the audit log — merged** (PR #56, merge
 commit `d439a79`, 2026-11-17). The D16 performance findings and the

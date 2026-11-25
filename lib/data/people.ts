@@ -1,11 +1,13 @@
 /**
- * The one read of the organization's People directory (M13-D2, D4, D7).
+ * The identity read of the organization's People directory (M13-D2, D4, D7).
  * SERVER ONLY -- it reaches `client.ts`, which is `server-only`.
  *
  * Organizational sign-in reads one person, once per session, in one statement:
  * the People row or rows for the username, with the role the permissions
  * application recorded and the Events Board's own mapping row, if either
- * exists. Nothing reads People on an ordinary request.
+ * exists. That is the only identity read: who is signed in is never looked up
+ * in People again. Showing people -- names, addresses, active state -- reads
+ * People too, through `./users.ts` (M13 S4), with the same table name.
  *
  * READ-ONLY. People belongs to the organization; this module SELECTs and does
  * nothing else, and `check:tsql` refuses a write in `lib/data/` against any
@@ -50,8 +52,12 @@ type DirectoryRow = {
   MappingId: string | null;
 };
 
-/** The configured People name, or a thrown error the sign-in route reports as misconfiguration. */
-function peopleTable(): string {
+/**
+ * The configured People name, validated and bracket-quoted, or a thrown
+ * `PeopleConfigError`: sign-in reports it as misconfiguration, and the user
+ * reads (`./users.ts`) let it fail the request like any other database fault.
+ */
+export function peopleTable(): string {
   const parsed = parsePeopleTable(process.env[PEOPLE_TABLE_VAR]);
   if (!parsed.ok) throw new PeopleConfigError();
   return parsed.quoted;

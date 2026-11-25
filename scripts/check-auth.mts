@@ -62,7 +62,19 @@ const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { re
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === "server-only") return { url: "data:text/javascript,", shortCircuit: true };
-    return nextResolve(specifier, context);
+    // The S4 loader checks (section 14) run `lib/events.ts` against a store
+    // they control: its `./db` becomes whatever the check put on `globalThis`.
+    const parent = (context as { parentURL?: string }).parentURL ?? "";
+    if (specifier === "./db" && parent.endsWith("/lib/events.ts")) {
+      return { url: "data:text/javascript,export const db = globalThis.__checkAuthDb;", shortCircuit: true };
+    }
+    try {
+      return nextResolve(specifier, context);
+    } catch (error) {
+      // Next resolves `./date` to `./date.ts`; bare Node needs the extension.
+      if (/^\.\.?\//.test(specifier) && !/\.[cm]?[jt]sx?$/.test(specifier)) return nextResolve(`${specifier}.ts`, context);
+      throw error;
+    }
   },
 });
 
@@ -78,6 +90,7 @@ const { createCurrentUserResolver } = await import("../lib/auth/currentUser.ts")
 const { assertPersonaRouteAvailable, isPersonaId } = await import("../lib/auth/personas.ts");
 const { currentRequestContext, runWithRequestContext } = await import("../lib/requestContext.ts");
 const { DEFAULT_USER_ID, SEED_USER_IDS } = await import("../lib/seed.ts");
+const { accentFor, initialsFor } = await import("../lib/userDisplay.ts");
 const { readFileSync } = await import("node:fs");
 import type { AuditInput } from "../lib/audit.ts";
 import type { User } from "../lib/types.ts";
@@ -536,16 +549,9 @@ async function expectRejected(name: string, token: string | undefined, reasons: 
 
 const DEFAULT_ID = DEFAULT_USER_ID;
 const REQUEST_ID = "5e6f7a8b-1111-4222-8333-444455556666";
-const ROW: User = {
-  id: UID,
-  name: "Row Display Name",
-  email: "row@example.invalid",
-  title: "Synthetic Title",
-  role: "member",
-  initials: "RD",
-  accent: "blue",
-};
-const DEFAULT_ROW: User = { ...ROW, id: DEFAULT_ID, name: "Synthetic Default Persona" };
+/** A development fixture, for the persona tokens below (M13 S4: a development token must name one). */
+const PERSONA_ID = SEED_USER_IDS.daniel;
+const PERSONA = { kind: "development", uid: PERSONA_ID, name: NAME, role: "member" } as const;
 const DEV_ENV = { NODE_ENV: "development", EVENTS_SESSION_SECRET: SECRET_TEXT };
 const PROD_ENV = { NODE_ENV: "production", EVENTS_SESSION_SECRET: SECRET_TEXT, EVENTS_IIS_DOMAIN: DOMAIN };
 const IIS_SELF = `Bearer ${DOMAIN}\\${USERNAME}`;
@@ -553,8 +559,6 @@ const IIS_SELF = `Bearer ${DOMAIN}\\${USERNAME}`;
 type Attempt = {
   user?: User;
   error?: unknown;
-  /** Every id the resolver asked the user store for. */
-  lookups: string[];
   actor: { userId: string; name: string; fallback: boolean } | undefined;
 };
 
@@ -562,19 +566,16 @@ type Sources = {
   env: Record<string, string | undefined>;
   cookie?: string;
   authorization?: string | null;
-  rows?: User[];
 };
 
-/** The resolver with synthetic sources; every id it looks up lands in `lookups`. */
-function resolverFor(options: Sources, lookups: string[]) {
-  const rows = new Map((options.rows ?? [ROW, DEFAULT_ROW]).map((row) => [row.id, row]));
+/**
+ * The resolver with synthetic sources. Since M13 S4 (C1) it is handed no user
+ * store at all: there is nothing it could look anybody up in.
+ */
+function resolverFor(options: Sources) {
   return createCurrentUserResolver({
     readSessionCookie: async () => options.cookie,
     readAuthorization: async () => options.authorization ?? null,
-    loadUser: async (id) => {
-      lookups.push(id);
-      return rows.get(id) ?? null;
-    },
     env: options.env,
     now: () => NOW,
   });
@@ -582,14 +583,13 @@ function resolverFor(options: Sources, lookups: string[]) {
 
 /** Runs the resolver once, in its own request context. */
 async function resolveWith(options: Sources): Promise<Attempt> {
-  const lookups: string[] = [];
-  const resolve = resolverFor(options, lookups);
+  const resolve = resolverFor(options);
   return runWithRequestContext(REQUEST_ID, async () => {
     try {
       const user = await resolve();
-      return { user, lookups, actor: currentRequestContext().actor };
+      return { user, actor: currentRequestContext().actor };
     } catch (error) {
-      return { error, lookups, actor: currentRequestContext().actor };
+      return { error, actor: currentRequestContext().actor };
     }
   });
 }
@@ -626,45 +626,44 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
 
 {
   const org = await signSession(ORG, SECRET, NOW);
-  const dev = await signSession(DEV, SECRET, NOW);
+  const dev = await signSession(PERSONA, SECRET, NOW);
   const expiredOrg = await signSession(ORG, SECRET, at(-7200));
-  const expiredDev = await signSession(DEV, SECRET, at(-7200));
+  const expiredDev = await signSession(PERSONA, SECRET, at(-7200));
   const [h, p, sig] = dev.split(".");
   const tamperedDev = `${h}.${p}.${(sig[0] === "A" ? "B" : "A") + sig.slice(1)}`;
 
   // M13 S3, C1: there is no default persona any more, in development either.
   const devMissing = await attempt({ env: DEV_ENV });
   add(
-    "session: development, no cookie -> 401 session_expired missing, nobody looked up, no actor",
-    outcome(devMissing) === "401 session_expired missing" && devMissing.lookups.length === 0 && devMissing.actor === undefined,
+    "session: development, no cookie -> 401 session_expired missing, no actor",
+    outcome(devMissing) === "401 session_expired missing" && devMissing.actor === undefined,
     outcome(devMissing),
   );
   const emptyCookie = await attempt({ env: DEV_ENV, cookie: "" });
   add(
     "session: development, an empty cookie counts as no cookie",
-    outcome(emptyCookie) === "401 session_expired missing" && emptyCookie.lookups.length === 0,
+    outcome(emptyCookie) === "401 session_expired missing",
   );
 
   const prodMissing = await attempt({ env: PROD_ENV, authorization: IIS_SELF });
   add(
-    "session: production, no cookie -> 401 session_expired, nobody looked up",
-    outcome(prodMissing) === "401 session_expired missing" && prodMissing.lookups.length === 0,
+    "session: production, no cookie -> 401 session_expired",
+    outcome(prodMissing) === "401 session_expired missing",
     outcome(prodMissing),
   );
 
   const valid = await attempt({ env: PROD_ENV, cookie: org, authorization: IIS_SELF });
   add(
     "session: production, a valid token and a matching identity resolve the user",
-    outcome(valid) === "ok" && valid.user?.id === UID && valid.lookups.join() === UID,
+    outcome(valid) === "ok" && valid.user?.id === UID,
     outcome(valid),
   );
   add(
-    "session: identity and role come from the token, display fields from the row",
-    valid.user?.role === "organizer" &&
-      valid.user?.name === NAME &&
-      valid.user?.email === ROW.email &&
-      valid.user?.title === ROW.title &&
-      valid.user?.initials === ROW.initials,
+    "session (S4 C1): the user is the token alone -- id, name, role; no email or title; initials and accent computed",
+    JSON.stringify(valid.user) ===
+      JSON.stringify({ id: UID, name: NAME, email: "", title: "", role: "organizer", initials: initialsFor(NAME), accent: accentFor(UID) }) &&
+      initialsFor(NAME) === "SN",
+    JSON.stringify(valid.user),
   );
   add(
     "session: the actor is noted, not as a fallback",
@@ -676,13 +675,14 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
   const devSession = await attempt({ env: DEV_ENV, cookie: dev });
   add(
     "session: development, a persona token resolves without an IIS identity",
-    outcome(devSession) === "ok" && devSession.user?.id === UID && devSession.user?.role === "member",
+    outcome(devSession) === "ok" && devSession.user?.id === PERSONA_ID && devSession.user?.role === "member" &&
+      devSession.user?.accent === accentFor(PERSONA_ID) && devSession.user?.initials === initialsFor(NAME),
     outcome(devSession),
   );
   const devInProd = await attempt({ env: PROD_ENV, cookie: dev, authorization: IIS_SELF });
   add(
     "session: production, a persona token -> 401 session_expired dev_token",
-    outcome(devInProd) === "401 session_expired dev_token" && devInProd.lookups.length === 0,
+    outcome(devInProd) === "401 session_expired dev_token",
     outcome(devInProd),
   );
 
@@ -690,12 +690,12 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
     ["an expired persona token", expiredDev, "expired"],
     ["a tampered persona token", tamperedDev, "bad_signature"],
     ["a garbage cookie", "not-a-token", "malformed"],
-    ["a token signed with another secret", await signSession(DEV, OTHER_SECRET, NOW), "bad_signature"],
+    ["a token signed with another secret", await signSession(PERSONA, OTHER_SECRET, NOW), "bad_signature"],
   ] as const) {
     const result = await attempt({ env: DEV_ENV, cookie });
     add(
       `session: development, ${label} -> 401 ${reason}, never the default persona`,
-      outcome(result) === `401 session_expired ${reason}` && !result.lookups.includes(DEFAULT_ID) && result.user === undefined,
+      outcome(result) === `401 session_expired ${reason}` && result.user === undefined,
       outcome(result),
     );
   }
@@ -705,7 +705,7 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
   const noHeader = await attempt({ env: PROD_ENV, cookie: org });
   add(
     "session: production, no IIS identity -> 401 identity_unavailable",
-    outcome(noHeader) === "401 identity_unavailable identity_unavailable" && noHeader.lookups.length === 0,
+    outcome(noHeader) === "401 identity_unavailable identity_unavailable",
     outcome(noHeader),
   );
   const badHeader = await attempt({ env: PROD_ENV, cookie: org, authorization: "Basic c3ludGg6cHc=" });
@@ -717,7 +717,7 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
   const otherPerson = await attempt({ env: PROD_ENV, cookie: org, authorization: `${DOMAIN}\\other.user` });
   add(
     "session: production, somebody else's identity -> 401 session_expired identity_mismatch",
-    outcome(otherPerson) === "401 session_expired identity_mismatch" && otherPerson.lookups.length === 0,
+    outcome(otherPerson) === "401 session_expired identity_mismatch",
     outcome(otherPerson),
   );
   const devUnderIdentity = await attempt({ env: { ...DEV_ENV, EVENTS_IIS_DOMAIN: DOMAIN }, cookie: dev, authorization: IIS_SELF });
@@ -727,10 +727,11 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
     outcome(devUnderIdentity),
   );
 
-  const gone = await attempt({ env: DEV_ENV, cookie: dev, rows: [DEFAULT_ROW] });
+  // S4 C1: no user row is read any more, so the persona rule is stated where the token is used.
+  const gone = await attempt({ env: DEV_ENV, cookie: await signSession(DEV, SECRET, NOW) });
   add(
-    "session: a token for a user row that is gone -> 401 user_missing, never the default persona",
-    outcome(gone) === "401 session_expired user_missing" && gone.lookups.join() === UID,
+    "session: development, a persona token naming somebody who is not a fixture -> 401 not_persona",
+    outcome(gone) === "401 session_expired not_persona" && gone.user === undefined,
     outcome(gone),
   );
 
@@ -738,7 +739,7 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
     const misconfigured = await attempt({ env, authorization: IIS_SELF });
     add(
       `session: ${env.NODE_ENV}, no secret -> 500, and no fallback`,
-      outcome(misconfigured) === "500 internal session_misconfigured" && misconfigured.lookups.length === 0,
+      outcome(misconfigured) === "500 internal session_misconfigured",
       outcome(misconfigured),
     );
   }
@@ -808,8 +809,9 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
 
   const session = readFileSync(new URL("../lib/session.ts", import.meta.url), "utf8");
   add(
-    "personas: listPersonas is empty outside development and filters to fixtures",
-    /if \(!isDevelopment\(\)\) return \[\];/.test(session) && session.includes(".filter((user) => isPersonaId(user.id))"),
+    "personas: listPersonas is empty outside development, reads just the five and filters to fixtures",
+    /if \(!isDevelopment\(\)\) return \[\];/.test(session) && session.includes("db.users.getMany(PERSONA_ORDER)") &&
+      session.includes('.filter(({ user, standing }) => standing === "fixture" && isPersonaId(user.id))') && !session.includes("db.users.list("),
   );
 }
 
@@ -826,7 +828,7 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
   // The handler a route would be: who is asking first, then its own rules,
   // then the write. Inside the wrapper's request context, as in a real route.
   const call = async (sources: Sources, body?: () => never) => {
-    const resolve = resolverFor(sources, []);
+    const resolve = resolverFor(sources);
     const handler = withHandling(
       async (request: Request, context: { params: Promise<{ id: string }> }) => {
         void request;
@@ -939,7 +941,7 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
     misconfigured.length === 2 && misconfigured.every((line) => line.level === "error" && line.reason === "secret_missing"),
   );
   const text = authLines.join("\n");
-  const forbiddenValues = [SECRET_TEXT, USERNAME, "other.user", NAME, ROW.name, ROW.email, UID, DEFAULT_ID, "c3ludGg6cHc=", "eyJ"];
+  const forbiddenValues = [SECRET_TEXT, USERNAME, "other.user", NAME, UID, DEFAULT_ID, PERSONA_ID, "c3ludGg6cHc=", "eyJ"];
   add(
     "log: no line carries a token, secret, username, name, email, user id or header",
     forbiddenValues.every((value) => !text.includes(value)),
@@ -1350,12 +1352,12 @@ const NOT_ELIGIBLE = "/unauthorized?reason=not_eligible";
   const dev = await signInCase({ env: DEV_ENV, authorization: `Bearer ${SIGN_IN_USER}` });
   add(
     "sign-in: under next dev -> the persona choice, the identity header never read",
-    dev.location === "/unauthorized?reason=no_session" && dev.headerReads === 0 && dev.lookups.length === 0 && dev.issued.length === 0,
+    dev.location === "/unauthorized?reason=no_session" && dev.headerReads === 0 && dev.issued.length === 0,
   );
 
   // 2. Configuration.
   const noSecret = await signInCase({ env: { NODE_ENV: "production" } });
-  add("sign-in: no session secret -> /server-error, nothing read", noSecret.location === "/server-error" && noSecret.lookups.length === 0);
+  add("sign-in: no session secret -> /server-error, nothing read", noSecret.location === "/server-error");
   const badPeople = await signInCase({
     people: () => {
       throw Object.assign(new Error("x"), { name: "PeopleConfigError" });
@@ -1392,7 +1394,7 @@ const NOT_ELIGIBLE = "/unauthorized?reason=not_eligible";
     const run = await signInCase({ authorization: header });
     add(
       `sign-in: ${label} identity -> identity_unavailable, People not read`,
-      run.location === "/unauthorized?reason=identity_unavailable" && run.lookups.length === 0 && run.issued.length === 0,
+      run.location === "/unauthorized?reason=identity_unavailable" && run.issued.length === 0,
       run.location,
     );
   }
@@ -1400,7 +1402,7 @@ const NOT_ELIGIBLE = "/unauthorized?reason=not_eligible";
     const run = await signInCase({ authorization: `Bearer ${DOMAIN}\\${name}` });
     add(
       `sign-in: a well-formed username with ${label} -> not_eligible (the pattern is not widened), People not read`,
-      run.location === NOT_ELIGIBLE && run.lookups.length === 0 && reasonOf(run) === "auth.sign_in_refused:username_unsupported",
+      run.location === NOT_ELIGIBLE && reasonOf(run) === "auth.sign_in_refused:username_unsupported",
       run.location,
     );
   }
@@ -1485,30 +1487,6 @@ const NOT_ELIGIBLE = "/unauthorized?reason=not_eligible";
   );
 }
 
-// C2: an organizational mapping row has NULL display columns until S4.
-{
-  const { toUser } = await import("../lib/data/rows.ts");
-  const { isPlausibleRecipientEmail } = await import("../lib/emails/recipientEmail.ts");
-  const mapped = toUser({ Id: SIGN_IN_ROW_ID.toUpperCase(), Name: null, Email: null, Title: null, Role: null, Initials: null, Accent: null });
-  add(
-    "display: a mapping row's NULL text columns become empty strings, nothing invented",
-    mapped.id === SIGN_IN_ROW_ID && mapped.name === "" && mapped.email === "" && mapped.title === "" && mapped.initials === "",
-    JSON.stringify(mapped),
-  );
-  let crashed = false;
-  try {
-    // What the invite and share pickers do to every candidate, and what the share route does to the address.
-    const query = "a";
-    void (mapped.name.toLocaleLowerCase().includes(query) || mapped.title.toLocaleLowerCase().includes(query));
-    void isPlausibleRecipientEmail(mapped.email);
-  } catch {
-    crashed = true;
-  }
-  add("display: searching and the email check survive a mapping row", !crashed && isPlausibleRecipientEmail(mapped.email) === false);
-  const fixture = toUser({ Id: SIGN_IN_ROW_ID, Name: "N", Email: "e@x.y", Title: "T", Role: "organizer", Initials: "NN", Accent: "blue" });
-  add("display: a fixture row is unchanged", fixture.name === "N" && fixture.email === "e@x.y" && fixture.role === "organizer" && fixture.accent === "blue");
-}
-
 // The sign-in route, the data module and the boundaries, as written.
 {
   const route = readFileSync(new URL("../app/api/user/route.ts", import.meta.url), "utf8");
@@ -1536,6 +1514,381 @@ const NOT_ELIGIBLE = "/unauthorized?reason=not_eligible";
     session.indexOf("verifySession(token") > -1 && session.indexOf("verifySession(token") < session.indexOf("cookieStore.set(SESSION_COOKIE"),
   );
   add("session: no default persona is wired in", !/DEFAULT_USER_ID|defaultUserId/.test(session));
+}
+
+/* ------------------------------------- 14. People-backed user display (S4) */
+
+const { toResolvedUser } = await import("../lib/data/rows.ts");
+const { AVATAR_ACCENTS, directoryRole, personName } = await import("../lib/userDisplay.ts");
+const { USER_LABELS } = await import("../lib/labels.ts");
+const { isAddressable, canViewEvent: canView } = await import("../lib/permissions.ts");
+import type { UserReadRow } from "../lib/data/rows.ts";
+import type { EventRecord, Registration, ResolvedUser } from "../lib/types.ts";
+
+/** A read row with every People and role column empty -- what a fixture comes back as. */
+function readRow(fields: Partial<UserReadRow> & { Id: string }): UserReadRow {
+  return {
+    UserName: null, Name: null, Email: null, Title: null, Role: null,
+    PeopleMatches: 0, FirstName: null, LastName: null, PeopleEmail: null, IsActive: null, DirectoryRole: null,
+    ...fields,
+  };
+}
+/** An organizational mapping row whose username exactly one People row carries. */
+function employeeRow(id: string, fields: Partial<UserReadRow> = {}): UserReadRow {
+  return readRow({
+    Id: id.toUpperCase(), UserName: `synth.${id.slice(0, 4)}`, PeopleMatches: 1,
+    FirstName: "Synthetic", LastName: "Employee", PeopleEmail: "synthetic.employee@example.invalid", IsActive: true,
+    ...fields,
+  });
+}
+const sid = (n: number) => `5a5a5a5a-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+// The resolver: one function, every kind of row.
+{
+  const fixture = toResolvedUser(readRow({ Id: sid(1).toUpperCase(), Name: "Daniel Ross", Email: "daniel@example.invalid", Title: "Synthetic Title", Role: "organizer" }));
+  add(
+    "resolve: a fixture keeps its stored name, email, title and role; initials and accent are computed",
+    fixture.standing === "fixture" && fixture.user.id === sid(1) && fixture.user.name === "Daniel Ross" &&
+      fixture.user.email === "daniel@example.invalid" && fixture.user.title === "Synthetic Title" && fixture.user.role === "organizer" &&
+      fixture.user.initials === "DR" && fixture.user.accent === accentFor(sid(1)) && fixture.hasEmail,
+    JSON.stringify(fixture),
+  );
+  add("resolve: a fixture with an unknown stored role is a member", toResolvedUser(readRow({ Id: sid(1), Name: "X Y", Role: "owner" })).user.role === "member");
+
+  const employee = toResolvedUser(employeeRow(sid(2), { FirstName: "  Synthetic ", LastName: " Employee  ", PeopleEmail: " synthetic.employee@example.invalid " }));
+  add(
+    "resolve: an employee's name and email come from People, trimmed; no title; member without a role row",
+    employee.standing === "active" && employee.user.id === sid(2) && employee.user.name === "Synthetic Employee" &&
+      employee.user.email === "synthetic.employee@example.invalid" && employee.user.title === "" && employee.user.role === "member" &&
+      employee.user.initials === "SE" && employee.user.accent === accentFor(sid(2)) && employee.hasEmail,
+    JSON.stringify(employee),
+  );
+  const stale = toResolvedUser(employeeRow(sid(2), { Name: "Stored Name", Email: "stored@example.invalid", Title: "Stored Title", Role: "admin" }));
+  add(
+    "resolve: an employee is never shown from Events_Users columns, nor given their role",
+    stale.user.name === "Synthetic Employee" && stale.user.email !== "stored@example.invalid" && stale.user.title === "" && stale.user.role === "member",
+  );
+  const roles = ([[null, "member"], ["member", "member"], ["organizer", "organizer"], ["admin", "admin"], ["superuser", "member"], ["Admin", "member"], ["", "member"]] as const)
+    .map(([raw, expected]) => [raw, toResolvedUser(employeeRow(sid(3), { DirectoryRole: raw })).user.role, expected] as const);
+  add(
+    "resolve: an active employee's role is Events_UserRoles by the sign-in rule -- organizer, admin, otherwise member",
+    roles.every(([, actual, expected]) => actual === expected) && roles.every(([raw, , expected]) => directoryRole(raw) === expected),
+    JSON.stringify(roles),
+  );
+
+  const noMail = toResolvedUser(employeeRow(sid(4), { PeopleEmail: null }));
+  const blankMail = toResolvedUser(employeeRow(sid(4), { PeopleEmail: "   " }));
+  add(
+    "resolve: a NULL or blank People email is an empty address, and no usable one",
+    noMail.user.email === "" && !noMail.hasEmail && blankMail.user.email === "" && !blankMail.hasEmail && noMail.standing === "active",
+  );
+
+  const inactive = toResolvedUser(employeeRow(sid(5), { IsActive: false, DirectoryRole: "admin" }));
+  add(
+    "resolve: an inactive employee keeps their People name, is inactive, and holds no elevated role",
+    inactive.standing === "inactive" && inactive.user.name === "Synthetic Employee" && inactive.user.role === "member" && !isAddressable(inactive),
+    JSON.stringify(inactive),
+  );
+
+  for (const [label, row] of [
+    ["no People row", employeeRow(sid(6), { PeopleMatches: 0, FirstName: null, LastName: null, PeopleEmail: null, IsActive: null, DirectoryRole: "admin" })],
+    ["two People rows (the first is not guessed)", employeeRow(sid(6), { PeopleMatches: 2, DirectoryRole: "admin" })],
+    ["a People row with no usable name", employeeRow(sid(6), { FirstName: "  ", LastName: "", DirectoryRole: "admin" })],
+  ] as const) {
+    const resolved = toResolvedUser(row);
+    add(
+      `resolve: ${label} -> the fixed label, no email, member, unavailable`,
+      resolved.standing === "unavailable" && resolved.user.name === USER_LABELS.unavailable && resolved.user.email === "" &&
+        !resolved.hasEmail && resolved.user.role === "member" && resolved.user.title === "" && resolved.user.initials === "?" &&
+        resolved.user.accent === accentFor(sid(6)) && !isAddressable(resolved),
+      JSON.stringify(resolved),
+    );
+  }
+  add(
+    "resolve: only fixtures and active employees are addressable",
+    isAddressable({ standing: "fixture" }) && isAddressable({ standing: "active" }) && !isAddressable({ standing: "inactive" }) && !isAddressable({ standing: "unavailable" }),
+  );
+}
+
+// Initials and accent.
+{
+  const cases: [string, string][] = [
+    ["Maya Cohen", "MC"], ["maya cohen", "MC"], ["Priya  Nair", "PN"], ["Anna Maria de la Cruz", "AC"], ["Cher", "C"],
+    ["מיכל לוי", "מל"], ["יעל בן דוד", "יד"], ["'Neil O'Brien", "NO"], ["  ", "?"], ["", "?"], ["— ...", "?"], ["Ünal Şahin", "ÜŞ"],
+  ];
+  const wrong = cases.filter(([name, expected]) => initialsFor(name) !== expected).map(([name]) => `${name}:${initialsFor(name)}`);
+  add("display: initials are the first letters of the first and last name, Hebrew and English", wrong.length === 0, wrong.join());
+  add("display: a People name is first and last name, trimmed", personName(" יעל ", " בן דוד ") === "יעל בן דוד" && personName("A", "") === "A");
+  const ids = Array.from({ length: 600 }, (_, index) => sid(index));
+  const accents = new Set(ids.map((id) => accentFor(id)));
+  add(
+    "display: the accent is stable per id, case-blind, always one of the six, and uses all six",
+    ids.every((id) => accentFor(id) === accentFor(id.toUpperCase()) && AVATAR_ACCENTS.includes(accentFor(id))) &&
+      accents.size === 6 && AVATAR_ACCENTS.length === 6,
+    [...accents].join(),
+  );
+}
+
+// The batching and the statement.
+{
+  const { idBatches, idFilter, userReadStatement, getUsers, ID_BATCH } = await import("../lib/data/users.ts");
+  add("batch: no ids, or only malformed ones, make no batch", idBatches([]).length === 0 && idBatches(["", "not-a-uuid", "x"]).length === 0);
+  const duplicates = idBatches([sid(1), sid(1).toUpperCase(), sid(2), "nope", sid(1)]);
+  add("batch: ids are de-duplicated case-blind, lower-cased, in first-seen order", JSON.stringify(duplicates) === JSON.stringify([[sid(1), sid(2)]]));
+  const many = idBatches(Array.from({ length: 1200 }, (_, index) => sid(index)));
+  add(
+    "batch: 1,200 ids are three statements of at most 500 parameters",
+    ID_BATCH === 500 && many.map((batch) => batch.length).join() === "500,500,200" && new Set(many.flat()).size === 1200,
+  );
+  add("batch: the filter binds one parameter per id", idFilter([sid(1), sid(2), sid(3)]) === "WHERE  u.Id IN (@id0, @id1, @id2)");
+  const previous = process.env.EVENTS_DB_CONNECTION_STRING;
+  delete process.env.EVENTS_DB_CONNECTION_STRING;
+  let empty: unknown;
+  try {
+    empty = await getUsers(["not-a-uuid", ""]);
+  } catch (error) {
+    empty = error;
+  }
+  if (previous !== undefined) process.env.EVENTS_DB_CONNECTION_STRING = previous;
+  add("batch: getUsers with no usable id answers [] without touching the database", Array.isArray(empty) && empty.length === 0, String(empty));
+
+  const statement = userReadStatement("[dbo].[People]", idFilter([sid(1)]));
+  add(
+    "sql: the user read is one SELECT -- no write, no 2008 R2-incompatible feature",
+    /^\s*SELECT /.test(statement) && !/\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|CREATE|STRING_SPLIT|OPENJSON|IIF|TRY_CONVERT|OFFSET|FETCH)\b/i.test(statement),
+  );
+  add(
+    "sql: People is reached by username, TOP 1 by PersonID, with the match count beside it, never a guess",
+    /OUTER\s+APPLY \(SELECT TOP 1 [^)]*FROM\s+\[dbo\]\.\[People\] AS x\s+WHERE\s+x\.UserName = u\.UserName COLLATE DATABASE_DEFAULT\s+ORDER\s+BY x\.PersonID ASC\) AS p/.test(statement) &&
+      /OUTER\s+APPLY \(SELECT COUNT\(\*\) AS PeopleMatches\s+FROM\s+\[dbo\]\.\[People\] AS y\s+WHERE\s+y\.UserName = u\.UserName COLLATE DATABASE_DEFAULT\) AS m/.test(statement) &&
+      /LEFT\s+JOIN dbo\.Events_UserRoles AS r\s+ON r\.UserName = u\.UserName/.test(statement) && /WHERE\s+u\.Id IN \(@id0\);/.test(statement),
+    statement,
+  );
+  const users = readFileSync(new URL("../lib/data/users.ts", import.meta.url), "utf8");
+  const builder = users.slice(users.indexOf("export function userReadStatement"), users.indexOf("export function idBatches"));
+  add(
+    "sql: the only interpolations are the validated People name and the id filter",
+    (builder.match(/\$\{[^}]*\}/g) ?? []).sort().join() === "${people},${people},${where}" &&
+      (users.match(/userReadStatement\(/g) ?? []).length === 3 && users.includes("userReadStatement(people, idFilter(batch))") &&
+      users.includes('userReadStatement(peopleTable(), "")'),
+  );
+  add(
+    "sql: screens get no addresses -- only getUser keeps the email",
+    users.includes("return (await readUsers(ids)).map(withoutEmail);") && users.includes(".map((row) => withoutEmail(toResolvedUser(row)))") &&
+      /export async function getUser\([^]*?await readUsers\(\[id\]\)/.test(users),
+  );
+}
+
+// The screens' loaders, against a store the checks control.
+{
+  const FUTURE = "2099-03-01T10:00:00.000Z";
+  const ORGANIZER = toResolvedUser(readRow({ Id: sid(10), Name: "Fixture Organizer", Email: "fo@example.invalid", Title: "T", Role: "organizer" }));
+  const MEMBER = toResolvedUser(readRow({ Id: sid(11), Name: "Fixture Member", Email: "fm@example.invalid", Title: "T", Role: "member" }));
+  const OTHER_HOST = toResolvedUser(readRow({ Id: sid(12), Name: "Other Host", Email: "oh@example.invalid", Title: "T", Role: "organizer" }));
+  const EMP_ADMIN = toResolvedUser(employeeRow(sid(20), { DirectoryRole: "admin", FirstName: "Admin" }));
+  const EMP_ACTIVE = toResolvedUser(employeeRow(sid(21), { FirstName: "Active" }));
+  const EMP_NOMAIL = toResolvedUser(employeeRow(sid(22), { FirstName: "Nomail", PeopleEmail: null }));
+  const EMP_INACTIVE = toResolvedUser(employeeRow(sid(23), { FirstName: "Inactive", IsActive: false, DirectoryRole: "admin" }));
+  const EMP_MISSING = toResolvedUser(employeeRow(sid(24), { PeopleMatches: 0, DirectoryRole: "admin" }));
+  const EMP_AMBIGUOUS = toResolvedUser(employeeRow(sid(25), { PeopleMatches: 2, DirectoryRole: "admin" }));
+  const DIRECTORY: ResolvedUser[] = [ORGANIZER, MEMBER, OTHER_HOST, EMP_ADMIN, EMP_ACTIVE, EMP_NOMAIL, EMP_INACTIVE, EMP_MISSING, EMP_AMBIGUOUS];
+
+  const event = (id: number, fields: Partial<EventRecord>): EventRecord => ({
+    id: sid(id), title: `E${id}`, summary: "", description: "", startsAt: FUTURE, endsAt: FUTURE, location: { kind: "online" },
+    category: "social", accent: "blue", capacity: null, access: "open", status: "published", organizerId: ORGANIZER.user.id,
+    coHostIds: [], invitedUserIds: [], createdAt: FUTURE, updatedAt: FUTURE, ...fields,
+  }) as EventRecord;
+  const INVITE = event(100, {
+    access: "invite", coHostIds: [OTHER_HOST.user.id],
+    invitedUserIds: [EMP_ACTIVE.user.id, EMP_INACTIVE.user.id, EMP_MISSING.user.id, EMP_ADMIN.user.id, EMP_NOMAIL.user.id],
+  });
+  const OPEN = event(101, { organizerId: OTHER_HOST.user.id });
+  const DRAFT = event(102, { status: "draft", organizerId: EMP_ACTIVE.user.id });
+  const INVITE_EMPTY = event(103, { access: "invite" });
+  const EVENTS = [INVITE, OPEN, DRAFT, INVITE_EMPTY];
+  const registration = (n: number, eventId: string, userId: string): Registration =>
+    ({ id: sid(200 + n), eventId, userId, status: "going", createdAt: FUTURE, updatedAt: FUTURE }) as Registration;
+  const REGISTRATIONS = [
+    registration(1, INVITE.id, EMP_INACTIVE.user.id),
+    registration(2, INVITE.id, EMP_ACTIVE.user.id),
+    registration(3, INVITE.id, EMP_ADMIN.user.id),
+    registration(4, OPEN.id, MEMBER.user.id),
+    // Unresolvable people with an admin role row, going on an event nobody invited them to.
+    registration(5, INVITE_EMPTY.id, EMP_MISSING.user.id),
+    registration(6, INVITE_EMPTY.id, EMP_AMBIGUOUS.user.id),
+  ];
+
+  const calls = { list: 0, getMany: [] as string[][] };
+  (globalThis as Record<string, unknown>).__checkAuthDb = {
+    events: {
+      list: async () => EVENTS,
+      get: async (id: string) => EVENTS.find((candidate) => candidate.id === id) ?? null,
+    },
+    registrations: {
+      list: async (filter?: { eventId: string }) => (filter ? REGISTRATIONS.filter((row) => row.eventId === filter.eventId) : REGISTRATIONS),
+    },
+    users: {
+      list: async () => {
+        calls.list += 1;
+        return DIRECTORY;
+      },
+      getMany: async (ids: Iterable<string>) => {
+        const asked = [...ids];
+        calls.getMany.push(asked);
+        return DIRECTORY.filter((person) => asked.includes(person.user.id));
+      },
+    },
+  };
+  const reset = () => {
+    calls.list = 0;
+    calls.getMany = [];
+  };
+  const { getVisibleEventsWithContext, getEventDetailForViewer } = await import("../lib/events.ts");
+  const names = (users: { name: string }[] | null | undefined) => (users ?? []).map((user) => user.name).join("|");
+
+  reset();
+  const memberBoard = await getVisibleEventsWithContext(MEMBER.user);
+  add(
+    "board: a member reads only the hosts of the events they see, in one read, and never the directory",
+    memberBoard.map((context) => context.event.id).join() === OPEN.id && calls.list === 0 && calls.getMany.length === 1 &&
+      JSON.stringify(calls.getMany[0]) === JSON.stringify([OTHER_HOST.user.id]) && memberBoard[0].hosts[0]?.name === "Other Host",
+    JSON.stringify(calls),
+  );
+  reset();
+  const adminBoard = await getVisibleEventsWithContext(EMP_ADMIN.user);
+  add(
+    "board: an employee admin (role from the role table) sees every event; still one read of hosts only, an employee host by People name",
+    adminBoard.length === 4 && calls.list === 0 && calls.getMany.length === 1 &&
+      new Set(calls.getMany[0]).size === 3 && adminBoard.find((context) => context.event.id === DRAFT.id)?.hosts[0]?.name === "Active Employee",
+    JSON.stringify(calls),
+  );
+
+  reset();
+  const guest = await getEventDetailForViewer(INVITE.id, EMP_ACTIVE.user, { pickers: true });
+  add(
+    "detail, not a host: reads only the hosts and who is going -- never the directory -- and builds nothing host-only",
+    guest !== null && calls.list === 0 && calls.getMany.length === 1 &&
+      [...calls.getMany[0]].sort().join() === [ORGANIZER, OTHER_HOST, EMP_INACTIVE, EMP_ACTIVE, EMP_ADMIN].map(({ user }) => user.id).sort().join() &&
+      guest.invitations === null && guest.shareRecipients === null && guest.requests.length === 0 && guest.managedAttendees.length === 0,
+    JSON.stringify(calls),
+  );
+  add(
+    "detail, not a host: an inactive employee who is going is still shown by name and still counted",
+    names(guest?.attendees).includes("Inactive Employee") && guest?.attendanceCount === 2 + 3,
+    names(guest?.attendees),
+  );
+
+  reset();
+  const routeLoad = await getEventDetailForViewer(INVITE.id, ORGANIZER.user);
+  add(
+    "detail, host without pickers (every API route): reads only the hosts and everyone registered, never the directory; no picker lists",
+    calls.list === 0 && calls.getMany.length === 1 &&
+      [...calls.getMany[0]].sort().join() === [ORGANIZER, OTHER_HOST, EMP_INACTIVE, EMP_ACTIVE, EMP_ADMIN].map(({ user }) => user.id).sort().join() &&
+      routeLoad?.invitations === null && routeLoad?.shareRecipients === null && routeLoad.managedAttendees.length === 3,
+    JSON.stringify(calls),
+  );
+  reset();
+  const host = await getEventDetailForViewer(INVITE.id, ORGANIZER.user, { pickers: true });
+  add("detail, host with pickers (the event page): reads the whole directory, once, and nothing else", calls.list === 1 && calls.getMany.length === 0, JSON.stringify(calls));
+  const candidates = (host?.invitations?.candidates ?? []).map((user) => user.id).sort().join();
+  add(
+    "detail, host: new invitees are addressable non-managers not yet invited -- no inactive, unavailable or employee admin",
+    candidates === [MEMBER].map(({ user }) => user.id).sort().join(),
+    names(host?.invitations?.candidates),
+  );
+  add(
+    "detail, host: everyone already invited stays listed, inactive and unavailable included",
+    (host?.invitations?.invitees ?? []).map(({ invitee }) => invitee.id).sort().join() ===
+      [EMP_ACTIVE, EMP_INACTIVE, EMP_MISSING, EMP_ADMIN, EMP_NOMAIL].map(({ user }) => user.id).sort().join() &&
+      names(host?.invitations?.invitees.map(({ invitee }) => invitee)).includes(USER_LABELS.unavailable),
+  );
+  const fresh = await getEventDetailForViewer(INVITE_EMPTY.id, ORGANIZER.user, { pickers: true });
+  add(
+    "detail, host: on an empty invite list, an active employee with no address may still be invited -- an invitation needs none",
+    (fresh?.invitations?.candidates ?? []).map((user) => user.id).sort().join() ===
+      [MEMBER, OTHER_HOST, EMP_ACTIVE, EMP_NOMAIL].map(({ user }) => user.id).sort().join(),
+    names(fresh?.invitations?.candidates),
+  );
+  const recipients = (host?.shareRecipients ?? []).map((user) => user.id).sort().join();
+  add(
+    "detail, host: share recipients can see the event, are addressable and have an address (not the invited one without); an employee admin can see it",
+    recipients === [OTHER_HOST, EMP_ADMIN, EMP_ACTIVE].map(({ user }) => user.id).sort().join() && canView(INVITE, EMP_ADMIN.user),
+    names(host?.shareRecipients),
+  );
+  const removal = new Map((host?.managedAttendees ?? []).flatMap((row) => (row.status === "going" ? [[row.attendee.id, row.removal.state]] : [])));
+  const reasons = new Map((host?.managedAttendees ?? []).flatMap((row) => (row.status === "going" && row.removal.state === "closed" ? [[row.attendee.id, row.removal.reason]] : [])));
+  add(
+    "detail, host: an inactive former admin's place can be taken back; an active employee admin's cannot (manager)",
+    removal.get(EMP_INACTIVE.user.id) === "open" && removal.get(EMP_ACTIVE.user.id) === "open" &&
+      removal.get(EMP_ADMIN.user.id) === "closed" && reasons.get(EMP_ADMIN.user.id) === "manager" &&
+      EMP_INACTIVE.user.role === "member" && EMP_ADMIN.user.role === "admin",
+    JSON.stringify([...removal]),
+  );
+
+  // Option A (M13-D-S4-4): no People row, or more than one, grants nothing --
+  // even with an admin role row -- so a host can take the place back.
+  const unresolved = await getEventDetailForViewer(INVITE_EMPTY.id, ORGANIZER.user);
+  const unresolvedRemoval = new Map((unresolved?.managedAttendees ?? []).flatMap((row) => (row.status === "going" ? [[row.attendee.id, row.removal.state]] : [])));
+  add(
+    "detail, host: a going attendee with no People row, or two, is listed under the label, counted, and removable",
+    unresolvedRemoval.get(EMP_MISSING.user.id) === "open" && unresolvedRemoval.get(EMP_AMBIGUOUS.user.id) === "open" &&
+      (unresolved?.managedAttendees ?? []).every((row) => row.attendee.name === USER_LABELS.unavailable) &&
+      unresolved?.attendanceCount === 1 + 2 && names(unresolved?.attendees).split(USER_LABELS.unavailable).length - 1 === 2,
+    JSON.stringify([...unresolvedRemoval]),
+  );
+  const { getAttendeeRemovalAvailability } = await import("../lib/permissions.ts");
+  const going = registration(9, INVITE_EMPTY.id, EMP_MISSING.user.id);
+  const closedBy = (fields: Partial<EventRecord>) => {
+    const availability = getAttendeeRemovalAvailability({ ...INVITE_EMPTY, ...fields }, { registration: going, attendee: EMP_MISSING.user });
+    return availability.state === "closed" ? availability.reason : "open";
+  };
+  add(
+    "removal: for an unresolved attendee the existing event rules still apply -- draft, cancelled, started, open access",
+    closedBy({}) === "open" && closedBy({ status: "draft" }) === "draft" && closedBy({ status: "cancelled" }) === "cancelled" &&
+      closedBy({ startsAt: "2000-01-01T00:00:00.000Z" }) === "started" && closedBy({ access: "open" }) === "open_access",
+  );
+  delete (globalThis as Record<string, unknown>).__checkAuthDb;
+}
+
+// The routes and the current user, as written.
+{
+  const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const invite = read("app/api/events/[id]/invitations/[userId]/route.ts");
+  const post = invite.slice(invite.indexOf("export const POST"), invite.indexOf("export const DELETE"));
+  const del = invite.slice(invite.indexOf("export const DELETE"));
+  add(
+    "invite route: a new invitation refuses an unaddressable person before any rule or write; revoking does not",
+    /if \(!isAddressable\(resolved\)\) throw ApiError\.notFound\(undefined, "invitee_unavailable"\);/.test(post) &&
+      post.indexOf("isAddressable(resolved)") < post.indexOf("getInvitationAvailability(") &&
+      post.indexOf("isAddressable(resolved)") < post.indexOf("db.events.invite(") && !del.includes("isAddressable"),
+  );
+  const share = read("app/api/events/[id]/share-emails/[userId]/route.ts");
+  add(
+    "share route: an unaddressable recipient is the same 404, before the visibility rule and the send; the address is the resolved one",
+    /if \(!isAddressable\(resolved\)\) throw ApiError\.notFound\(undefined, "recipient_unavailable"\);/.test(share) &&
+      share.indexOf("isAddressable(resolved)") < share.indexOf("canViewEvent(event, recipient)") &&
+      share.indexOf("isAddressable(resolved)") < share.indexOf("await sendEventShareEmail(") && share.includes("recipientEmail: recipient.email"),
+  );
+  const remove = read("app/api/events/[id]/registrations/[registrationId]/remove/route.ts");
+  add("remove route: the attendee's role is the resolved one", /const resolved = await db\.users\.get\(registration\.userId\);[^]*?const attendee = resolved\.user;/.test(remove));
+  const persona = read("app/api/session/route.ts");
+  add("persona route: only a fixture row becomes a persona", persona.includes('if (!resolved || resolved.standing !== "fixture")'));
+  const current = read("lib/auth/currentUser.ts").replace(/^\s*(\/\/|\*|\/\*\*).*$/gm, "");
+  add(
+    "current user (C1): no store is handed in and nothing is read -- no db, no People, no loadUser",
+    !/loadUser|db\.|\bpeople\b|getPool|findDirectory/i.test(current) && !read("lib/session.ts").includes("loadUser"),
+  );
+  const events = read("lib/events.ts");
+  const board = events.slice(events.indexOf("export async function getVisibleEventsWithContext"), events.indexOf("export async function getEventForViewer"));
+  add("board: the loader never reads the whole directory", !board.includes("db.users.list(") && board.includes("db.users.getMany(visible.flatMap(getHostIds))"));
+  const { execFileSync } = await import("node:child_process");
+  const pickerCallers = execFileSync("git", ["grep", "-l", "pickers: true", "--", "app", "lib", "components"], { encoding: "utf8" }).trim().split("\n");
+  add("detail: only the event page asks for the pickers' whole-directory read", pickerCallers.join() === "app/(board)/events/[id]/page.tsx", pickerCallers.join());
+  const signIn = read("lib/auth/signIn.ts");
+  add(
+    "sign-in: name and role use the shared rules the lists use",
+    signIn.includes("personName(person.firstName, person.lastName)") && signIn.includes("directoryRole(person.role)"),
+  );
 }
 
 /* ------------------------------------------------------------------ report */

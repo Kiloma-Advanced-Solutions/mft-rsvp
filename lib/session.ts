@@ -40,6 +40,7 @@ import { PeopleConfigError } from "./data/people";
 import { db } from "./db";
 import { API_ERRORS } from "./labels";
 import { log } from "./log";
+import { PERSONA_ORDER } from "./seed";
 import { inRouteHandler, notePageRefusal, noteRequestId } from "./requestContext";
 import { requestIdFrom } from "./requestId";
 import type { User } from "./types";
@@ -49,14 +50,13 @@ const readAuthorization = async () => (await headers()).get("authorization");
 const resolveCurrentUser = createCurrentUserResolver({
   readSessionCookie: async () => (await cookies()).get(SESSION_COOKIE)?.value,
   readAuthorization,
-  loadUser: (id) => db.users.get(id),
 });
 
 /**
  * The same check for a page or layout render, run once per render: `AppShell`
  * and the page both ask, and React's `cache` -- scoped to one server render --
  * hands the second the first one's answer, refusal included. So a refused page
- * logs its refusal once, and a valid one reads the user row once.
+ * logs its refusal once, and a valid one verifies its token once.
  *
  * A refusal becomes a redirect (`pageRefusalFor`): a page cannot answer with a
  * JSON 401, and it must never render as anyone else instead. The render's
@@ -100,16 +100,17 @@ export function getCurrentUser(): Promise<User> {
 /**
  * The personas on offer, in the order the switcher should show them: the five
  * development fixtures, and nobody else. Empty outside a development server,
- * where there is no switching.
+ * where there is no switching -- and nothing is read there.
  *
- * Not `db.users.list()` itself, which stays a general-purpose read with no
- * opinion about who is a persona or in what order.
+ * Reads just the five (M13 S4), never the directory; the filter keeps it to
+ * fixtures even if an id were ever reused.
  */
 export async function listPersonas(): Promise<User[]> {
   if (!isDevelopment()) return [];
-  const users = await db.users.list();
-  return users
-    .filter((user) => isPersonaId(user.id))
+  const personas = await db.users.getMany(PERSONA_ORDER);
+  return personas
+    .filter(({ user, standing }) => standing === "fixture" && isPersonaId(user.id))
+    .map(({ user }) => user)
     .sort((a, b) => personaRank(a.id) - personaRank(b.id));
 }
 

@@ -92,12 +92,13 @@ import {
   type SeatRestore,
 } from "./data/seats";
 import { findDirectoryEntries, type DirectoryEntry } from "./data/people";
-import { findUserIdByUserName, getUser, insertUserMapping, listUsers } from "./data/users";
+import { findUserIdByUserName, getUser, getUsers, insertUserMapping, listUsers } from "./data/users";
 import type {
   EventRecord,
   EventStatus,
   Registration,
   RegistrationStatus,
+  ResolvedUser,
   User,
 } from "./types";
 
@@ -178,11 +179,21 @@ function now(): string {
 
 export const db = {
   users: {
-    async list(): Promise<User[]> {
+    /**
+     * Everyone, in display-name order. Only the host's invite and share
+     * pickers need the whole directory (until S5's search); everything else
+     * asks for the people it shows with `getMany`. See `lib/data/users.ts`.
+     */
+    async list(): Promise<ResolvedUser[]> {
       return listUsers();
     },
 
-    async get(id: string): Promise<User | null> {
+    /** The people these ids name, each once; batched, and no query for none. */
+    async getMany(ids: Iterable<string>): Promise<ResolvedUser[]> {
+      return getUsers(ids);
+    },
+
+    async get(id: string): Promise<ResolvedUser | null> {
       return getUser(id);
     },
 

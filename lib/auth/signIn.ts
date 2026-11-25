@@ -46,6 +46,7 @@ import "server-only";
 import { ApiError } from "../api.ts";
 import { log } from "../log.ts";
 import type { UserRole } from "../types.ts";
+import { directoryRole, personName } from "../userDisplay.ts";
 import { isDevelopment, requireSessionConfig } from "./config.ts";
 import { MAX_SIGN_IN_ATTEMPTS } from "./cookie.ts";
 import { isUsername, parseIisIdentity } from "./identity.ts";
@@ -75,8 +76,6 @@ export type SignInSources = {
 
 /** The longest name a session carries (`lib/auth/token.ts`). */
 const MAX_NAME_LENGTH = 200;
-
-const ELEVATED_ROLES: ReadonlySet<string> = new Set<UserRole>(["organizer", "admin"]);
 
 /** Refusals that are someone simply not being a board user, not a fault. */
 const ROUTINE = new Set(["development", "unknown_user", "inactive"]);
@@ -132,10 +131,10 @@ export function createSignIn(sources: SignInSources): (request: { returnTo?: str
     if (!isUsername(person.userName) || person.userName.toLowerCase() !== identity.username.toLowerCase()) {
       return refused("username_unsupported", NOT_ELIGIBLE);
     }
-    const name = `${person.firstName.trim()} ${person.lastName.trim()}`.trim();
+    const name = personName(person.firstName, person.lastName);
     if (name.length === 0 || name.length > MAX_NAME_LENGTH) return refused("name_unusable", NOT_ELIGIBLE);
 
-    const role: UserRole = person.role !== null && ELEVATED_ROLES.has(person.role) ? (person.role as UserRole) : "member";
+    const role: UserRole = directoryRole(person.role);
     const firstSignIn = person.mappingId === null;
     const uid = person.mappingId ?? (await sources.ensureMapping(person.userName));
 

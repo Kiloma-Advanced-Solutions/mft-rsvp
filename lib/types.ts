@@ -30,6 +30,27 @@ export type User = {
   accent: AccentKey;
 };
 
+/**
+ * Where a person stands in the organization's directory, as the server read
+ * it (M13 S4). Server-side only: it decides who may be offered as a new
+ * invitee or share recipient, and is never sent to the browser or rendered.
+ *
+ * - `fixture`     -- a development fixture: no People row, stored values.
+ * - `active`      -- an employee with exactly one active People row.
+ * - `inactive`    -- an employee whose one People row is inactive.
+ * - `unavailable` -- an employee whose username no People row carries, or
+ *                    more than one does; shown under a fixed label.
+ */
+export type DirectoryStanding = "fixture" | "active" | "inactive" | "unavailable";
+
+/** A user as the server resolved them: the `User`, and what only the server needs. */
+export type ResolvedUser = {
+  user: User;
+  standing: DirectoryStanding;
+  /** True when the address on record is one an email may be sent to. */
+  hasEmail: boolean;
+};
+
 /* ------------------------------------------------------------------ events */
 
 /**
@@ -465,7 +486,9 @@ export type EventDetailContext = EventWithContext & {
    * included -- so the list, the candidates and what may be done about them
    * are never assembled for a viewer who has no business seeing them. Unlike
    * `requests`, an empty list is meaningful to a host (it is where inviting
-   * starts), so "not yours" is `null` rather than empty.
+   * starts), so "not yours" is `null` rather than empty. Also `null` unless
+   * the caller asked for the pickers (`getEventDetailForViewer`'s `pickers`):
+   * only the event page does, because it is built from the whole directory.
    */
   invitations: EventInvitations | null;
   /**
@@ -474,7 +497,8 @@ export type EventDetailContext = EventWithContext & {
    *
    * **`null` for anyone who may not manage the event**, like `invitations`, so
    * nobody else is handed a list of the people who can see it. Sending an
-   * email grants nothing, so it never adds anybody who cannot.
+   * email grants nothing, so it never adds anybody who cannot. Like
+   * `invitations`, also `null` unless the caller asked for the pickers.
    */
   shareRecipients: User[] | null;
 };

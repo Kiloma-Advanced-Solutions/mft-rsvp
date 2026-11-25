@@ -6,7 +6,7 @@
  * One person per request, addressed by the URL like an invitation is, and with
  * **no body**: the session says who is sending, the URL says which event and
  * to whom, and everything the email carries -- the address, the names, the
- * link -- is read on the server. Nothing the client says is believed.
+ * link -- is read on the server; an employee's address and name from People. Nothing the client says is believed.
  *
  * It is not an invitation and changes nothing. No invite list, registration,
  * request or seat is touched; the email carries the event's canonical URL,
@@ -23,7 +23,9 @@
  *        answer, so this cannot confirm that a hidden event exists;
  *   403  the caller can see it but may not manage it;
  *   409  sharing is closed (draft, cancelled, started);
- *   404  the recipient is not a person in the product;
+ *   404  the recipient is not a person in the product, or is one nobody may
+ *        start something new with: an inactive employee, or one the
+ *        directory cannot identify (M13 S4);
  *   409  the recipient is the caller, or cannot see the event, or their stored
  *        address is not a plausible one;
  *   503  this server cannot send (no application URL or mail configuration);
@@ -51,6 +53,7 @@ import {
   canManageEvent,
   canViewEvent,
   getSharingAvailability,
+  isAddressable,
 } from "@/lib/permissions";
 import { sendEventShareEmail } from "@/lib/services/emails/sendEventShareEmail";
 import { noteCommitted } from "@/lib/requestContext";
@@ -84,8 +87,13 @@ export const POST = withErrorHandling(
     }
 
     // A malformed id is answered with `null` by the store, like an unknown one.
-    const recipient = await db.users.get(userId);
-    if (!recipient) throw ApiError.notFound();
+    // An inactive employee, or one the directory cannot identify, is answered
+    // the same way: nobody starts something new with them (M13 S4, C3 and C4),
+    // and the answer does not say which it was.
+    const resolved = await db.users.get(userId);
+    if (!resolved) throw ApiError.notFound();
+    if (!isAddressable(resolved)) throw ApiError.notFound(undefined, "recipient_unavailable");
+    const recipient = resolved.user;
 
     if (recipient.id === viewer.id) {
       throw ApiError.conflict(SHARE_EMAIL_ACTION_COPY.self, "self");
