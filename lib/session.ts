@@ -1,7 +1,7 @@
 /**
  * Who is using the app right now. SERVER ONLY.
  *
- * Since M13 S2 a person is identified by a signed session token in the
+ * Since M13 a person is identified by a signed session token in the
  * `eb_session` cookie, checked on every request against the identity IIS
  * authenticated. The checks themselves live in `lib/auth/` and are described
  * there; this module connects them to Next -- the request's cookies and
@@ -11,32 +11,45 @@
  * Treat `getCurrentUser()` as the trusted source of identity on the server.
  * Never let the client tell an API route who it is via the request body.
  *
- * Development personas are still how visibility rules are checked under
- * `next dev`: the switcher asks `/api/session` to issue a session for one of
- * the five fixtures. In any other build there are no personas.
+ * A session starts in one of two places. In a production build, organizational
+ * sign-in at `/api/user` (`signIn` below) starts one for whoever IIS
+ * authenticated. Under `next dev`, where there is no IIS, the persona switcher
+ * asks `/api/session` for one of the five development fixtures; in any other
+ * build there are no personas.
  */
 
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 
+import { ApiError } from "./api";
 import { requireSessionConfig, isDevelopment } from "./auth/config";
-import { LEGACY_PERSONA_COOKIE, SESSION_COOKIE, sessionCookieOptions } from "./auth/cookie";
+import {
+  LEGACY_PERSONA_COOKIE,
+  SESSION_COOKIE,
+  SIGN_IN_ATTEMPTS_COOKIE,
+  sessionCookieOptions,
+  signInAttemptsCookieOptions,
+} from "./auth/cookie";
 import { createCurrentUserResolver } from "./auth/currentUser";
 import { pageRefusalFor } from "./auth/pageRefusal";
 import { isPersonaId, personaRank } from "./auth/personas";
-import { signSession, type SessionSubject } from "./auth/token";
+import { createSignIn } from "./auth/signIn";
+import { signSession, verifySession, type SessionSubject } from "./auth/token";
+import { PeopleConfigError } from "./data/people";
 import { db } from "./db";
+import { API_ERRORS } from "./labels";
+import { log } from "./log";
 import { inRouteHandler, notePageRefusal, noteRequestId } from "./requestContext";
 import { requestIdFrom } from "./requestId";
-import { DEFAULT_USER_ID } from "./seed";
 import type { User } from "./types";
+
+const readAuthorization = async () => (await headers()).get("authorization");
 
 const resolveCurrentUser = createCurrentUserResolver({
   readSessionCookie: async () => (await cookies()).get(SESSION_COOKIE)?.value,
-  readAuthorization: async () => (await headers()).get("authorization"),
+  readAuthorization,
   loadUser: (id) => db.users.get(id),
-  defaultUserId: DEFAULT_USER_ID,
 });
 
 /**
@@ -55,7 +68,7 @@ const resolveForRender = cache(async (): Promise<User> => {
   try {
     return await resolveCurrentUser();
   } catch (error) {
-    const refusal = pageRefusalFor(error);
+    const refusal = pageRefusalFor(error, { development: isDevelopment() });
     if (refusal === null) throw error;
     notePageRefusal({ status: refusal.status, reason: refusal.reason });
     redirect(refusal.target);
@@ -69,16 +82,16 @@ const resolveForRender = cache(async (): Promise<User> => {
  *
  *   - in a route handler it throws the 401 `ApiError`, which
  *     `withErrorHandling` answers before the handler has written anything;
- *   - in a page or layout it redirects to `/unauthorized` (or `/server-error`
- *     when the server is misconfigured), never rendering the page.
+ *   - in a page or layout it redirects -- to sign-in in production, to the
+ *     persona choice under `next dev`, to `/unauthorized` when IIS sent no
+ *     usable identity, to `/server-error` when the server is misconfigured --
+ *     never rendering the page.
  *
- * Under `next dev`, and only when the request has no session cookie at all,
- * the default persona stands in, as before M13. A cookie that is present but
- * invalid or expired is refused there too; it never becomes the default.
+ * There is no default person (M13 S3, C1): no cookie is no session, in every
+ * environment.
  *
  * It also tells the request context who it resolved (`noteActor`), so the
- * audit log can record the actor without a second lookup -- with `fallback`
- * true only when the default persona stood in.
+ * audit log can record the actor without a second lookup.
  */
 export function getCurrentUser(): Promise<User> {
   return inRouteHandler() ? resolveCurrentUser() : resolveForRender();
@@ -101,18 +114,47 @@ export async function listPersonas(): Promise<User[]> {
 }
 
 /**
- * Starts a session: signs a token for `subject` and sets the cookie, replacing
- * any session the browser had. Cookies can only be written from a Route
- * Handler or a Server Function, so this cannot be called from a page or
- * layout.
+ * Starts a session: signs a token for `subject`, verifies it straight away
+ * with the same rules every later request applies, and only then sets the
+ * cookie, replacing any session the browser had (M13-D7). A token this server
+ * would itself refuse -- a secret that changed under it, a subject the
+ * verifier rejects -- is a logged 500, never a cookie that sends the person
+ * round in a loop.
  *
- * Under S2 its only caller is the development persona route. S3's sign-in
- * route will call it with an organizational subject.
+ * Cookies can only be written from a Route Handler or a Server Function, so
+ * this cannot be called from a page or layout. Its callers: the development
+ * persona route and organizational sign-in.
  */
 export async function issueSession(subject: SessionSubject): Promise<void> {
   const { secret } = requireSessionConfig();
   const token = await signSession(subject, secret);
+  const check = await verifySession(token, secret, { allowDevTokens: isDevelopment() });
+  if (!check.ok) {
+    log.error("auth.session_self_check_failed", { component: "auth", reason: check.reason });
+    throw new ApiError(500, API_ERRORS.internal, { code: "internal", reason: "session_self_check_failed" });
+  }
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE, token, sessionCookieOptions());
   cookieStore.delete(LEGACY_PERSONA_COOKIE);
 }
+
+/**
+ * Organizational sign-in, bound to the request and the database. See
+ * `lib/auth/signIn.ts` for every step; `app/api/user/route.ts` is its only
+ * caller. Returns where to send the browser.
+ */
+export const signIn = createSignIn({
+  readAuthorization,
+  findPeople: (userName) => db.directory.find(userName),
+  ensureMapping: (userName) => db.users.ensureMapping(userName),
+  issueSession,
+  readAttempts: async () => {
+    const raw = (await cookies()).get(SIGN_IN_ATTEMPTS_COOKIE)?.value;
+    const count = raw === undefined ? 0 : Number.parseInt(raw, 10);
+    return Number.isInteger(count) && count > 0 ? count : 0;
+  },
+  writeAttempts: async (count) => {
+    (await cookies()).set(SIGN_IN_ATTEMPTS_COOKIE, String(count), signInAttemptsCookieOptions());
+  },
+  isDirectoryMisconfigured: (error) => error instanceof PeopleConfigError,
+});

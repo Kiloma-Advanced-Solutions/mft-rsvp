@@ -90,29 +90,35 @@ become someone else. The details are in [memory/a_system.md](memory/a_system.md)
 
 It needs one more setting, server-only, in `.env.local`:
 `EVENTS_SESSION_SECRET`, at least 32 random bytes — generate one with
-`openssl rand -base64 48`. Without a valid secret no session can be checked,
-in any environment, `next dev` included: an API call answers 500, and a board
-page goes to `/server-error` — except, in a production build, a page request
-with no session cookie at all, which the proxy sends to `/unauthorized` before
-the secret is ever read.
+`openssl rand -base64 48`. Without a valid secret no session can be checked or
+started, in any environment, `next dev` included: an API call answers 500, and
+a page — and sign-in — go to `/server-error`.
 
-**On `npm run dev`** you still "sign in" by picking a persona from the switcher
-in the navigation rail. Each choice issues a signed one-hour session for one of
-the five fixtures. Switching persona is how you verify the visibility rules —
-an invite-only event should disappear entirely for someone who was not
-invited. With no session cookie at all, the board shows the default persona,
-Maya. A cookie that is present but invalid, tampered with or expired is never
-replaced by Maya: an API call answers `401`, and a page goes to
-`/unauthorized`, where you pick a persona to continue. When a session runs out
-after its hour, the browser drops the cookie, so you are back to Maya — a
-known, temporary development behaviour.
+**In a production build** people sign in with their Windows account, through
+IIS. A page with no valid session goes to `/api/user`, which reads the identity
+IIS forwarded, looks the person up once in the organization's People directory
+(`EVENTS_PEOPLE_TABLE`, read-only), and — if they are an active employee with a
+username — issues a one-hour session and sends them back to the page they
+wanted. Their role is `organizer` or `admin` only if the organization's
+permissions application recorded one in `Events_UserRoles`; otherwise they are
+a `member`. The first sign-in creates their row in `Events_Users`, holding the
+People username and nothing else. Someone People does not know, or knows as
+inactive, sees `/unauthorized`. There are no personas: the switcher is not
+rendered, the persona route answers 404 and persona sessions are refused, and
+each request must carry the identity IIS authenticated, matching the session.
 
-**In any other build** there are no personas and no fallback: the switcher is
-not rendered, the persona route answers 404 and persona sessions are refused.
-Each request must also carry the identity IIS authenticated, which must match
-the session. Organizational sign-in arrives with M13 S3; until then a
-production build cannot sign anyone in, and a page with no valid session goes
-to `/unauthorized`.
+**On `npm run dev`** there is no IIS, and the board never trusts an
+organizational identity there. You "sign in" by picking one of the five
+development personas: a fresh browser, or one whose hour ran out, lands on a
+page offering them, and the switcher in the navigation rail changes persona
+afterwards. There is no default persona — with no session, a page asks you to
+pick one and an API call answers `401`. Switching persona is how you verify the
+visibility rules — an invite-only event should disappear entirely for someone
+who was not invited.
+
+Organizational sign-in is tested on a local production build bound to
+`127.0.0.1`, with the IIS identity simulated in a request header; that proves
+the application's logic, not that IIS is set up correctly.
 
 ## The database
 

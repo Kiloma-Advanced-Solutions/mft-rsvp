@@ -130,10 +130,10 @@ const DOMAIN_TABLES = [
  * One `DELETE` per table, each naming its table as a literal.
  *
  * Written out rather than generated from the list above. A generated
- * `DELETE FROM dbo.${table}` would read identically to a human and would be
- * exactly the dynamically-targeted destructive SQL the shared-database rules
- * forbid -- and `check:tsql` would reject it, because it could no longer see
- * which table was being emptied.
+ * DELETE with the table name interpolated would read identically to a human
+ * and would be exactly the dynamically-targeted destructive SQL the
+ * shared-database rules forbid -- and `check:tsql` would reject it, because
+ * it could no longer see which table was being emptied.
  *
  * The order here is `DOMAIN_TABLES`, and `assertAllowlistMatchesStatements()`
  * below proves it -- run before any destructive work, so the two lists cannot

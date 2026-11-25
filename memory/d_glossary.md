@@ -48,9 +48,15 @@ in [a_system.md](a_system.md).
   in a production build (M13 S2).
 - **session** — the signed one-hour token in the `eb_session` cookie that says
   who is making a request, verified on every request by `getCurrentUser()`.
-  A missing or refused session is a `401` on the API and a redirect to
-  `/unauthorized` on a page — except a missing one under `next dev`, which is
-  the default persona. See [a_system.md](a_system.md) "Sessions and sign-in".
+  A missing or refused session is a `401` on the API; on a page it is a
+  redirect to sign-in in production, or to the persona choice under
+  `next dev`. See [a_system.md](a_system.md) "Sessions and sign-in".
+- **sign-in** — `/api/user`, in a production build only: turns the identity IIS
+  authenticated into a session, after one read of the People directory.
+  Eligible: an active People row with a username the board accepts.
+- **mapping row** — an `Events_Users` row with a `UserName`: the id the Events
+  tables use for an employee, created at their first sign-in. It holds nothing
+  copied from People; its display columns are NULL.
 
 → [lib/types.ts](../lib/types.ts) for `UserRole` and `User`; [TASKS.md](../TASKS.md) §3
 for the five seeded personas and what each is useful for.

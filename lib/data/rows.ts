@@ -39,15 +39,19 @@ import type {
 
 /* ------------------------------------------------------------------ the rows */
 
-/** `dbo.Events_Users`, exactly as the driver hands it back. */
+/**
+ * `dbo.Events_Users`, exactly as the driver hands it back. Since migration
+ * 0005 the display columns are NULL on an organizational mapping row (one with
+ * a `UserName`); the fixtures keep every value.
+ */
 export type UserRow = {
   Id: string;
-  Name: string;
-  Email: string;
-  Title: string;
-  Role: string;
-  Initials: string;
-  Accent: string;
+  Name: string | null;
+  Email: string | null;
+  Title: string | null;
+  Role: string | null;
+  Initials: string | null;
+  Accent: string | null;
 };
 
 /** `dbo.Events_Events`. Nullable columns arrive as `null`, dates as `Date`. */
@@ -147,11 +151,18 @@ function toIso(value: Date): string {
 export function toUser(row: UserRow): User {
   return {
     id: toId(row.Id),
-    name: row.Name,
-    email: row.Email,
-    title: row.Title,
+    // An organizational mapping row has no display values until S4 reads them
+    // from People (M13 S3, C2). The text fields become empty strings rather
+    // than NULL, because code that searches, trims or compares them calls
+    // string methods on every user in a list. Nothing is invented: an
+    // organizational user simply shows blank here until S4. Role and accent
+    // stay as stored -- nothing reads another user's role, and an unknown
+    // accent only means no avatar tint.
+    name: row.Name ?? "",
+    email: row.Email ?? "",
+    title: row.Title ?? "",
     role: row.Role as UserRole,
-    initials: row.Initials,
+    initials: row.Initials ?? "",
     accent: row.Accent as AccentKey,
   };
 }

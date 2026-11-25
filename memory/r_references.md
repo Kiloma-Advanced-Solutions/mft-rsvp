@@ -21,7 +21,8 @@ wins. **Supporting** means: useful background, safe to skip.
 | --- | --- | --- |
 | [lib/types.ts](../lib/types.ts) | The domain model, with the meaning of every role, access mode and status in its doc comments. Read this first when touching the domain | **Authoritative** |
 | [lib/session.ts](../lib/session.ts) | Who the current user is. `getCurrentUser()` is the only trusted identity on the server, from a verified signed session (M13 S2) | **Authoritative** |
-| [lib/auth/](../lib/auth/) | The session token, cookie, secret, IIS identity check, personas and page refusals behind `getCurrentUser()` | **Authoritative** |
+| [lib/auth/](../lib/auth/) | The session token, cookie, secret, IIS identity check, organizational sign-in (`signIn.ts`), personas and page refusals behind `getCurrentUser()` | **Authoritative** |
+| [lib/data/people.ts](../lib/data/people.ts) | The one read of the organization's People directory, at sign-in; read-only | **Authoritative** |
 | [scripts/check-auth.mts](../scripts/check-auth.mts) | `npm run check:auth`: the session self-check, bare Node, synthetic secrets and identities | **Authoritative** for what the session rules are tested against |
 | [lib/db.ts](../lib/db.ts) | The persistence boundary over SQL Server, server only: the store contract product code relies on, the application's ownership of ids and timestamps, and why registration writes are narrowed. Its header explains each | **Authoritative** |
 | [lib/data/](../lib/data/) | The SQL itself — one module per concern, the row ↔ domain translation, the connection pool in `client.ts`, and the migrate and seed/reset CLIs | **Authoritative** |

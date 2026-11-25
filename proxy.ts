@@ -10,11 +10,11 @@
  * headers (`lib/requestId.ts`); the application log and the audit log carry it.
  *
  * It decides nothing about who may see what. Authorisation stays in the route
- * handlers and pages; a proxy is not an authorisation boundary. Since M13 S2
- * it does one more thing, in production only: a page request with no session
- * cookie at all is redirected to `/unauthorized` (S3: to sign-in) -- see
- * `missingSessionRedirect` in `lib/auth/routes.ts`. The redirect carries the
- * request id too.
+ * handlers and pages; a proxy is not an authorisation boundary. Since M13 it
+ * does one more thing: a page request with no session cookie at all is
+ * redirected -- to sign-in (`/api/user`) in production, to the persona choice
+ * on `/unauthorized` under `next dev` -- see `missingSessionRedirect` in
+ * `lib/auth/routes.ts`. The redirect carries the request id too.
  *
  * WHICH REQUESTS. Everything except the build's static files
  * (`_next/static`, `_next/image`) and the favicon, which run no application
@@ -33,14 +33,16 @@ import { newRequestId, REQUEST_ID_HEADER } from "./lib/requestId";
 export function proxy(request: NextRequest): NextResponse {
   const requestId = newRequestId();
 
-  // M13-D6, production only: a page request with no session cookie at all
-  // goes straight to where it would end up anyway, before any page code
-  // runs. It reads no cookie's contents -- a cookie that is present is
-  // verified by the page -- and never touches /api, which answers 401 itself.
-  // A convenience, not a check: the pages refuse without it.
+  // M13-D6: a page request with no session cookie at all goes straight to
+  // where it would end up anyway, before any page code runs -- sign-in in
+  // production, the persona choice under `next dev`. It reads no cookie's
+  // contents -- a cookie that is present is verified by the page -- and never
+  // touches /api, which answers 401 itself. A convenience, not a check: the
+  // pages refuse without it.
   const target = missingSessionRedirect({
     method: request.method,
     pathname: request.nextUrl.pathname,
+    search: request.nextUrl.search,
     hasSessionCookie: Boolean(request.cookies.get(SESSION_COOKIE)?.value),
     development: isDevelopment(),
   });

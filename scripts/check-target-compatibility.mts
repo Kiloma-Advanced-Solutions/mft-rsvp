@@ -29,6 +29,7 @@ import { randomUUID } from "node:crypto";
 import sql from "mssql";
 import type { ConnectionPool } from "mssql";
 
+import { PEOPLE_TABLE_VAR, parsePeopleTable } from "../lib/data/peopleTable.mts";
 import { createRedactor } from "../lib/data/redact.mts";
 
 /**
@@ -341,6 +342,93 @@ async function run(): Promise<number> {
           ? " (same connection reused)"
           : " (different connections -- allowed)"),
     );
+
+    /* 13 -- the People directory (M13 S3, M13-D2, D4, D16). READ-ONLY: SELECTs
+       and permission and collation lookups only. Counts are printed, never a
+       name or a username. */
+    const people = parsePeopleTable(process.env[PEOPLE_TABLE_VAR]);
+    if (!people.ok) {
+      record("fail", "People table name", `${PEOPLE_TABLE_VAR} is not a valid two- or three-part name`);
+    } else {
+      const dotted = people.quoted.replace(/[[\]]/g, "");
+      record("info", "People table name", dotted);
+      try {
+        const shape = await pool
+          .request()
+          .query(`SELECT TOP 0 UserName, FirstName, LastName, IsActive FROM ${people.quoted}`);
+        const columns = Object.keys(shape.recordset.columns);
+        const required = ["UserName", "FirstName", "LastName", "IsActive"];
+        const missing = required.filter((name) => !columns.includes(name));
+        record(
+          missing.length === 0 ? "ok" : "fail",
+          "People readable",
+          missing.length === 0 ? `columns ${required.join(", ")} present` : `missing ${missing.join(", ")}`,
+        );
+
+        const perms = await pool
+          .request()
+          .input("name", sql.NVarChar(400), dotted)
+          .query<{ sel: number | null; ins: number | null; upd: number | null; del: number | null }>(
+            `SELECT HAS_PERMS_BY_NAME(@name, N'OBJECT', N'SELECT') AS sel,
+                    HAS_PERMS_BY_NAME(@name, N'OBJECT', N'INSERT') AS ins,
+                    HAS_PERMS_BY_NAME(@name, N'OBJECT', N'UPDATE') AS upd,
+                    HAS_PERMS_BY_NAME(@name, N'OBJECT', N'DELETE') AS del`,
+          );
+        const p = perms.recordset[0];
+        const writes = [p.ins === 1 && "INSERT", p.upd === 1 && "UPDATE", p.del === 1 && "DELETE"].filter(Boolean);
+        record(
+          writes.length === 0 ? "ok" : "info",
+          "People permissions",
+          writes.length === 0
+            ? "SELECT only"
+            : `this login can also ${writes.join(", ")} -- the application never does; production should grant SELECT only (M13-D16)`,
+        );
+
+        const facts = await pool.request().query<{
+          peopleCollation: string | null;
+          dbCollation: string;
+          eligible: number;
+          duplicateGroups: number;
+          outsidePattern: number;
+        }>(`
+SELECT
+  (SELECT TOP 1 CONVERT(nvarchar(128), SQL_VARIANT_PROPERTY(UserName, 'Collation'))
+   FROM ${people.quoted} WHERE UserName IS NOT NULL) AS peopleCollation,
+  CONVERT(nvarchar(128), DATABASEPROPERTYEX(DB_NAME(), 'Collation')) AS dbCollation,
+  (SELECT COUNT(*) FROM ${people.quoted}
+   WHERE IsActive = 1 AND UserName IS NOT NULL AND UserName <> N'') AS eligible,
+  (SELECT COUNT(*) FROM (SELECT UserName FROM ${people.quoted} WHERE UserName IS NOT NULL
+                         GROUP BY UserName HAVING COUNT(*) > 1) AS d) AS duplicateGroups,
+  (SELECT COUNT(*) FROM ${people.quoted}
+   WHERE IsActive = 1 AND UserName IS NOT NULL AND UserName <> N''
+     AND (UserName COLLATE Latin1_General_BIN LIKE N'%[^A-Za-z0-9._-]%'
+          OR LEFT(UserName, 1) COLLATE Latin1_General_BIN LIKE N'[^A-Za-z0-9]'
+          OR LEN(UserName) > 50)) AS outsidePattern`);
+        const f = facts.recordset[0];
+        record(
+          f.peopleCollation === f.dbCollation ? "ok" : "info",
+          "People.UserName collation",
+          f.peopleCollation === f.dbCollation
+            ? `${f.dbCollation}, the same as this database`
+            : `${f.peopleCollation ?? "unknown"} vs this database's ${f.dbCollation}: sign-in joins compare in this database's collation; check case sensitivity`,
+        );
+        record("info", "People eligible for sign-in", `${f.eligible} active rows with a username (M13-D4)`);
+        record(
+          f.duplicateGroups === 0 ? "ok" : "info",
+          "People duplicate usernames",
+          f.duplicateGroups === 0 ? "none" : `${f.duplicateGroups} usernames on more than one row -- each is refused at sign-in`,
+        );
+        record(
+          f.outsidePattern === 0 ? "ok" : "info",
+          "People usernames the sign-in accepts",
+          f.outsidePattern === 0
+            ? "every eligible username fits the pattern"
+            : `${f.outsidePattern} eligible usernames fall outside the accepted pattern and are refused as not eligible -- a data question for People's owner`,
+        );
+      } catch (error) {
+        record("fail", "People readable", describeError(error, redact));
+      }
+    }
 
     return results.some((result) => result.outcome === "fail") ? 1 : 0;
   } catch (error) {

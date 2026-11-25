@@ -91,7 +91,8 @@ import {
   type SeatClaim,
   type SeatRestore,
 } from "./data/seats";
-import { getUser, listUsers } from "./data/users";
+import { findDirectoryEntries, type DirectoryEntry } from "./data/people";
+import { findUserIdByUserName, getUser, insertUserMapping, listUsers } from "./data/users";
 import type {
   EventRecord,
   EventStatus,
@@ -183,6 +184,32 @@ export const db = {
 
     async get(id: string): Promise<User | null> {
       return getUser(id);
+    },
+
+    /**
+     * The mapping row for an organizational username: the existing one, or a
+     * new one with a fresh id (M13-D1). Two first sign-ins racing each other
+     * both try to insert; the unique index lets one through, and the other
+     * reads the row the winner made, so both get the same id.
+     */
+    async ensureMapping(userName: string): Promise<string> {
+      const id = newId();
+      if (await insertUserMapping(id, userName)) return id;
+      const existing = await findUserIdByUserName(userName);
+      if (existing === null) {
+        throw new Error("The mapping row was refused as a duplicate but cannot be read.");
+      }
+      return existing;
+    },
+  },
+
+  /**
+   * The organization's People directory: read-only, one statement per
+   * organizational sign-in (M13-D2, D7). See `lib/data/people.ts`.
+   */
+  directory: {
+    async find(userName: string): Promise<DirectoryEntry[]> {
+      return findDirectoryEntries(userName);
     },
   },
 

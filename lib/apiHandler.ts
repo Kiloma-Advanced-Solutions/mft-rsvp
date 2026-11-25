@@ -76,6 +76,7 @@ export const API_ROUTE_PATTERNS = [
   "/api/events/[id]/registrations/[registrationId]/restore",
   "/api/events/[id]/share-emails/[userId]",
   "/api/session",
+  "/api/user",
 ] as const;
 
 /** What a path that matches none of the patterns is logged as. */

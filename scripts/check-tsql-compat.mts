@@ -321,8 +321,14 @@ const DISCOURAGED: Rule[] = [
  * An identifier: bracketed, double-quoted, or bare. `@` and `#` are included
  * because `#temp` and `##global` are table names too, and this project wants
  * them refused along with everything else it does not own.
+ *
+ * A template interpolation (`${name}`) counts as one too, and as one this
+ * application does not own (M13 S3): the People directory's name comes from
+ * configuration and is interpolated into its one SELECT, so a write aimed at
+ * an interpolated table -- People or anything else -- is refused rather than
+ * passing unread.
  */
-const IDENTIFIER = String.raw`(?:\[[^\]]+\]|"[^"]+"|[A-Za-z_@#][\w@#$]*)`;
+const IDENTIFIER = String.raw`(?:\$\{[^}]*\}|\[[^\]]+\]|"[^"]+"|[A-Za-z_@#][\w@#$]*)`;
 
 /** `Thing`, `dbo.Thing`, `[db].[dbo].[Thing]` -- any qualification. */
 const QUALIFIED = String.raw`${IDENTIFIER}(?:\s*\.\s*${IDENTIFIER})*`;
@@ -875,6 +881,10 @@ const DISCRIMINATION: Array<[string, string, boolean]> = [
   ["events-table-prefix", "SELECT Id FROM dbo.Payroll ORDER BY Id ASC", false],
   // events-dml-target-prefix: writes must name a table this application owns.
   ["events-dml-target-prefix", "INSERT INTO dbo.Events_Users (Id) VALUES (@id)", false],
+  ["events-dml-target-prefix", "UPDATE ${peopleTable()} SET FirstName = N'x' WHERE UserName = @u", true],
+  ["events-dml-target-prefix", "DELETE FROM ${peopleTable()} WHERE UserName = @u", true],
+  ["events-dml-target-prefix", "INSERT INTO ${table} (UserName) VALUES (@u)", true],
+  ["events-table-prefix", "ALTER TABLE ${peopleTable()} ADD x int", true],
   ["events-dml-target-prefix", "INSERT INTO dbo.Invoices (Id) VALUES (@id)", true],
   ["events-dml-target-prefix", "UPDATE dbo.Events_Events SET Title = @title", false],
   ["events-dml-target-prefix", "UPDATE dbo.Salaries SET Amount = @amount", true],

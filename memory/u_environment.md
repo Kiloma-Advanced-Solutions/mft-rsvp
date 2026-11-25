@@ -12,13 +12,12 @@ Installation and the plain-terminal equivalent are in [README.md](../README.md).
 
 Starting the process is not the same as serving a page. The pool opens on first
 use, so the dev server starts with no database at all. But every board page sits
-inside the app frame, `AppShell`, which resolves the current or default persona
-from the database — so no board page serves successfully until the connection
+inside the app frame, `AppShell`, which resolves the signed-in persona from
+the database — so no board page serves successfully until the connection
 string is configured, the schema has been migrated and the fixtures have been
 seeded. Since M13 S2 it also needs `EVENTS_SESSION_SECRET` in the untracked
 local env file, under `next dev` too: without a valid one a board page goes to
-`/server-error` and an API call answers 500 (in a production build a page
-request with no cookie reaches `/unauthorized` first) ([.env.example](../.env.example)
+`/server-error` and an API call answers 500 ([.env.example](../.env.example)
 says how to generate one; never copy a real value anywhere else).
 
 **Worktrees.** `next dev` reads `.env.local` from the folder it runs in, and a
@@ -27,8 +26,8 @@ symbolic link named `.env.local` pointing at the main checkout's file, so there
 is one copy of the secret and the connection string; the `.env*` rule in
 `.gitignore` covers the link too. A dev server started from a worktree with
 neither has no database and no session secret. Seeding is not optional in practice: the application has no way to
-create a user, and the default persona exists only because the fixtures supply
-it. A framework error page rendering is not the app working. The sequence is in
+choose a development persona that does not exist, and the personas exist
+only because the fixtures supply them. A framework error page rendering is not the app working. The sequence is in
 [README.md](../README.md) "The database".
 
 ## The database
@@ -221,22 +220,31 @@ on every request. How it works, and what a production build does instead:
 
 What to expect while working:
 
-- **No session cookie** — a fresh browser, or one whose session ran out (the
-  browser drops the cookie after its hour) — is the default persona, Maya,
-  marked as a fallback in the audit row. Running out and landing on Maya is
-  accepted, temporary development behaviour (M13-D-S2-5).
+- **No session** — a fresh browser, or one whose session ran out (the browser
+  drops the cookie after its hour) — means you pick a persona: a page sends
+  you to `/unauthorized`, which offers all five, and an API call answers 401.
+  There is no default persona any more (M13 S3, C1).
 - **A cookie that is present but refused** — tampered with, signed with another
-  secret, or naming someone whose row is gone — is never Maya: a page goes to
-  `/unauthorized`, which offers the five personas to continue, and an API call
-  answers 401. An action pressed on a page whose session is refused this way
-  reloads the page instead of showing an error; repeat it after choosing a
-  persona. (After natural expiry there is no cookie to refuse, so the action
-  simply runs as Maya — the bullet above.)
+  secret, or naming someone whose row is gone — is the same: never a different
+  person. An action pressed on a page whose session is refused this way
+  reloads the page instead of showing an error; pick a persona and repeat it.
 - **Changing `EVENTS_SESSION_SECRET`** ends every session signed with the old
   value.
-- Personas exist only under `next dev`: in a production build (`next start`)
-  there is no switcher, `/api/session` answers 404, and with no organizational
-  sign-in until S3 nobody can be signed in.
+- **Organizational sign-in is not available under `next dev`.** `/api/user`
+  sends you to the persona choice and never reads an identity header there
+  (M13 S3, C3). To exercise it, build (`npm run build`) and run
+  `npx next start -H 127.0.0.1 -p 3001` — bound to `127.0.0.1`, because without
+  IIS in front anyone who can reach the server could claim any identity in a
+  header — and send the identity as `Authorization: Bearer <username>`. Stop
+  that server afterwards. It shows the application's logic works; it says
+  nothing about IIS.
+
+**Organizational test data on DEV (M13 S3).** Two People rows that are plainly
+test records (PersonID 28185 and 28187) were used as test identities; their
+first sign-ins created two `Events_Users` mapping rows, and 28187 holds a
+temporary `Events_UserRoles` row (`organizer`, `UpdatedBy = 'M13-S3 temporary
+test role'`). Removing that row needs explicit approval. Details: the
+2026-11-25 entries in [dec_log.md](dec_log.md).
 
 **Why this matters for every task:** switching persona is how visibility and
 permission rules get verified. An invite-only event must vanish entirely for

@@ -30,7 +30,14 @@
  *      digits, `.`, `_` or `-`, 50 characters at most -- the width of
  *      `People.UserName`. Anything else -- another scheme (`Basic`,
  *      `Negotiate`), an email-style `user@domain`, spaces, a second backslash
- *      -- is malformed.
+ *      -- is malformed. One exception (M13 S3): a single printable word of
+ *      up to 50 characters -- no space, control character, `@`, `:` or
+ *      backslash, not starting with `.` or `-` -- that fails the pattern only
+ *      because of the characters it uses (a `#`, a Hebrew letter) is
+ *      `unsupported` -- a well-formed identity this application cannot
+ *      represent, which sign-in refuses as not eligible rather than as a
+ *      broken header. The pattern itself is not widened. Everywhere else
+ *      `unsupported` is treated exactly as `malformed`.
  *
  * MATCHING. Usernames compare without regard to case, as Windows and the
  * database's default collation do. A development persona's subject is
@@ -58,7 +65,14 @@ export function isUsername(value: unknown): value is string {
 type IdentityParse =
   | { kind: "absent" }
   | { kind: "malformed" }
+  | { kind: "unsupported" }
   | { kind: "username"; username: string };
+
+/**
+ * One printable word within the column's width, not starting with `.` or `-`,
+ * with no space, control character, `@`, `:` or backslash -- see the header.
+ */
+const SINGLE_WORD = /^(?![.-])[^\s@\\:\p{Cc}]{1,50}$/u;
 
 /**
  * Parses the raw `Authorization` header value. `null` or an empty value is
@@ -80,7 +94,8 @@ export function parseIisIdentity(raw: string | null | undefined, domain: string 
     value = value.slice(separator + 1);
   }
 
-  return isUsername(value) ? { kind: "username", username: value } : { kind: "malformed" };
+  if (isUsername(value)) return { kind: "username", username: value };
+  return SINGLE_WORD.test(value) ? { kind: "unsupported" } : { kind: "malformed" };
 }
 
 /** Whether a session's subject is the identity IIS authenticated. */
@@ -107,6 +122,6 @@ export function checkIdentity(
 ): IdentityCheck {
   const parsed = parseIisIdentity(raw, options.domain);
   if (parsed.kind === "absent") return options.development ? { ok: true } : { ok: false, reason: "identity_unavailable" };
-  if (parsed.kind === "malformed") return { ok: false, reason: "identity_unavailable" };
+  if (parsed.kind === "malformed" || parsed.kind === "unsupported") return { ok: false, reason: "identity_unavailable" };
   return sameIdentity(sessionSubject, parsed.username) ? { ok: true } : { ok: false, reason: "identity_mismatch" };
 }

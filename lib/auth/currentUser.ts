@@ -13,20 +13,19 @@
  *
  *   1. The configuration, once the cookie has been read. No valid secret: a
  *      500, in every environment, before anything else is decided.
- *   2. The cookie. None at all: on a development server only, the default
- *      persona stands in, marked as a fallback in the audit row (M13-D-S2-1
- *      -- temporary, to be revisited in S3). A session that ran out arrives
- *      here too: the browser drops the cookie when it expires (M13-D-S2-5).
- *      Anywhere else a missing cookie is a missing session.
+ *   2. The cookie. None at all is a missing session, in every environment
+ *      (M13 S3, C1, which replaced the development default persona of
+ *      M13-D-S2-1). A session that ran out arrives here too: the browser
+ *      drops the cookie when it expires.
  *   3. The token (`verifySession`): signature, algorithm, audience, expiry,
  *      lifetime, every claim. A development token outside development fails
  *      here.
  *   4. The IIS identity against the token's subject (`checkIdentity`).
  *   5. The user row the token names. Gone: the session is no longer valid.
  *
- * A cookie that is present but fails 3, 4 or 5 is a refusal in every
- * environment. It never falls back to the default persona: someone whose
- * session expired must not silently become somebody else.
+ * Every failure is a refusal in every environment. Nobody is ever resolved as
+ * a default persona: someone whose session is missing or expired must not
+ * silently become somebody else.
  *
  * A refusal is a 401 `ApiError`, thrown before the caller has done anything --
  * route handlers ask who is calling before they read or write -- so a
@@ -66,8 +65,6 @@ export type CurrentUserSources = {
   readAuthorization: () => Promise<string | null>;
   /** `Events_Users` by id. */
   loadUser: (id: string) => Promise<User | null>;
-  /** The development fixture that stands in when there is no cookie. */
-  defaultUserId: string;
   /** Read on every call; `process.env` by default. */
   env?: Environment;
   /** The clock; now by default. */
@@ -96,13 +93,7 @@ export function createCurrentUserResolver(sources: CurrentUserSources): () => Pr
     const development = isDevelopment(env);
     const config = requireSessionConfig(env);
 
-    if (token === undefined || token === "") {
-      if (!development) refuse("session_expired", "missing");
-      const fallback = await sources.loadUser(sources.defaultUserId);
-      if (!fallback) throw new Error("Seed data is missing the default persona.");
-      noteActor(fallback, true);
-      return fallback;
-    }
+    if (token === undefined || token === "") refuse("session_expired", "missing");
 
     const verified = await verifySession(token, config.secret, {
       allowDevTokens: development,

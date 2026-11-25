@@ -18,10 +18,9 @@
  *      the per-request match against a session;
  *   5. leaks -- no result or error carries the token, the secret, a username
  *      or a name, and the primitives write nothing to the log or the console;
- *   6. the session resolver behind `getCurrentUser()` -- the development
- *      fallback only when there is no cookie, never for a cookie that fails,
- *      and every refusal a 401 with the right code, before any user lookup
- *      it does not need;
+ *   6. the session resolver behind `getCurrentUser()` -- no default persona
+ *      in any environment (M13 S3), and every refusal a 401 with the right
+ *      code, before any user lookup it does not need;
  *   7. the session cookie's attributes;
  *   8. personas -- the five fixtures only, and the route 404 outside
  *      development;
@@ -576,7 +575,6 @@ function resolverFor(options: Sources, lookups: string[]) {
       lookups.push(id);
       return rows.get(id) ?? null;
     },
-    defaultUserId: DEFAULT_ID,
     env: options.env,
     now: () => NOW,
   });
@@ -634,14 +632,18 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
   const [h, p, sig] = dev.split(".");
   const tamperedDev = `${h}.${p}.${(sig[0] === "A" ? "B" : "A") + sig.slice(1)}`;
 
-  const fallback = await attempt({ env: DEV_ENV });
+  // M13 S3, C1: there is no default persona any more, in development either.
+  const devMissing = await attempt({ env: DEV_ENV });
   add(
-    "session: development, no cookie -> the default persona, marked as a fallback",
-    outcome(fallback) === "ok" && fallback.user?.id === DEFAULT_ID && fallback.actor?.fallback === true,
-    outcome(fallback),
+    "session: development, no cookie -> 401 session_expired missing, nobody looked up, no actor",
+    outcome(devMissing) === "401 session_expired missing" && devMissing.lookups.length === 0 && devMissing.actor === undefined,
+    outcome(devMissing),
   );
   const emptyCookie = await attempt({ env: DEV_ENV, cookie: "" });
-  add("session: development, an empty cookie counts as no cookie", emptyCookie.user?.id === DEFAULT_ID);
+  add(
+    "session: development, an empty cookie counts as no cookie",
+    outcome(emptyCookie) === "401 session_expired missing" && emptyCookie.lookups.length === 0,
+  );
 
   const prodMissing = await attempt({ env: PROD_ENV, authorization: IIS_SELF });
   add(
@@ -922,7 +924,7 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
   const rejected = parsed.filter((line) => line.event === "auth.session_rejected");
   const misconfigured = parsed.filter((line) => line.event === "auth.misconfigured");
   add("log: every line the resolver wrote is a JSON auth.* line", parsed.every((line) => String(line.event ?? "").startsWith("auth.")), JSON.stringify(parsed[0]));
-  add("log: one auth.session_rejected line per refusal (12 here)", rejected.length === 12, String(rejected.length));
+  add("log: one auth.session_rejected line per refusal (14 here)", rejected.length === 14, String(rejected.length));
   add(
     "log: each carries component auth, a reason code and the request id",
     rejected.every((line) => line.component === "auth" && typeof line.reason === "string" && line.requestId === REQUEST_ID),
@@ -948,7 +950,7 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
 /* -------------------------------------------------------- 11. module shape */
 
 {
-  const sources = ["config", "cookie", "currentUser", "identity", "pageRefusal", "personas", "token"].map((name) =>
+  const sources = ["config", "cookie", "currentUser", "identity", "pageRefusal", "personas", "signIn", "token"].map((name) =>
     readFileSync(new URL(`../lib/auth/${name}.ts`, import.meta.url), "utf8"),
   );
   const routes = readFileSync(new URL("../lib/auth/routes.ts", import.meta.url), "utf8");
@@ -967,36 +969,52 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
 
 /* --------------------------------------------------- 12. pages and the client */
 
-const { MISSING_SESSION_TARGET, SERVER_ERROR_PATH, UNAUTHORIZED_PATH, missingSessionRedirect, parseUnauthorizedReason, unauthorizedPath } =
-  await import("../lib/auth/routes.ts");
+const {
+  DEFAULT_RETURN_PATH,
+  SERVER_ERROR_PATH,
+  SIGN_IN_PATH,
+  UNAUTHORIZED_PATH,
+  missingSessionRedirect,
+  missingSessionTarget,
+  parseUnauthorizedReason,
+  safeReturnPath,
+  signInPath,
+  unauthorizedPath,
+} = await import("../lib/auth/routes.ts");
 const { pageRefusalFor } = await import("../lib/auth/pageRefusal.ts");
 const { createPageAudit } = await import("../lib/pageAudit.ts");
 const { notePageRefusal } = await import("../lib/requestContext.ts");
 const { fetchJson, RequestError } = await import("../lib/api.ts");
 
-// The proxy's rule.
+// The proxy's rule (M13 S3: sign-in in production, the persona choice in development).
 {
-  const prod = (pathname: string, extra: Partial<{ method: string; hasSessionCookie: boolean }> = {}) =>
+  const prod = (pathname: string, extra: Partial<{ method: string; hasSessionCookie: boolean; search: string }> = {}) =>
     missingSessionRedirect({ method: "GET", pathname, hasSessionCookie: false, development: false, ...extra });
-  add("proxy: production page with no cookie -> /unauthorized?reason=session_expired", prod("/events") === "/unauthorized?reason=session_expired");
-  add("proxy: also the root and an event page", prod("/") === MISSING_SESSION_TARGET && prod("/events/x") === MISSING_SESSION_TARGET);
-  add("proxy: HEAD is a page request too", prod("/events", { method: "HEAD" }) === MISSING_SESSION_TARGET);
+  const dev = (pathname: string) => missingSessionRedirect({ method: "GET", pathname, hasSessionCookie: false, development: true });
+  add("proxy: production page with no cookie -> sign-in, back to the board", prod("/events") === "/api/user");
+  add(
+    "proxy: production keeps the page and query it was going to",
+    prod("/events/x", { search: "?view=host" }) === `/api/user?returnTo=${encodeURIComponent("/events/x?view=host")}`,
+  );
+  add("proxy: the root returns to the root", prod("/") === `/api/user?returnTo=${encodeURIComponent("/")}`);
+  add("proxy: HEAD is a page request too", prod("/events", { method: "HEAD" }) === SIGN_IN_PATH);
+  add("proxy: development page with no cookie -> the persona choice", dev("/events") === "/unauthorized?reason=no_session");
   add("proxy: a cookie that is present is never judged here", prod("/events", { hasSessionCookie: true }) === null);
-  add("proxy: never redirects an API request", prod("/api/events") === null && prod("/api") === null && prod("/api/session") === null);
+  add(
+    "proxy: never redirects an API request, sign-in included",
+    prod("/api/events") === null && prod("/api") === null && prod("/api/session") === null && prod(SIGN_IN_PATH) === null,
+  );
   add("proxy: never a non-GET", prod("/events", { method: "POST" }) === null);
   add(
     "proxy: the no-session pages are never redirected (no loop)",
-    prod(UNAUTHORIZED_PATH) === null && prod(SERVER_ERROR_PATH) === null && prod(`${UNAUTHORIZED_PATH}/x`) === null,
+    prod(UNAUTHORIZED_PATH) === null && prod(SERVER_ERROR_PATH) === null && prod(`${UNAUTHORIZED_PATH}/x`) === null &&
+      dev(UNAUTHORIZED_PATH) === null,
   );
   add(
-    "proxy: the redirect target itself passes the rule (no loop)",
-    prod(new URL(MISSING_SESSION_TARGET, "http://h").pathname) === null,
+    "proxy: each target itself passes the rule (no loop)",
+    [missingSessionTarget(false, "/events/x"), missingSessionTarget(true)].every((target) => prod(new URL(target, "http://h").pathname) === null),
   );
-  add("proxy: a look-alike path is not exempt", prod("/apiary") === MISSING_SESSION_TARGET && prod("/unauthorizedx") === MISSING_SESSION_TARGET);
-  add(
-    "proxy: development is never redirected",
-    missingSessionRedirect({ method: "GET", pathname: "/events", hasSessionCookie: false, development: true }) === null,
-  );
+  add("proxy: a look-alike path is not exempt", prod("/apiary") !== null && prod("/unauthorizedx") !== null);
   const source = readFileSync(new URL("../proxy.ts", import.meta.url), "utf8");
   add(
     "proxy: reads only whether the cookie exists -- no verification, no secret",
@@ -1004,38 +1022,70 @@ const { fetchJson, RequestError } = await import("../lib/api.ts");
   );
 }
 
+// Where sign-in may send someone back to.
+{
+  add("returnTo: an ordinary page and its query survive", safeReturnPath("/events/abc?view=host") === "/events/abc?view=host");
+  add("returnTo: harmless dot segments are normalized, not refused", safeReturnPath("/events/./abc") === "/events/abc" && safeReturnPath("/x/../events") === "/events");
+  const hostile = [
+    undefined, "", "events", "https://evil.example/x", "//evil.example/x", "/\\evil.example", "/\\/evil.example",
+    "\\evil.example", "/%0d%0aSet-Cookie:x", "/ev\nents", "/ev\tents", "javascript:alert(1)", "/api/events",
+    "/api/user?returnTo=/x", "/unauthorized", "/server-error", "/x".padEnd(2000, "x"), ["/events"],
+    // Dot segments that normalize into a scheme-relative `//host` (found in the S3 review).
+    "/.//evil.example", "/..//evil.example", "/%2e//evil.example", "/%2E%2E//evil.example", "/a/..//evil.example",
+    "/events/../..//evil.example/x", "/././/evil.example", "/api/../..//evil.example",
+  ];
+  const leaked = hostile.filter((value) => safeReturnPath(value) !== DEFAULT_RETURN_PATH && !String(safeReturnPath(value)).startsWith("/%0d"));
+  add("returnTo: anything else goes back to the board", leaked.length === 0, JSON.stringify(leaked));
+  add(
+    "returnTo: an encoded CR/LF stays encoded, a path, never a header",
+    !/[\r\n]/.test(safeReturnPath("/%0d%0aSet-Cookie:x")) && safeReturnPath("/%0d%0aSet-Cookie:x").startsWith("/"),
+  );
+  add("returnTo: the sign-in link encodes it, and omits it for the board", signInPath("/events/x") === "/api/user?returnTo=%2Fevents%2Fx" && signInPath("/events") === "/api/user" && signInPath("//evil") === "/api/user");
+}
+
 // `/unauthorized`'s reason parameter.
 {
-  add("routes: reasons round-trip", parseUnauthorizedReason("session_expired") === "session_expired" && parseUnauthorizedReason("identity_unavailable") === "identity_unavailable");
+  const all = ["no_session", "session_expired", "identity_unavailable", "not_eligible", "session_not_stored"];
+  add("routes: reasons round-trip", all.every((reason) => parseUnauthorizedReason(reason) === reason));
   add(
     "routes: anything else is no reason",
-    [undefined, "", "expired", ["session_expired"], "<script>", "session_expired "].every((value) => parseUnauthorizedReason(value) === null),
+    [undefined, "", "expired", ["session_expired"], "<script>", "session_expired ", "missing"].every((value) => parseUnauthorizedReason(value) === null),
   );
   add("routes: the path carries the code only", unauthorizedPath("identity_unavailable") === "/unauthorized?reason=identity_unavailable");
 }
 
 // A page's refusal.
 {
-  const expired = pageRefusalFor(ApiError.unauthorized("session_expired", "expired"));
+  const PROD = { development: false };
+  const DEV = { development: true };
+  const expired = pageRefusalFor(ApiError.unauthorized("session_expired", "expired"), PROD);
   add(
-    "page: session_expired -> /unauthorized, 401, the check's reason",
-    expired?.target === "/unauthorized?reason=session_expired" && expired.status === 401 && expired.reason === "expired",
+    "page: production, session_expired -> sign-in, 401, the check's reason",
+    expired?.target === "/api/user" && expired.status === 401 && expired.reason === "expired",
   );
-  const identity = pageRefusalFor(ApiError.unauthorized("identity_unavailable", "identity_unavailable"));
-  add("page: identity_unavailable -> its own reason", identity?.target === "/unauthorized?reason=identity_unavailable" && identity.status === 401);
-  const misconfigured = pageRefusalFor(new ApiError(500, "x", { code: "internal", reason: "session_misconfigured" }));
+  const missing = pageRefusalFor(ApiError.unauthorized("session_expired", "missing"), PROD);
+  add("page: production, no cookie -> sign-in too", missing?.target === "/api/user" && missing.reason === "missing");
+  const devMissing = pageRefusalFor(ApiError.unauthorized("session_expired", "missing"), DEV);
+  add("page: development, no cookie -> the persona choice (no_session)", devMissing?.target === "/unauthorized?reason=no_session");
+  const devExpired = pageRefusalFor(ApiError.unauthorized("session_expired", "bad_signature"), DEV);
+  add("page: development, a refused cookie -> the persona choice (session_expired)", devExpired?.target === "/unauthorized?reason=session_expired");
+  const identity = pageRefusalFor(ApiError.unauthorized("identity_unavailable", "identity_unavailable"), PROD);
+  add("page: identity_unavailable -> its own reason, never sign-in", identity?.target === "/unauthorized?reason=identity_unavailable" && identity.status === 401);
+  const misconfigured = pageRefusalFor(new ApiError(500, "x", { code: "internal", reason: "session_misconfigured" }), PROD);
   add("page: a misconfigured secret -> /server-error, 500", misconfigured?.target === "/server-error" && misconfigured.status === 500 && misconfigured.reason === "session_misconfigured");
   add(
     "page: anything else is not a session refusal",
-    pageRefusalFor(ApiError.forbidden()) === null &&
-      pageRefusalFor(ApiError.notFound()) === null &&
-      pageRefusalFor(new ApiError(500, "x", { code: "internal" })) === null &&
-      pageRefusalFor(new Error("database down")) === null &&
-      pageRefusalFor(undefined) === null,
+    pageRefusalFor(ApiError.forbidden(), PROD) === null &&
+      pageRefusalFor(ApiError.notFound(), PROD) === null &&
+      pageRefusalFor(new ApiError(500, "x", { code: "internal" }), PROD) === null &&
+      pageRefusalFor(new Error("database down"), PROD) === null &&
+      pageRefusalFor(undefined, PROD) === null,
   );
   add(
     "page: no target carries more than a fixed code",
-    [expired, identity, misconfigured].every((refusal) => refusal !== null && /^\/[a-z-]+(\?reason=[a-z_]+)?$/.test(refusal.target)),
+    [expired, missing, devMissing, devExpired, identity, misconfigured].every(
+      (refusal) => refusal !== null && /^\/[a-z/-]+(\?reason=[a-z_]+)?$/.test(refusal.target),
+    ),
   );
 }
 
@@ -1187,6 +1237,305 @@ const { fetchJson, RequestError } = await import("../lib/api.ts");
     "session: a render notes its request id before checking (the refusal's log line carries it)",
     session.indexOf("noteRequestId(") > -1 && session.indexOf("noteRequestId(") < session.indexOf("await resolveCurrentUser()"),
   );
+}
+
+/* -------------------------------------------- 13. organizational sign-in (S3) */
+
+const { createSignIn } = await import("../lib/auth/signIn.ts");
+const { parsePeopleTable } = await import("../lib/data/peopleTable.mts");
+const { MAX_SIGN_IN_ATTEMPTS, SIGN_IN_ATTEMPTS_COOKIE, signInAttemptsCookieOptions } = await import("../lib/auth/cookie.ts");
+import type { DirectoryEntry } from "../lib/data/people.ts";
+import type { SessionSubject } from "../lib/auth/token.ts";
+
+// The People name setting (M13-D2).
+{
+  const quoted = (raw: string | undefined) => {
+    const parsed = parsePeopleTable(raw);
+    return parsed.ok ? parsed.quoted : parsed.problem;
+  };
+  add("people table: unset is DEV's dbo.People", quoted(undefined) === "[dbo].[People]" && quoted("  ") === "[dbo].[People]");
+  add("people table: a three-part name is bracketed part by part", quoted("HR_Db.dbo.People") === "[HR_Db].[dbo].[People]");
+  const refused = ["People", "a.b.c.d", "dbo.Peo;ple", "[dbo].[People]", "dbo. People", "dbo.People--", "db..People", "dbo.People;DROP TABLE x", "dbo.\"People\"", "1db.dbo.People"];
+  add(
+    "people table: anything but plain identifiers is refused",
+    refused.every((raw) => quoted(raw) === "people_table_invalid"),
+    JSON.stringify(refused.filter((raw) => quoted(raw) !== "people_table_invalid")),
+  );
+}
+
+const SIGN_IN_USER = "s3.member";
+const SIGN_IN_ROW_ID = "3f0c6a2e-8b1d-4e5f-9a7c-2d4b6e8f0a1c";
+const PERSON: DirectoryEntry = {
+  userName: "S3.Member",
+  firstName: " Synthetic ",
+  lastName: "Employee ",
+  isActive: true,
+  role: null,
+  mappingId: null,
+};
+
+type SignInRun = {
+  location: string;
+  headerReads: number;
+  lookups: string[];
+  mappings: string[];
+  issued: SessionSubject[];
+  attemptsWritten: number[];
+  lines: string[];
+  error?: unknown;
+};
+
+async function signInWith(options: {
+  env?: Record<string, string>;
+  authorization?: string | null;
+  people?: DirectoryEntry[] | (() => never);
+  attempts?: number;
+  returnTo?: string;
+  issueFails?: unknown;
+}): Promise<SignInRun> {
+  const run: SignInRun = { location: "", headerReads: 0, lookups: [], mappings: [], issued: [], attemptsWritten: [], lines: [] };
+  const signIn = createSignIn({
+    readAuthorization: async () => {
+      run.headerReads += 1;
+      return options.authorization === undefined ? `Bearer ${DOMAIN}\\${SIGN_IN_USER}` : options.authorization;
+    },
+    findPeople: async (userName) => {
+      run.lookups.push(userName);
+      const people = options.people ?? [PERSON];
+      if (typeof people === "function") return people();
+      return people;
+    },
+    ensureMapping: async (userName) => {
+      run.mappings.push(userName);
+      return SIGN_IN_ROW_ID;
+    },
+    issueSession: async (subject) => {
+      if (options.issueFails !== undefined) throw options.issueFails;
+      run.issued.push(subject);
+    },
+    readAttempts: async () => options.attempts ?? 0,
+    writeAttempts: async (count) => {
+      run.attemptsWritten.push(count);
+    },
+    isDirectoryMisconfigured: (error) => error instanceof Error && error.name === "PeopleConfigError",
+    env: options.env ?? PROD_ENV,
+  });
+  const { result, lines } = await captureLog(async () => {
+    try {
+      return await signIn({ returnTo: options.returnTo });
+    } catch (error) {
+      run.error = error;
+      return "";
+    }
+  });
+  run.location = result;
+  run.lines = lines;
+  return run;
+}
+
+const signInRuns: SignInRun[] = [];
+async function signInCase(options: Parameters<typeof signInWith>[0]): Promise<SignInRun> {
+  const run = await signInWith(options);
+  signInRuns.push(run);
+  return run;
+}
+const reasonOf = (run: SignInRun) => {
+  const line = run.lines.map((text) => JSON.parse(text) as Record<string, unknown>).find((parsed) => String(parsed.event).startsWith("auth."));
+  return `${String(line?.event)}:${String(line?.reason)}`;
+};
+const NOT_ELIGIBLE = "/unauthorized?reason=not_eligible";
+
+{
+  // 1. Development reads no identity at all (C3).
+  const dev = await signInCase({ env: DEV_ENV, authorization: `Bearer ${SIGN_IN_USER}` });
+  add(
+    "sign-in: under next dev -> the persona choice, the identity header never read",
+    dev.location === "/unauthorized?reason=no_session" && dev.headerReads === 0 && dev.lookups.length === 0 && dev.issued.length === 0,
+  );
+
+  // 2. Configuration.
+  const noSecret = await signInCase({ env: { NODE_ENV: "production" } });
+  add("sign-in: no session secret -> /server-error, nothing read", noSecret.location === "/server-error" && noSecret.lookups.length === 0);
+  const badPeople = await signInCase({
+    people: () => {
+      throw Object.assign(new Error("x"), { name: "PeopleConfigError" });
+    },
+  });
+  add(
+    "sign-in: an invalid People setting -> /server-error, logged as misconfigured",
+    badPeople.location === "/server-error" && reasonOf(badPeople) === "auth.misconfigured:people_table_invalid",
+  );
+
+  // 3. The loop guard.
+  const looping = await signInCase({ attempts: MAX_SIGN_IN_ATTEMPTS });
+  add(
+    "sign-in: a fourth session within the minute -> session_not_stored, nothing read or issued",
+    looping.location === "/unauthorized?reason=session_not_stored" && looping.headerReads === 0 && looping.issued.length === 0,
+  );
+  const third = await signInCase({ attempts: MAX_SIGN_IN_ATTEMPTS - 1 });
+  add("sign-in: the third is still allowed, and counted", third.issued.length === 1 && third.attemptsWritten.join() === String(MAX_SIGN_IN_ATTEMPTS));
+  const options = signInAttemptsCookieOptions();
+  add(
+    "sign-in: the loop guard is an HttpOnly count on /, a minute long, never Secure",
+    SIGN_IN_ATTEMPTS_COOKIE === "eb_signin" && options.httpOnly && options.path === "/" && options.maxAge === 60 && options.secure === false,
+  );
+
+  // 4. The identity from IIS.
+  for (const [label, header] of [
+    ["missing", null],
+    ["empty", ""],
+    ["another scheme", "Basic dXNlcjpwdw=="],
+    ["another domain", `Bearer OTHER\\${SIGN_IN_USER}`],
+    ["no domain where one is configured", `Bearer ${SIGN_IN_USER}`],
+    ["an email-style name", `Bearer ${SIGN_IN_USER}@example.com`],
+  ] as const) {
+    const run = await signInCase({ authorization: header });
+    add(
+      `sign-in: ${label} identity -> identity_unavailable, People not read`,
+      run.location === "/unauthorized?reason=identity_unavailable" && run.lookups.length === 0 && run.issued.length === 0,
+      run.location,
+    );
+  }
+  for (const [label, name] of [["a #", "ab#cd"], ["Hebrew letters", "\u05d0\u05d1\u05d2"]] as const) {
+    const run = await signInCase({ authorization: `Bearer ${DOMAIN}\\${name}` });
+    add(
+      `sign-in: a well-formed username with ${label} -> not_eligible (the pattern is not widened), People not read`,
+      run.location === NOT_ELIGIBLE && run.lookups.length === 0 && reasonOf(run) === "auth.sign_in_refused:username_unsupported",
+      run.location,
+    );
+  }
+  const plain = await signInCase({ env: { ...PROD_ENV, EVENTS_IIS_DOMAIN: "" }, authorization: `Bearer ${SIGN_IN_USER}` });
+  add("sign-in: with no domain configured, a bare username is the identity", plain.issued.length === 1);
+
+  // 5. The directory.
+  const unknown = await signInCase({ people: [] });
+  add("sign-in: nobody in People -> not_eligible, nothing written", unknown.location === NOT_ELIGIBLE && unknown.mappings.length === 0 && unknown.issued.length === 0 && reasonOf(unknown) === "auth.sign_in_refused:unknown_user");
+  const twins = await signInCase({ people: [PERSON, { ...PERSON, firstName: "Other" }] });
+  add("sign-in: two People rows for the username -> not_eligible (M13-D4), nothing written", twins.location === NOT_ELIGIBLE && twins.mappings.length === 0 && twins.issued.length === 0 && reasonOf(twins) === "auth.sign_in_refused:ambiguous_user");
+  const inactive = await signInCase({ people: [{ ...PERSON, isActive: false }] });
+  add("sign-in: an inactive employee -> not_eligible, no mapping row", inactive.location === NOT_ELIGIBLE && inactive.mappings.length === 0 && inactive.issued.length === 0 && reasonOf(inactive) === "auth.sign_in_refused:inactive");
+  const noUser = await signInCase({ people: [{ ...PERSON, userName: null }] });
+  add("sign-in: a People row without a username -> not_eligible", noUser.location === NOT_ELIGIBLE && noUser.issued.length === 0);
+  const padded = await signInCase({ people: [{ ...PERSON, userName: "S3.Member " }] });
+  add("sign-in: a People spelling a session cannot carry -> not_eligible", padded.location === NOT_ELIGIBLE && padded.issued.length === 0 && reasonOf(padded) === "auth.sign_in_refused:username_unsupported");
+  const someoneElse = await signInCase({ people: [{ ...PERSON, userName: "other.person" }] });
+  add("sign-in: a People row for a different username is never used", someoneElse.location === NOT_ELIGIBLE && someoneElse.issued.length === 0);
+  const nameless = await signInCase({ people: [{ ...PERSON, firstName: " ", lastName: "" }] });
+  add("sign-in: a People row with no name -> not_eligible", nameless.location === NOT_ELIGIBLE && nameless.issued.length === 0 && reasonOf(nameless) === "auth.sign_in_refused:name_unusable");
+
+  // 6–8. A first sign-in.
+  const first = await signInCase({ returnTo: "/events/abc?view=host" });
+  const subject = first.issued[0];
+  add(
+    "sign-in: first sign-in creates the mapping row once, for People's spelling",
+    first.mappings.length === 1 && first.mappings[0] === "S3.Member" && first.lookups.join() === SIGN_IN_USER,
+  );
+  add(
+    "sign-in: the session is organizational, for the mapping row, People's username and name, as a member",
+    subject?.kind === "organizational" && subject.uid === SIGN_IN_ROW_ID && subject.username === "S3.Member" &&
+      subject.name === "Synthetic Employee" && subject.role === "member",
+    JSON.stringify(subject),
+  );
+  add("sign-in: it returns to the checked path, and counts the session", first.location === "/events/abc?view=host" && first.attemptsWritten.join() === "1");
+  add("sign-in: logged as a first sign-in", reasonOf(first) === "auth.sign_in:first_sign_in");
+
+  const repeat = await signInCase({ people: [{ ...PERSON, mappingId: SIGN_IN_ROW_ID }], attempts: 1 });
+  add(
+    "sign-in: signing in again reuses the mapping row and writes none",
+    repeat.mappings.length === 0 && repeat.issued[0]?.uid === SIGN_IN_ROW_ID && reasonOf(repeat) === "auth.sign_in:repeat_sign_in" && repeat.attemptsWritten.join() === "2",
+  );
+
+  // Roles: read, never invented (M13-D3).
+  for (const [stored, expected] of [[null, "member"], ["member", "member"], ["organizer", "organizer"], ["admin", "admin"], ["superuser", "member"], ["Admin", "member"]] as const) {
+    const run = await signInCase({ people: [{ ...PERSON, role: stored, mappingId: SIGN_IN_ROW_ID }] });
+    add(`sign-in: role row ${String(stored)} -> ${expected}`, run.issued[0]?.role === expected);
+  }
+
+  // The way back.
+  const hostile = await signInCase({ returnTo: "//evil.example/steal" });
+  add("sign-in: a hostile returnTo goes to the board", hostile.location === "/events" && hostile.issued.length === 1);
+  const naming = await signInCase({ returnTo: "/events?user=other.person&userName=admin" });
+  add(
+    "sign-in: nothing in the query string decides who signs in",
+    naming.issued[0]?.kind === "organizational" && naming.issued[0].username === "S3.Member" && naming.lookups.join() === SIGN_IN_USER,
+  );
+
+  // A session that cannot be issued.
+  const unsigned = await signInCase({ issueFails: new ApiError(500, "x", { code: "internal", reason: "session_self_check_failed" }) });
+  add("sign-in: a session that fails its self-check -> /server-error, not counted", unsigned.location === "/server-error" && unsigned.attemptsWritten.length === 0);
+  const broken = await signInCase({ people: () => { throw new Error("database unreachable"); } });
+  add("sign-in: anything unexpected is thrown for the route to log", broken.error instanceof Error && broken.location === "");
+
+  // Logging.
+  const parsedLines = signInRuns.flatMap((run) => run.lines).map((text) => JSON.parse(text) as Record<string, unknown>);
+  const authOnly = parsedLines.filter((line) => String(line.event).startsWith("auth."));
+  add("sign-in log: every line is auth.* with component auth and a reason", authOnly.length === parsedLines.length && authOnly.every((line) => line.component === "auth" && typeof line.reason === "string"));
+  const text = signInRuns.flatMap((run) => run.lines).join("\n");
+  const forbidden = [SIGN_IN_USER, "S3.Member", "s3.member", "Synthetic", "Employee", "other.person", "ab#cd", SIGN_IN_ROW_ID, DOMAIN, "Bearer", SECRET_TEXT];
+  add(
+    "sign-in log: no username, name, mapping id, header or secret",
+    forbidden.every((value) => !text.includes(value)),
+    JSON.stringify(forbidden.filter((value) => text.includes(value))),
+  );
+  add(
+    "sign-in log: refusals of people who simply are not users are info; the rest warn",
+    authOnly
+      .filter((line) => line.event === "auth.sign_in_refused")
+      .every((line) => (["development", "unknown_user", "inactive"].includes(String(line.reason)) ? line.level === "info" : line.level === "warn")),
+  );
+}
+
+// C2: an organizational mapping row has NULL display columns until S4.
+{
+  const { toUser } = await import("../lib/data/rows.ts");
+  const { isPlausibleRecipientEmail } = await import("../lib/emails/recipientEmail.ts");
+  const mapped = toUser({ Id: SIGN_IN_ROW_ID.toUpperCase(), Name: null, Email: null, Title: null, Role: null, Initials: null, Accent: null });
+  add(
+    "display: a mapping row's NULL text columns become empty strings, nothing invented",
+    mapped.id === SIGN_IN_ROW_ID && mapped.name === "" && mapped.email === "" && mapped.title === "" && mapped.initials === "",
+    JSON.stringify(mapped),
+  );
+  let crashed = false;
+  try {
+    // What the invite and share pickers do to every candidate, and what the share route does to the address.
+    const query = "a";
+    void (mapped.name.toLocaleLowerCase().includes(query) || mapped.title.toLocaleLowerCase().includes(query));
+    void isPlausibleRecipientEmail(mapped.email);
+  } catch {
+    crashed = true;
+  }
+  add("display: searching and the email check survive a mapping row", !crashed && isPlausibleRecipientEmail(mapped.email) === false);
+  const fixture = toUser({ Id: SIGN_IN_ROW_ID, Name: "N", Email: "e@x.y", Title: "T", Role: "organizer", Initials: "NN", Accent: "blue" });
+  add("display: a fixture row is unchanged", fixture.name === "N" && fixture.email === "e@x.y" && fixture.role === "organizer" && fixture.accent === "blue");
+}
+
+// The sign-in route, the data module and the boundaries, as written.
+{
+  const route = readFileSync(new URL("../app/api/user/route.ts", import.meta.url), "utf8");
+  add("route: GET /api/user is wrapped, declares no audit (M13-D7)", /export const GET = withErrorHandling\(/.test(route) && !/audit:/.test(route));
+  add("route: it only redirects, relative and never cached", /status: 303/.test(route) && /"Cache-Control": "no-store"/.test(route) && !/jsonOk|Response\.json/.test(route));
+  add("route: nothing but returnTo is read from the request", (route.match(/searchParams\.get\(/g) ?? []).length === 1 && /searchParams\.get\("returnTo"\)/.test(route) && !/request\.json|readJson|formData/.test(route));
+  const people = readFileSync(new URL("../lib/data/people.ts", import.meta.url), "utf8");
+  const statement = people.slice(people.indexOf("const statement"), people.indexOf("const pool"));
+  add(
+    "people: the one statement is a SELECT, TOP 2, the username a parameter",
+    /^const statement = `\s*SELECT TOP 2/.test(statement) && /WHERE\s+p\.UserName = @userName;/.test(statement) &&
+      !/\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|CREATE)\b/i.test(statement),
+  );
+  add("people: the only interpolation is the validated table name", (statement.match(/\$\{/g) ?? []).join() === "${" && statement.includes("${peopleTable()}"));
+  const users = readFileSync(new URL("../lib/data/users.ts", import.meta.url), "utf8");
+  add(
+    "users: the mapping insert writes Id and UserName only, to Events_Users",
+    /INSERT INTO dbo\.Events_Users \(Id, UserName\)/.test(users) && (users.match(/INSERT INTO/g) ?? []).length === 1 && !/UPDATE|DELETE/.test(users.replace(/^\s*(\/\/|\*).*$/gm, "")),
+  );
+  const signIn = readFileSync(new URL("../lib/auth/signIn.ts", import.meta.url), "utf8");
+  add("sign-in: never writes a role", !/Events_UserRoles|writeRole|setRole/.test(signIn.replace(/^\s*(\/\/|\*).*$/gm, "")));
+  const session = readFileSync(new URL("../lib/session.ts", import.meta.url), "utf8");
+  add(
+    "session: a new token is verified before the cookie is set (M13-D7)",
+    session.indexOf("verifySession(token") > -1 && session.indexOf("verifySession(token") < session.indexOf("cookieStore.set(SESSION_COOKIE"),
+  );
+  add("session: no default persona is wired in", !/DEFAULT_USER_ID|defaultUserId/.test(session));
 }
 
 /* ------------------------------------------------------------------ report */

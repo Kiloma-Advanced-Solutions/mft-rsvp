@@ -5,21 +5,23 @@ progresses — it is current state, not a changelog.
 
 ## Active milestone
 
-**M13, organizational users and sign-in — S0 and S1 done; S2 implemented and
-verified, awaiting your approval to commit; S3–S7 not started.**
+**M13, organizational users and sign-in — S0, S1 and S2 done; S3 implemented
+and verified, awaiting your approval to commit; S4–S7 not started.**
 On `yardenah/m13-organizational-auth`, created from `yardenah/events-board`
 at `d439a79`. S0 (`552d283`) is documentation only — the M13 requirements,
 the decision register and this plan. S1 (`c314a88`) is migration 0005, applied
 to shared DEV on 2026-11-23 and verified there; it is **not** applied to
-production (see [dec_log.md](dec_log.md), 2026-11-23). S2 — signed sessions,
-the IIS identity check, page redirects and development-only personas — is in
-the working tree on top of `9eb2f15`, not yet committed; what it does is in
-[a_system.md](a_system.md) "Sessions and sign-in", what was built and verified
-in [dec_log.md](dec_log.md) (2026-11-24). The requirements are in
-[TASKS.md](../TASKS.md) §5 M13, the approved decisions in the M13 register in
-[dec_log.md](dec_log.md) (2026-11-22). There is still no organizational
-sign-in: under `next dev` the board runs on development personas, and a
-production build cannot sign anyone in until S3.
+production (see [dec_log.md](dec_log.md), 2026-11-23). S2 (`fd2eed8`) is
+signed sessions, the IIS identity check, page redirects and development-only
+personas ([dec_log.md](dec_log.md), 2026-11-24). S3 — organizational sign-in at
+`/api/user`, the read-only People directory, employee mapping rows, and the
+end of the development default persona — is in the working tree on top of
+`fd2eed8`, not yet committed ([dec_log.md](dec_log.md), 2026-11-25). How it all
+works: [a_system.md](a_system.md) "Sessions and sign-in". The requirements are
+in [TASKS.md](../TASKS.md) §5 M13, the approved decisions in the M13 register
+in [dec_log.md](dec_log.md) (2026-11-22). Under `next dev` the board runs on
+development personas; a production build signs employees in through IIS.
+Employees display blank (no name in lists, no initials) until S4.
 
 Slices, each finished with the command chain in [CLAUDE.md](../CLAUDE.md)
 before the next starts, and each started only on explicit approval:
@@ -28,8 +30,8 @@ before the next starts, and each started only on explicit approval:
 | --- | --- | --- | --- |
 | S0 | Documentation: this file, [TASKS.md](../TASKS.md) M13, the M13 register, the Server Actions convention in [CLAUDE.md](../CLAUDE.md) and [a_system.md](a_system.md) | Review | Your review |
 | S1 | Migration 0005, additive: `Events_Users.UserName` and nullable display columns; `Events_UserRoles` | `check:tsql`, script review; applied to shared DEV 2026-11-23 and verified | Applying it to production (SQL Server 2008 R2), after the checks below |
-| S2 | Session core: `jose`, the server-only token module, cookie and identity helpers, `getCurrentUser()` from the token, the `proxy.ts` redirect, `/unauthorized` and `/server-error`, development personas on the same token, `401 session_expired` and the reload in `fetchJson`, a new `check:auth` self-test | Done, uncommitted: the full chain with `check:auth`; all five personas against DEV; a local production build with simulated IIS headers | Your approval to commit. The IIS checks below |
-| S3 | Sign-in: `/api/user`, the configured People name, creating the mapping row, auth logging, a `db:check` probe of People | Production build on DEV with a simulated IIS header | Which DEV usernames to test with; any test role rows |
+| S2 | Session core: `jose`, the server-only token module, cookie and identity helpers, `getCurrentUser()` from the token, the `proxy.ts` redirect, `/unauthorized` and `/server-error`, development personas on the same token, `401 session_expired` and the reload in `fetchJson`, a new `check:auth` self-test | Done (`fd2eed8`): the full chain with `check:auth`; all five personas against DEV; a local production build with simulated IIS headers | The IIS checks below |
+| S3 | Sign-in: `/api/user`, the configured People name, creating the mapping row, auth logging, a `db:check` probe of People | Done, uncommitted: the full chain with `check:auth` and `db:check`; a local production build on 127.0.0.1 with simulated IIS headers against DEV, two People test accounts | Your approval to commit. The IIS checks below |
 | S4 | Reading users: joined to People and the role table, only the users a page needs, no title for employees | Persona click-through; nothing leaks | — |
 | S5 | People search with `purpose=invite` and `purpose=share`, inviting and sharing by username, the pickers | Host and non-host; at most five results; invited people still offered for sharing; inactive and no-email cases | — |
 | S6 | Hosting: `basePath: "/MFT_Events"` from a build-time setting, the `fetchJson` prefix, absolute URLs from the configured application URL, the cookie path, share and email links with the prefix | Production build with the prefix set; click-through | — |
@@ -49,7 +51,9 @@ local work; all of them come before production:
   production database, the driver, TLS and TDS connection works, and the
   permissions application has `INSERT` and `UPDATE` on `Events_UserRoles`.
   Applying it on Azure SQL DEV proves none of these.
-- The production domain prefix and username pattern.
+- The production domain prefix and username pattern, and that the username
+  IIS sends is the person's `People.UserName` (compared without regard to
+  case) — S3's local tests simulate the header and cannot show this.
 - `X-Request-Id` still reaches the browser through IIS; one session secret
   shared by every PM2 instance; `NODE_ENV=production`; the build-time
   `/MFT_Events` prefix.
@@ -60,21 +64,21 @@ local work; all of them come before production:
 - What `AllowEmails` means — a business question for People's owner, not a
   technical check.
 
-Follow-ups carried into S3, not implemented now:
+Open items after S3:
 
-- **Revisit the development no-cookie fallback** (M13-D-S2-1) when
-  organizational sign-in exists. Today under `next dev` a request with no
-  session cookie is Maya — and so is a session that simply ran out, because
-  the browser drops the cookie when it expires (M13-D-S2-5, accepted
-  2026-11-24). A cookie that is present but refused never becomes Maya, and
-  production has no fallback.
-- Point `MISSING_SESSION_TARGET` ([lib/auth/routes.ts](../lib/auth/routes.ts))
-  at the sign-in route; until then a page with no valid session goes to
-  `/unauthorized`, whose "back to the board" link cannot get a production
-  user past it.
-- Organizational rows have NULL display columns; S4's change to `User` must
-  come with or before the first organizational session that renders the
-  board.
+- **Three eligible People usernames** contain characters the board's username
+  pattern does not accept (two with Hebrew letters, one with a `#`; counted by
+  `npm run db:check`). They are refused as not eligible; the pattern was not
+  widened. A data question for People's owner (M13 S3, C4).
+- **DEV test data** from S3: two mapping rows in `Events_Users` for People test
+  accounts (PersonID 28185, 28187), and one temporary `Events_UserRoles` row
+  (`organizer`, `UpdatedBy = 'M13-S3 temporary test role'`) for 28187.
+  Removing that row needs your explicit approval.
+- **The DEV login can write to People.** The application never does —
+  `check:tsql` now also refuses a write through the interpolated People name —
+  but production should grant SELECT only (M13-D16).
+- **S4** makes employees display properly: today their name shows only for
+  themselves (it is in their session), and blank in lists, with no initials.
 
 **M12, application logging and the audit log — merged** (PR #56, merge
 commit `d439a79`, 2026-11-17). The D16 performance findings and the
@@ -603,11 +607,11 @@ context, which the browser decides — plain `http` on a non-local host, for
 example, is not one. Where the clipboard is unavailable or refused, the copy
 fails and the URL is shown in a read-only field for copying by hand.
 
-A recipient who opens a shared link is not signed in by the link. Under
-`next dev` they see the event as whichever persona their browser's session
-names, or as the default persona if they have no session cookie; in any other
-build, with no session they are sent to `/unauthorized` until S3 brings
-sign-in — see [a_system.md](a_system.md) "Sessions and sign-in".
+A recipient who opens a shared link is not signed in by the link. In a
+production build, with no session they are signed in through IIS on the way
+and land on the event; under `next dev` they see it as whichever persona their
+browser's session names, or are asked to pick one — see
+[a_system.md](a_system.md) "Sessions and sign-in".
 
 ## Blockers
 

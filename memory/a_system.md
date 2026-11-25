@@ -93,8 +93,9 @@ with the brand and the persona on a narrow screen; see
 arriving in a request body is never trusted. Since M13 S2 identity comes from
 a **signed session**, checked on every request; the permission rules that
 depend on it are in [TASKS.md](../TASKS.md) §4 and are unchanged. The approved
-decisions are M13-D5 to D9 in [dec_log.md](dec_log.md); how S2 implemented them
-is the 2026-11-24 entry there.
+decisions are M13-D1 to D9 in [dec_log.md](dec_log.md); how S2 implemented the
+session is the 2026-11-24 entry there, and how S3 implemented sign-in the
+2026-11-25 entry.
 
 **The token** ([lib/auth/token.ts](../lib/auth/token.ts)). A JWT signed with
 HS256 by `jose` (pinned) with `EVENTS_SESSION_SECRET`. Claims: `uid`
@@ -121,9 +122,9 @@ Missing or weak, every session check fails closed with a 500
 first failing step deciding:
 
 1. read the cookie, then the configuration;
-2. **no cookie at all:** on a development server only, the default persona
-   (Maya) stands in, marked `actorFallback` in the audit row; anywhere else a
-   refusal (`missing`);
+2. **no cookie at all:** a refusal (`missing`), in every environment. There
+   is no default persona (M13 S3, C1, which replaced the development fallback
+   of S2);
 3. verify the token; a persona token outside development is `dev_token`;
 4. compare the IIS identity with `sub` ([lib/auth/identity.ts](../lib/auth/identity.ts)):
    the `Authorization` header, `Bearer ` stripped, `EVENTS_IIS_DOMAIN\` required
@@ -136,8 +137,10 @@ first failing step deciding:
    People). Gone is `user_missing`.
 
 Identity and role come from the verified token; the row supplies only email,
-title, initials and accent. A cookie that is present but fails steps 3–5 is
-**always** refused — in development too; it never becomes Maya.
+title, initials and accent — empty for an organizational user until S4 reads
+them from People (`toUser` turns their NULL columns into empty strings, so
+nothing that searches or trims a name fails). Every failure is a refusal in
+every environment; nobody is ever resolved as somebody else.
 
 **What a refusal does.** Every refusal logs `auth.session_rejected` with the
 reason code and nothing else.
@@ -148,9 +151,13 @@ reason code and nothing else.
   `identity_mismatch`, `user_missing`, …) or `identity_unavailable` (it would
   not). A `403` stays what it was: the person is known and not allowed.
 - **In a page or layout render** `getCurrentUser()` redirects instead
-  ([lib/auth/pageRefusal.ts](../lib/auth/pageRefusal.ts)):
-  `/unauthorized?reason=session_expired` or `?reason=identity_unavailable`,
-  or `/server-error` for a missing secret. It tells the two cases apart from
+  ([lib/auth/pageRefusal.ts](../lib/auth/pageRefusal.ts)): in production a
+  `session_expired` refusal goes to sign-in (`/api/user`), which comes back
+  signed in; under `next dev` to the persona choice
+  (`/unauthorized?reason=no_session` for no cookie, `?reason=session_expired`
+  for a refused one); `identity_unavailable` to
+  `/unauthorized?reason=identity_unavailable` everywhere, because signing in
+  could not fix it; a missing secret to `/server-error`. It tells the two cases apart from
   the request context `withErrorHandling` enters. In a render the check runs
   once per render (React `cache`), so `AppShell` and the page share one answer
   and one log line, and the render's request id is noted first. The page's
@@ -168,43 +175,84 @@ reason code and nothing else.
   and `403` included, is thrown as a `RequestError`, which now also carries
   the response's `code`.
 
-**Before S3 there is no sign-in.** `/unauthorized` shows a fixed text for the
-reason. On a development server, for `session_expired`, it offers the five
-personas (`PersonaPicker`), which issue a new session through `/api/session`
-and return to the board; otherwise it links back to the board, which a person
-with no valid session cannot yet get past. S3 sends a missing session to its
-sign-in route instead (`MISSING_SESSION_TARGET` in
-[lib/auth/routes.ts](../lib/auth/routes.ts)).
+**Organizational sign-in** ([lib/auth/signIn.ts](../lib/auth/signIn.ts),
+[app/api/user/route.ts](../app/api/user/route.ts), M13-D1–D4, D7). `GET
+/api/user?returnTo=…` always answers with a `303` redirect, never JSON, and is
+never cached. In order, the first failing step deciding:
 
-**The proxy** ([proxy.ts](../proxy.ts)). In production only, a `GET` or
-`HEAD` page request that carries **no** `eb_session` cookie is redirected to
-`/unauthorized?reason=session_expired` before any page code runs. It checks
-only whether the cookie exists, never whether it is valid, never touches
-`/api`, `/unauthorized` or `/server-error`, and writes no audit row. It is a
-shortcut, not a security boundary: every check above runs in server code
-whether or not the proxy redirected.
+1. under `next dev`: the persona choice, without reading any identity (C3);
+2. the session secret, else `/server-error`;
+3. the loop guard: the `eb_signin` cookie counts sessions issued to this
+   browser, each within a minute of the previous one — the count expires a
+   minute after the last sign-in (`HttpOnly`, `Path=/`, never `Secure`); a
+   fourth means the session cookie is not coming back — a browser refusing
+   it, or instances that do not share the secret — and the person sees
+   `/unauthorized?reason=session_not_stored` instead of a redirect loop;
+4. the IIS identity, parsed as on every request. Missing or malformed:
+   `identity_unavailable`. A well-formed single word the username pattern does
+   not accept (a `#`, Hebrew letters) is `unsupported`: not eligible — the
+   pattern is not widened;
+5. **one directory read** ([lib/data/people.ts](../lib/data/people.ts)): the
+   People rows for the username (`TOP 2`), each with its `Events_UserRoles`
+   row and `Events_Users` mapping row. The People name comes from
+   `EVENTS_PEOPLE_TABLE` (default `dbo.People`), validated and bracket-quoted by
+   [lib/data/peopleTable.mts](../lib/data/peopleTable.mts); the username is a
+   parameter. None, two, inactive, a People spelling a session cannot carry,
+   or an empty name: `/unauthorized?reason=not_eligible`, with nothing written;
+6. the role: the role row's `organizer` or `admin`, otherwise `member`. Sign-in
+   never writes a role;
+7. the mapping row: the existing one, or a new one with only `Id` and
+   `UserName` (`db.users.ensureMapping`). Two first sign-ins racing each other
+   both insert; the filtered unique index lets one through and the other reads
+   the winner's row, so both get the same id;
+8. `issueSession` signs the token, **verifies it** with the same rules every
+   request applies, and only then sets the cookie; then the browser goes to
+   `returnTo` if it is a checked path inside the application
+   (`safeReturnPath`: no absolute or `//` URLs — checked again after dot
+   segments are normalized, so `/.//host` cannot become one — backslashes, control
+   characters, `/api` or the no-session pages), otherwise to `/events`.
+
+It logs `auth.sign_in` (`first_sign_in` / `repeat_sign_in`) or
+`auth.sign_in_refused` with a reason code only — never the username, name or
+header — and writes no audit row (M13-D7). What follows is audited as usual,
+with the employee's mapping id and People name as the actor. Nothing reads
+People on an ordinary request: name and role travel in the token, so a change
+in People or in a role takes effect at the next sign-in, within the hour.
+
+`/unauthorized` shows a fixed text per reason (`no_session`,
+`session_expired`, `identity_unavailable`, `not_eligible`,
+`session_not_stored`); under `next dev`, for the first two, it offers the five
+personas (`PersonaPicker`), which issue a session through `/api/session`.
+
+**The proxy** ([proxy.ts](../proxy.ts)). A `GET` or `HEAD` page request that
+carries **no** `eb_session` cookie is redirected before any page code runs: to
+`/api/user?returnTo=<the page>` in production, to
+`/unauthorized?reason=no_session` under `next dev`. It checks only whether the
+cookie exists, never whether it is valid, never touches `/api`,
+`/unauthorized` or `/server-error`, and writes no audit row. It is a shortcut,
+not a security boundary: every check above runs in server code whether or not
+the proxy redirected.
 
 **Development and production.** Only `NODE_ENV === "development"` (`next dev`)
 counts as development; anything else, unset included, is production.
 
 | | Development (`next dev`) | Any other build |
 | --- | --- | --- |
-| No cookie | Maya, marked as a fallback | Page: proxy redirect to `/unauthorized`. API: `401 session_expired` |
-| Invalid, tampered, expired or rejected cookie | Page: `/unauthorized`. API: `401` | The same |
+| No cookie | Page: the persona choice. API: `401 session_expired` | Page: sign-in, then back. API: `401 session_expired` |
+| Invalid, tampered, expired or rejected cookie | Page: the persona choice. API: `401` | Page: sign-in. API: `401` |
+| Organizational sign-in (`/api/user`) | Not available; sends to the persona choice | Signs in whoever IIS authenticated, if People allows |
 | Persona switcher, `/api/session` | Rendered; issues persona sessions | Not rendered (`CurrentUser` shows who is signed in); the route answers 404 |
 | Persona (`dev: true`) token | Accepted | Refused (`dev_token`) |
-| Missing IIS header | Accepted | Refused (`identity_unavailable`) |
-
-A development session that runs out after its hour comes back as Maya: the
-browser drops the cookie when it expires, and a request with no cookie is the
-no-cookie case. Accepted as temporary until S3 ([dec_log.md](dec_log.md),
-2026-11-24, M13-D-S2-5).
+| Missing IIS header | Accepted on a request | Refused (`identity_unavailable`) |
 
 **The IIS trust boundary.** The identity comparison only means something if
 IIS replaces any `Authorization` header a browser sends with the identity it
-authenticated. That, the domain and username format IIS really sends, and one
-secret shared by every PM2 instance are **deployment prerequisites**: none of
-them has been tested against a real IIS deployment.
+authenticated. That, the domain and username format IIS really sends, that
+Windows usernames match `People.UserName`, the production People name with a
+SELECT-only grant, and one secret shared by every PM2 instance are
+**deployment prerequisites**: none of them has been tested against a real IIS
+deployment. The local production-build tests simulate the header; they prove
+the application's logic, not the infrastructure.
 
 ### Data layer — `lib/db.ts` and `lib/data/`
 
@@ -1589,7 +1637,8 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | Concern | Lives in |
 | --- | --- |
 | Identity | [lib/session.ts](../lib/session.ts) — server only |
-| Session tokens, the cookie, the secret, the IIS identity check, page refusals | [lib/auth/](../lib/auth/) — server only, except [lib/auth/routes.ts](../lib/auth/routes.ts) (paths and the proxy's rule, no secrets) |
+| Session tokens, the cookie, the secret, the IIS identity check, sign-in, page refusals | [lib/auth/](../lib/auth/) — server only, except [lib/auth/routes.ts](../lib/auth/routes.ts) (paths, `returnTo` checks and the proxy's rule, no secrets) |
+| The People directory (read-only) and the employee mapping rows | [lib/data/people.ts](../lib/data/people.ts), [lib/data/peopleTable.mts](../lib/data/peopleTable.mts) and `insertUserMapping` in [lib/data/users.ts](../lib/data/users.ts) — server only |
 | Persistence boundary, ids and timestamps | [lib/db.ts](../lib/db.ts) — server only |
 | SQL and data access | [lib/data/](../lib/data/) — server only; connection string and pool in [lib/data/client.ts](../lib/data/client.ts) |
 | Soft deletion, the `DeletedAt IS NULL` read filter and the event-row lock (`lockEvent`) | [lib/data/events.ts](../lib/data/events.ts) |

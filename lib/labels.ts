@@ -1374,6 +1374,14 @@ export const UNAUTHORIZED_LABELS = {
   identityUnavailableTitle: "לא ניתן לזהות את המשתמש",
   identityUnavailableDescription:
     "השרת לא קיבל את זהות המשתמש המחובר לרשת הארגונית. אם הבעיה נמשכת, יש לפנות לתמיכה.",
+  noSessionTitle: "בחירת משתמש",
+  noSessionDescription: "אין התחברות פעילה בדפדפן הזה. בסביבת הפיתוח בוחרים פרסונה כדי להמשיך.",
+  notEligibleTitle: "אין גישה ללוח האירועים",
+  notEligibleDescription:
+    "המשתמש המחובר אינו מופיע כעובד פעיל במערכת הארגונית, או ששם המשתמש שלו אינו נתמך. אם לדעתך זו טעות, יש לפנות לתמיכה.",
+  sessionNotStoredTitle: "ההתחברות לא נשמרה",
+  sessionNotStoredDescription:
+    "ניסינו להתחבר כמה פעמים, אבל הדפדפן לא שמר את ההתחברות. יש לוודא שעוגיות מותרות לאתר הזה ולנסות שוב בעוד דקה.",
   genericTitle: "נדרשת התחברות",
   genericDescription: "לא ניתן לזהות את המשתמש המחובר.",
   retry: "חזרה ללוח",

@@ -1893,7 +1893,11 @@ const routeSources = (readdirSync(new URL("../app/api", import.meta.url), { recu
     "GET /api/session" in found && "POST /api/session" in found && found["GET /api/session"] === null && found["POST /api/session"] === null,
   );
   add("s4: every handler is wrapped exactly once", problems.length === 0, problems.join("; "));
-  add("s4: sixteen wrapped handlers in all", Object.keys(found).length === 16, String(Object.keys(found).length));
+  add(
+    "s4: GET /api/user (organizational sign-in, M13-D7) is wrapped and not audited",
+    "GET /api/user" in found && found["GET /api/user"] === null,
+  );
+  add("s4: seventeen wrapped handlers in all", Object.keys(found).length === 17, String(Object.keys(found).length));
   add(
     "s4: no handler is exported in a form the scan above would miss",
     routeSources.every(({ source }) => !/export\s+(async\s+)?function\s+(GET|POST|PATCH|PUT|DELETE|HEAD|OPTIONS)\b|export\s*\{|export\s+const\s+(HEAD|OPTIONS)\b/.test(source)),

@@ -3248,3 +3248,88 @@ fallback at all: a missing cookie is a redirect (pages) or a 401 (API).
 Consequences: **S3 follow-up** — when organizational sign-in is implemented,
 revisit the development no-cookie fallback (M13-D-S2-1) and with it this
 behaviour. Not implemented now. Tracked in [s_status.md](s_status.md).
+
+## 2026-11-25 — M13 S3: organizational sign-in, the read-only People directory, and no default persona (M13-D1–D4, D6, D7, D16)
+
+Context: S3 implements organizational sign-in on top of S2 (`fd2eed8`). The S3
+plan review settled four questions, recorded here as `M13-D-S3-<n>`, like the
+S2 slice decisions:
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S3-1 (C1) | **No default persona, in any environment.** No session cookie is no session: an API answers 401, a page goes to the persona choice under `next dev` and to sign-in in production. A refused cookie is the same. Development personas stay, chosen explicitly. Both lifetimes stay one hour. **Supersedes M13-D-S2-1 and M13-D-S2-5**: the development fallback is gone, and with it the expiry-to-Maya behaviour. | One rule everywhere — no cookie means nobody — and nobody is ever silently somebody else. |
+| M13-D-S3-2 (C2) | **Employees' display waits for S4.** Mapping rows keep every display column NULL (M13-D1). The only change is what prevents runtime failures: `toUser` turns NULL text columns into empty strings, because the invite and share pickers lower-case every candidate's name and title and the share route trims the address. No temporary display system; blank is acceptable until S4. | Avoids building a second display design S4 would replace. |
+| M13-D-S3-3 (C3) | **Organizational identity is never trusted under `next dev`.** `/api/user` sends a development request to the persona choice without reading the header, and there is no impersonation setting. Sign-in is tested with controlled dependencies (`check:auth`) and on a local production build bound to `127.0.0.1` with simulated headers. | Without IIS in front, anyone who can reach a server can put any name in a header; the dev server listens on the network. |
+| M13-D-S3-4 (C4) | **The username pattern is not widened.** A well-formed identity in characters the pattern refuses (`#`, Hebrew letters) is refused as `not_eligible`. DEV tests use People rows that are plainly test records; one temporary organizer role row is allowed for them, labelled, and is not removed without approval. | Keeps the per-request identity check as strict as S2 made it; touches no real employee's permissions. |
+
+Decision, as implemented:
+
+- **`GET /api/user`** (`app/api/user/route.ts`, logic in `lib/auth/signIn.ts`):
+  configuration, then a loop guard (`eb_signin`: a count of sessions issued
+  to this browser, each within a minute of the previous one; a fourth shows
+  `session_not_stored`), then
+  the IIS identity, then **one directory read** — `SELECT TOP 2` from the
+  configured People table, left-joined to `Events_UserRoles` and
+  `Events_Users` in this database's collation (`lib/data/people.ts`). None,
+  two, inactive, a People spelling or name a session cannot carry: not
+  eligible, nothing written. Role: the role row's `organizer` or `admin`,
+  otherwise `member`. The mapping row is the existing one or a new one (`Id`,
+  `UserName` only); a duplicate key from a racing first sign-in is answered by
+  reading the winner's row. The token is verified before the cookie is set
+  (`issueSession`, M13-D7). Always a `303`, never cached; `returnTo` only if it
+  is a checked path inside the application. Logged as `auth.sign_in` /
+  `auth.sign_in_refused` with reason codes; not audited (M13-D7).
+- **The People name** (M13-D2): `EVENTS_PEOPLE_TABLE`, default `dbo.People`,
+  two or three plain identifiers, bracket-quoted (`lib/data/peopleTable.mts`).
+- **Redirects**: production pages with no or a refused session go to
+  `/api/user` (the proxy keeps the page as `returnTo`); development pages to
+  `/unauthorized?reason=no_session` or `session_expired`;
+  `identity_unavailable` stays `/unauthorized`. New reasons `not_eligible` and
+  `session_not_stored`.
+- **Guards**: `check:tsql` now treats a template interpolation as a table name
+  it does not own, so a write through the interpolated People name is
+  refused; `db:check` probes People read-only (columns, permissions,
+  collation, duplicates, usernames outside the pattern).
+
+Verified on DEV, read-only first: People has 2,677 rows, 1,822 eligible under
+M13-D4, no duplicate usernames, the same case-insensitive collation as the
+Events tables, and **3 eligible usernames outside the pattern** (two with
+Hebrew letters, one with `#`) — a data question for People's owner. The DEV
+login can also INSERT, UPDATE and DELETE People; the application never does.
+
+Verified: `typecheck`, `lint`, `build`, `check:tsql` (and its self-test with
+interpolated targets), `check:logging`, `check:redaction`, `check:auth`
+(sign-in branches, roles, the race's single id, `returnTo`, the loop guard,
+log content; mutation checks showed a default `organizer`, a missing
+ambiguity check and trusting the header under `next dev` are each caught),
+`db:check`. On a local production build bound to `127.0.0.1`, against DEV,
+with simulated headers: no cookie to sign-in and back; missing, malformed,
+unknown, inactive and `#` identities refused with nothing written; three
+simultaneous first sign-ins producing one mapping row; member and organizer
+roles; repeat sign-in and letter case; mismatch, expiry and a persona token on
+a page going to sign-in; the API answering 401. Audit rows carried the
+employee's mapping id and People name as actor. Under `next dev`: no cookie to
+the persona choice, `/api/user` ignoring an identity header, personas, and the
+board and detail pages rendering with employee rows present.
+
+DEV rows written (M13-D16, C4): two `Events_Users` mapping rows, for People
+PersonID 28185 and 28187 (both plainly test records), and one
+`Events_UserRoles` row for 28187 (`organizer`, `UpdatedBy = 'M13-S3 temporary
+test role'`). People unchanged (row count, checksum of every row, latest
+`LastUpdate`); events, registrations, invitations and co-hosts unchanged.
+
+Review: an independent review of the S3 diff found one open redirect, fixed
+before completion — `safeReturnPath` checked the raw `returnTo` for `//` but
+returned the normalized path, so `/.//evil.example` and other dot-segment
+forms became `//evil.example`. The normalized result is now checked too, with
+eight such cases in `check:auth`. It also noted that People's collation in
+production decides whether letter case matters at sign-in (a deployment
+check, below).
+
+Consequences: none of this proves IIS. Still prerequisites: IIS replaces the
+browser's `Authorization` header; the username it sends is `People.UserName`
+(and, if People's production collation is case-sensitive, in the same case);
+the domain format; the production People name with a SELECT-only grant; one
+secret across PM2 instances. Employees display blank in lists until S4.
+`first_sign_in` is logged by every request that found no mapping row, so a
+race logs it more than once while creating one row.

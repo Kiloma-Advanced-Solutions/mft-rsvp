@@ -52,3 +52,35 @@ export function sessionCookieOptions(env: Environment = process.env) {
     secure: servedOverHttps(env),
   } as const;
 }
+
+/**
+ * The redirect-loop guard of organizational sign-in (M13 S3). `/api/user`
+ * counts here the sessions it has issued to this browser, each within a
+ * minute of the one before -- every sign-in renews the cookie's 60 seconds, so
+ * the count lapses a minute after the last one. A fourth in such a run means
+ * the session is not coming back --
+ * a browser refusing the cookie, or instances that do not share the secret --
+ * and the person is shown `/unauthorized?reason=session_not_stored` instead of
+ * being bounced back to sign-in forever.
+ *
+ * It holds a small count and nothing else. Deliberately simpler than the
+ * session cookie: `Path=/` and never `Secure`, so that the very
+ * misconfigurations that make a browser drop the session cookie -- `Secure`
+ * over plain HTTP, a path that does not match -- do not make it drop this one
+ * too.
+ */
+export const SIGN_IN_ATTEMPTS_COOKIE = "eb_signin";
+
+/** Sessions issued in a row, each within a minute of the last, before sign-in stops trying. */
+export const MAX_SIGN_IN_ATTEMPTS = 3;
+
+/** The attributes the loop guard is set with. */
+export function signInAttemptsCookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60,
+    secure: false,
+  } as const;
+}
