@@ -33,6 +33,12 @@
  *  12. pages and the client (S2 Pages & Client) -- the proxy's rule, a page's
  *      refusal and its audit row, `fetchJson`'s single reload, and the route
  *      group and frames as written.
+ *  13.-15. organizational sign-in (S3), People-backed display (S4) and the
+ *      People search (S5).
+ *  16. the base path (S6) -- the setting, the one helper that adds the prefix,
+ *      and every boundary that uses it (`fetchJson`, the proxy's redirect, the
+ *      sign-in targets, `returnTo`, both cookies, the shared link, the
+ *      start-up guard), each with no prefix and with `/MFT_Events`.
  *
  * Not covered here: Next's own `cookies()`, `headers()`, `redirect()` and
  * React `cache`, which only a running server has -- the redirect-per-render
@@ -62,6 +68,9 @@ const { registerHooks } = nodeModule as unknown as { registerHooks: (hooks: { re
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === "server-only") return { url: "data:text/javascript,", shortCircuit: true };
+    // `proxy.ts` imports `next/server`, which bare Node's ESM resolver only
+    // finds with its file extension (section 16 runs the real proxy).
+    if (specifier === "next/server") return nextResolve("next/server.js", context);
     // The S4 loader checks (section 14) run `lib/events.ts` against a store
     // they control: its `./db` becomes whatever the check put on `globalThis`.
     const parent = (context as { parentURL?: string }).parentURL ?? "";
@@ -963,9 +972,15 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
     readFileSync(new URL(`../lib/auth/${name}.ts`, import.meta.url), "utf8"),
   );
   const routes = readFileSync(new URL("../lib/auth/routes.ts", import.meta.url), "utf8");
+  const basePathModule = readFileSync(new URL("../lib/basePath.ts", import.meta.url), "utf8");
+  const importsOf = (source: string) => [...source.matchAll(/\bimport\b[^;]*?from\s*"([^"]+)"/g)].map((match) => match[1]);
   add(
-    "shape: lib/auth/routes.ts, which the proxy imports, holds no secret and is not server-only",
-    !routes.includes('import "server-only";') && !/\bimport\b[^;]*from/.test(routes) && !/SECRET|jose|db\b/.test(routes.replace(/^\s*(\/\/|\*).*$/gm, "")),
+    "shape: lib/auth/routes.ts, which the proxy imports, holds no secret, is not server-only, and imports only lib/basePath.ts, which imports nothing",
+    !routes.includes('import "server-only";') &&
+      importsOf(routes).every((specifier) => specifier === "../basePath.ts") &&
+      importsOf(basePathModule).length === 0 &&
+      !/server-only/.test(basePathModule) &&
+      ![routes, basePathModule].some((source) => /SECRET|jose|db\b/.test(source.replace(/^\s*(\/\/|\*).*$/gm, ""))),
   );
   const session = readFileSync(new URL("../lib/session.ts", import.meta.url), "utf8");
   add("shape: every lib/auth module imports server-only", sources.every((source) => source.includes('import "server-only";')));
@@ -2417,6 +2432,387 @@ const PROD_BUILD = { development: false };
       JSON.stringify(row),
     );
   }
+}
+
+/* ----------------------------------------------------- 16. the base path (S6) */
+
+const {
+  BasePathError,
+  basePathAtStart,
+  builtBasePath,
+  cookiePath,
+  hasBasePath,
+  parseBasePath,
+  withBasePath,
+} = await import("../lib/basePath.ts");
+
+const BP = "/MFT_Events";
+const BASE_PATH_VARIABLE = "NEXT_PUBLIC_EVENTS_BASE_PATH";
+
+/** Runs `work` with the build's base path set as bare Node sees it, then restores it. */
+async function underBasePath<T>(value: string | undefined, work: () => T | Promise<T>): Promise<T> {
+  const previous = process.env[BASE_PATH_VARIABLE];
+  if (value === undefined) delete process.env[BASE_PATH_VARIABLE];
+  else process.env[BASE_PATH_VARIABLE] = value;
+  try {
+    return await work();
+  } finally {
+    if (previous === undefined) delete process.env[BASE_PATH_VARIABLE];
+    else process.env[BASE_PATH_VARIABLE] = previous;
+  }
+}
+
+const throwsBasePathError = (work: () => unknown) => {
+  try {
+    work();
+    return false;
+  } catch (error) {
+    return error instanceof BasePathError;
+  }
+};
+
+// The setting.
+{
+  add(
+    "base path: unset or empty is no prefix; /MFT_Events and nested segments are accepted as written",
+    parseBasePath(undefined) === "" && parseBasePath("") === "" && parseBasePath(BP) === BP && parseBasePath("/a/b-c_1") === "/a/b-c_1",
+  );
+  const invalid = ["MFT_Events", "/MFT_Events/", "/", "//MFT_Events", "/MFT Events", "/MFT_Events?x=1", "/MFT_Events#x", "/./x", "/../x", "/a//b", "/MFT%5FEvents", "http://company/MFT_Events", "/MFT_Évents", " /MFT_Events", `/${"a".repeat(120)}`];
+  const accepted = invalid.filter((value) => !throwsBasePathError(() => parseBasePath(value)));
+  add("base path: every malformed setting throws, never guessed at", accepted.length === 0, accepted.join(" | "));
+  add(
+    "base path: the build's value is read from the setting (bare Node reads the environment)",
+    (await underBasePath(BP, () => builtBasePath())) === BP && (await underBasePath(undefined, () => builtBasePath())) === "",
+  );
+  add("base path: a malformed build value throws where it is used", await underBasePath("MFT_Events", () => throwsBasePathError(() => builtBasePath())));
+  const config = readFileSync(new URL("../next.config.ts", import.meta.url), "utf8");
+  add(
+    "base path: next.config.ts gives Next the validated setting as basePath",
+    /const basePath = parseBasePath\(process\.env\.NEXT_PUBLIC_EVENTS_BASE_PATH\)/.test(config) && /^\s*basePath,$/m.test(config) && !/assetPrefix/.test(config),
+  );
+}
+
+// The one helper.
+{
+  add(
+    "withBasePath: no prefix leaves an app path exactly as it was, query and fragment included",
+    withBasePath("/events", "") === "/events" && withBasePath("/events/a?x=1&y=%2F#top", "") === "/events/a?x=1&y=%2F#top",
+  );
+  add(
+    "withBasePath: the prefix is added once, query and fragment kept",
+    withBasePath("/events", BP) === "/MFT_Events/events" &&
+      withBasePath("/api/events/a/people", BP) === "/MFT_Events/api/events/a/people" &&
+      withBasePath("/events/a?x=1#top", BP) === "/MFT_Events/events/a?x=1#top" &&
+      withBasePath("/", BP) === "/MFT_Events/",
+  );
+  const refused = ["", "events", "//evil.example", "/\\evil.example", "http://company/events", "?x=1", "#x"].flatMap((path) => [
+    [path, ""],
+    [path, BP],
+  ]);
+  const notRefused = refused.filter(([path, base]) => !throwsBasePathError(() => withBasePath(path, base)));
+  add("withBasePath: anything but an app path throws, with or without a prefix -- it never normalizes", notRefused.length === 0, JSON.stringify(notRefused));
+  const doubled = ["/MFT_Events", "/MFT_Events/", "/MFT_Events/events", "/MFT_Events?x=1", "/MFT_Events#x"].filter(
+    (path) => !throwsBasePathError(() => withBasePath(path, BP)),
+  );
+  add("withBasePath: a path that already carries the prefix throws instead of doubling it", doubled.length === 0, doubled.join(" | "));
+  add(
+    "withBasePath: only the whole segment counts as the prefix (/MFT_EventsX, /mft_events are app paths)",
+    withBasePath("/MFT_EventsX", BP) === "/MFT_Events/MFT_EventsX" && withBasePath("/mft_events/x", BP) === "/MFT_Events/mft_events/x",
+  );
+  add(
+    "withBasePath: the build's prefix is the default",
+    (await underBasePath(BP, () => withBasePath("/events"))) === "/MFT_Events/events" && (await underBasePath(undefined, () => withBasePath("/events"))) === "/events",
+  );
+  const samples = ["/", "/events", "/events/x?y=1", "/api/user?returnTo=%2Fevents"];
+  add(
+    "withBasePath: no result ever starts with // (another host to a browser)",
+    samples.every((path) => !withBasePath(path, "").startsWith("//") && !withBasePath(path, BP).startsWith("//")),
+  );
+  add(
+    "hasBasePath: true only for the prefix itself or what is under it, never without a prefix",
+    hasBasePath(BP, BP) && hasBasePath("/MFT_Events/events", BP) && !hasBasePath("/MFT_EventsX", BP) && !hasBasePath("/events", BP) && !hasBasePath(BP, ""),
+  );
+}
+
+// Both cookies: same attributes as before, path from the base path.
+{
+  add("cookie path: / without a prefix, the prefix itself with one", cookiePath("") === "/" && cookiePath(BP) === BP);
+  const plain = sessionCookieOptions({}, "");
+  const prefixed = sessionCookieOptions({}, BP);
+  const sameOtherwise = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+    JSON.stringify({ ...a, path: null }) === JSON.stringify({ ...b, path: null });
+  add(
+    "cookie: eb_session's path is the base path; HttpOnly, SameSite=Lax, Max-Age and Secure unchanged",
+    plain.path === "/" && prefixed.path === BP && sameOtherwise(plain, prefixed) && prefixed.httpOnly && prefixed.sameSite === "lax" && prefixed.maxAge === 3600 && prefixed.secure === false,
+  );
+  add(
+    "cookie: Secure still follows the configured address under a prefix",
+    sessionCookieOptions({ EVENTS_APP_BASE_URL: "https://events.example.invalid" }, BP).secure === true &&
+      sessionCookieOptions({ EVENTS_APP_BASE_URL: "http://events.example.invalid" }, BP).secure === false,
+  );
+  const guardPlain = signInAttemptsCookieOptions("");
+  const guardPrefixed = signInAttemptsCookieOptions(BP);
+  add(
+    "cookie: eb_signin has the session cookie's path (decision S6-D2), and is still HttpOnly, Lax, a minute long and never Secure",
+    guardPlain.path === "/" && guardPrefixed.path === BP && sameOtherwise(guardPlain, guardPrefixed) &&
+      guardPrefixed.httpOnly && guardPrefixed.sameSite === "lax" && guardPrefixed.maxAge === 60 && guardPrefixed.secure === false,
+  );
+  add(
+    "cookie: both cookies default to the build's base path, and always share a path",
+    (await underBasePath(BP, () => sessionCookieOptions({}).path === BP && signInAttemptsCookieOptions().path === BP)) &&
+      (await underBasePath(undefined, () => sessionCookieOptions({}).path === "/" && signInAttemptsCookieOptions().path === "/")),
+  );
+}
+
+// returnTo: an app path, refused when it already carries the prefix.
+{
+  add(
+    "returnTo under a prefix: an app path and its query survive; a fragment is dropped, as before",
+    safeReturnPath("/events/abc?view=host", BP) === "/events/abc?view=host" && safeReturnPath("/events/abc?x=1#top", BP) === "/events/abc?x=1",
+  );
+  const prefixed = ["/MFT_Events", "/MFT_Events/", "/MFT_Events/events/abc", "/MFT_Events/events?x=1", "/MFT_Events?x=1", "/x/../MFT_Events/events", "/./MFT_Events/events"];
+  const kept = prefixed.filter((value) => safeReturnPath(value, BP) !== DEFAULT_RETURN_PATH);
+  add("returnTo under a prefix: a value already carrying it returns to the board, never prefixed twice", kept.length === 0, kept.join(" | "));
+  const hostile = ["https://evil.example/", "//evil.example", "/\\evil.example", "\\\\evil.example", "/.//evil.example", "/%2e//evil.example", "/api/events", "/MFT_Events/api/events", "/unauthorized", "/server-error", "javascript:alert(1)", "/\tevents"];
+  const leaked = hostile.filter((value) => safeReturnPath(value, BP) !== DEFAULT_RETURN_PATH);
+  add("returnTo under a prefix: external, scheme-relative, backslash, API and no-session values are still refused", leaked.length === 0, leaked.join(" | "));
+  add(
+    "returnTo without a prefix: unchanged -- /MFT_Events/… is just an app path there",
+    safeReturnPath("/MFT_Events/events", "") === "/MFT_Events/events" && safeReturnPath("/events?x=1", "") === "/events?x=1",
+  );
+  add("returnTo: the build's base path is the default", await underBasePath(BP, () => safeReturnPath("/MFT_Events/events/abc") === DEFAULT_RETURN_PATH));
+  add(
+    "returnTo: the sign-in link built with a prefixed value carries the board instead",
+    await underBasePath(BP, () => signInPath("/MFT_Events/events/abc") === SIGN_IN_PATH),
+  );
+}
+
+// fetchJson: the prefix once, and the expired-session rule unchanged.
+{
+  const realFetch = globalThis.fetch;
+  async function request(path: string, status = 200, body: unknown = { ok: 1 }) {
+    const urls: string[] = [];
+    let reloads = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    let threw: unknown;
+    const settled = fetchJson(path, { method: "POST", body: "{}" }, () => {
+      reloads += 1;
+    }).catch((error: unknown) => {
+      threw = error;
+    });
+    await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 50))]);
+    globalThis.fetch = realFetch;
+    return { urls, reloads, threw };
+  }
+  const plain = await underBasePath(undefined, () => request("/api/events/x/people"));
+  const prefixed = await underBasePath(BP, () => request("/api/events/x/people"));
+  add(
+    "fetchJson: requests the app path as given without a prefix, and with the prefix exactly once under one",
+    plain.urls.join() === "/api/events/x/people" && prefixed.urls.join() === "/MFT_Events/api/events/x/people",
+    `${plain.urls.join()} ${prefixed.urls.join()}`,
+  );
+  const doubled = await underBasePath(BP, () => request("/MFT_Events/api/events/x/people"));
+  const absolute = await underBasePath(BP, () => request("http://evil.example/api/events"));
+  add(
+    "fetchJson: an already-prefixed or absolute path throws before any request is sent",
+    doubled.urls.length === 0 && doubled.threw instanceof BasePathError && absolute.urls.length === 0 && absolute.threw instanceof BasePathError,
+  );
+  const expired = await underBasePath(BP, () => request("/api/events/x/registrations", 401, { error: { message: "m", code: "session_expired" } }));
+  add(
+    "fetchJson under a prefix: 401 session_expired still reloads once, sent once, prefixed once",
+    expired.reloads === 1 && expired.urls.join() === "/MFT_Events/api/events/x/registrations" && expired.threw === undefined,
+  );
+}
+
+// The proxy itself: its redirect is prefixed once; the rule still sees app paths.
+{
+  const { NextRequest } = await import("next/server.js");
+  const { proxy } = await import("../proxy.ts");
+  const run = (url: string, basePath: string, cookie?: string) => {
+    const init: Record<string, unknown> = { nextConfig: { basePath } };
+    if (cookie) init.headers = { cookie };
+    const request = new NextRequest(url, init as ConstructorParameters<typeof NextRequest>[1]);
+    const response = proxy(request);
+    return { pathname: request.nextUrl.pathname, status: response.status, location: response.headers.get("location"), id: response.headers.get("x-request-id") };
+  };
+  const prefixedPage = await underBasePath(BP, () => run("http://localhost:3001/MFT_Events/events/abc?x=1", BP));
+  add(
+    "proxy under a prefix: a page with no cookie goes to the prefixed sign-in, carrying the app path back",
+    prefixedPage.pathname === "/events/abc" && prefixedPage.status === 307 &&
+      new URL(prefixedPage.location ?? "").pathname === "/MFT_Events/api/user" &&
+      new URL(prefixedPage.location ?? "").searchParams.get("returnTo") === "/events/abc?x=1" && prefixedPage.id !== null,
+    prefixedPage.location ?? "",
+  );
+  const plainPage = await underBasePath(undefined, () => run("http://localhost:3001/events/abc", ""));
+  add(
+    "proxy without a prefix: unchanged -- /api/user?returnTo=/events/abc",
+    plainPage.status === 307 && new URL(plainPage.location ?? "").pathname === "/api/user" && new URL(plainPage.location ?? "").searchParams.get("returnTo") === "/events/abc",
+    plainPage.location ?? "",
+  );
+  const api = await underBasePath(BP, () => run("http://localhost:3001/MFT_Events/api/events", BP));
+  const open = await underBasePath(BP, () => run("http://localhost:3001/MFT_Events/unauthorized", BP));
+  const withCookie = await underBasePath(BP, () => run("http://localhost:3001/MFT_Events/events", BP, `${SESSION_COOKIE}=x`));
+  add(
+    "proxy under a prefix: APIs, no-session pages and requests with a cookie still pass untouched",
+    api.status === 200 && api.location === null && open.location === null && withCookie.location === null,
+  );
+  const root = await underBasePath(BP, () => run("http://localhost:3001/MFT_Events", BP));
+  add(
+    "proxy under a prefix: the entry page /MFT_Events goes to sign-in with no returnTo (the board is the default)",
+    root.pathname === "/" && new URL(root.location ?? "").pathname === "/MFT_Events/api/user",
+    root.location ?? "",
+  );
+}
+
+// Sign-in: every place it sends the browser is an app path, prefixed once by the route.
+{
+  const locations = await underBasePath(BP, async () => [
+    (await signInCase({ returnTo: "/events/abc?x=1" })).location,
+    (await signInCase({ returnTo: "/MFT_Events/events/abc" })).location,
+    (await signInCase({ returnTo: "//evil.example" })).location,
+    (await signInCase({ attempts: MAX_SIGN_IN_ATTEMPTS })).location,
+    (await signInCase({ authorization: null })).location,
+    (await signInCase({ people: [] })).location,
+    (await signInCase({ env: { NODE_ENV: "production" } })).location,
+  ]);
+  add(
+    "sign-in under a prefix: it returns app paths; an already-prefixed returnTo goes to the board",
+    locations.join(" ") ===
+      "/events/abc?x=1 /events /events /unauthorized?reason=session_not_stored /unauthorized?reason=identity_unavailable /unauthorized?reason=not_eligible /server-error",
+    locations.join(" "),
+  );
+  const sent = locations.map((location) => {
+    try {
+      return withBasePath(location, BP);
+    } catch {
+      return `refused:${location}`;
+    }
+  });
+  add(
+    "sign-in under a prefix: each Location the route sends carries /MFT_Events exactly once",
+    sent.every((location) => location.startsWith("/MFT_Events/") && !location.startsWith("/MFT_Events/MFT_Events") && !location.startsWith("//")),
+    sent.join(" "),
+  );
+  const route = readFileSync(new URL("../app/api/user/route.ts", import.meta.url), "utf8");
+  add(
+    "sign-in route: every Location goes through redirectTo, which adds the base path",
+    /Location: withBasePath\(location\)/.test(route) && (route.match(/Location:/g) ?? []).length === 1 && !/NextResponse\.redirect|from "next\/navigation"/.test(route),
+  );
+}
+
+// A page's refusal stays an app path: Next's redirect() in a page adds the prefix itself.
+{
+  const refusals = await underBasePath(BP, () => [
+    pageRefusalFor(ApiError.unauthorized("session_expired", "expired"), { development: false })?.target,
+    pageRefusalFor(ApiError.unauthorized("identity_unavailable", "missing"), { development: false })?.target,
+    pageRefusalFor(ApiError.unauthorized("session_expired", "missing"), { development: true })?.target,
+    pageRefusalFor(new ApiError(500, "x", { code: "internal", reason: "session_misconfigured" }), { development: false })?.target,
+  ]);
+  add(
+    "page refusals under a prefix: the targets stay unprefixed (prefixing them here would double it)",
+    refusals.join(" ") === "/api/user /unauthorized?reason=identity_unavailable /unauthorized?reason=no_session /server-error",
+    refusals.join(" "),
+  );
+}
+
+// The shared link (copied, and in the email): origin + base path + /events/<id>.
+{
+  const { buildEventShareUrl } = await import("../lib/shareLinks.ts");
+  const previous = process.env.EVENTS_APP_BASE_URL;
+  const share = (origin: string | undefined, base: string) => {
+    if (origin === undefined) delete process.env.EVENTS_APP_BASE_URL;
+    else process.env.EVENTS_APP_BASE_URL = origin;
+    return buildEventShareUrl(sid(7), base);
+  };
+  const id = sid(7);
+  const results = {
+    plain: share("http://localhost:3000", ""),
+    prefixed: share("http://company", BP),
+    slash: share("http://company/", BP),
+    withPath: share("http://company/MFT_Events", BP),
+    missing: share(undefined, BP),
+  };
+  const byDefault = await underBasePath(BP, () => share("http://company", undefined as unknown as string));
+  if (previous === undefined) delete process.env.EVENTS_APP_BASE_URL;
+  else process.env.EVENTS_APP_BASE_URL = previous;
+  add(
+    "share link: origin/events/<id> without a prefix, origin/MFT_Events/events/<id> with one, a trailing slash on the origin harmless",
+    results.plain === `http://localhost:3000/events/${id}` && results.prefixed === `http://company/MFT_Events/events/${id}` && results.slash === `http://company/MFT_Events/events/${id}`,
+    JSON.stringify(results),
+  );
+  add(
+    "share link: EVENTS_APP_BASE_URL with a path is still refused (no second source of the prefix), a missing one is null",
+    results.withPath === null && results.missing === null,
+  );
+  add("share link: the build's base path is the default", byDefault === `http://company/MFT_Events/events/${id}`);
+  const shareEmail = readFileSync(new URL("../lib/shareEmail.ts", import.meta.url), "utf8");
+  const page = readFileSync(new URL("../app/(board)/events/[id]/page.tsx", import.meta.url), "utf8");
+  add(
+    "share link: the email and the copied link both take buildEventShareUrl's URL unchanged",
+    /const eventUrl = buildEventShareUrl\(event\.id\)/.test(shareEmail) && /const url = buildEventShareUrl\(event\.id\)/.test(page),
+  );
+}
+
+// The start-up guard.
+{
+  const cases: Array<[string, string | undefined, string | null]> = [
+    ["", undefined, null],
+    ["", "", null],
+    [BP, BP, null],
+    ["", BP, "differs"],
+    [BP, undefined, "differs"],
+    [BP, "", "differs"],
+    [BP, "/Other", "differs"],
+    [BP, "/MFT_Events/", "invalid_at_start"],
+    ["", "MFT_Events", "invalid_at_start"],
+  ];
+  const wrong = cases.filter(([built, atStart, expected]) => basePathAtStart(built, atStart) !== expected);
+  add("start-up guard: agrees only when build and start match (unset = empty); a malformed start value is a mismatch", wrong.length === 0, JSON.stringify(wrong));
+  const strip = (source: string) => source.replace(/^\s*(\/\/|\*|\/\*\*).*$/gm, "");
+  const guard = strip(readFileSync(new URL("../lib/basePathGuard.ts", import.meta.url), "utf8"));
+  const instrumentation = strip(readFileSync(new URL("../instrumentation.ts", import.meta.url), "utf8"));
+  add(
+    "start-up guard: it reads the start value by a computed name -- the literal form would be inlined by the build -- and stops on a mismatch; register() runs it first",
+    !/process\.env\.NEXT_PUBLIC_EVENTS_BASE_PATH/.test(guard) &&
+      /basePathAtStart\(builtBasePath\(\), process\.env\[BASE_PATH_VARIABLE\]\)/.test(guard) &&
+      /config\.base_path_mismatch/.test(guard) && /process\.exit\(1\)/.test(guard) &&
+      /if \(stopOnBasePathMismatch\(\)\) return;/.test(instrumentation) &&
+      instrumentation.indexOf("stopOnBasePathMismatch()") < instrumentation.indexOf('"app.started"'),
+  );
+  const config = readFileSync(new URL("../next.config.ts", import.meta.url), "utf8");
+  add(
+    "start-up guard: next.config.ts always inlines the validated value, empty included (Next leaves an unset NEXT_PUBLIC_ variable to run time)",
+    /env: \{ NEXT_PUBLIC_EVENTS_BASE_PATH: basePath \}/.test(config),
+  );
+}
+
+// Light source checks, beside the behavioural ones above: where a prefix could
+// be missed or doubled without any test above noticing.
+{
+  const { readdirSync, statSync } = await import("node:fs");
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(new URL(`../${dir}`, import.meta.url))) {
+      const path = `${dir}/${name}`;
+      if (statSync(new URL(`../${path}`, import.meta.url)).isDirectory()) walk(path);
+      else if (/\.(ts|tsx)$/.test(name)) files.push(path);
+    }
+  };
+  ["app", "components", "lib", "emails"].forEach(walk);
+  files.push("proxy.ts", "instrumentation.ts", "next.config.ts");
+  const code = (path: string) =>
+    readFileSync(new URL(`../${path}`, import.meta.url), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+  const literal = files.filter((path) => /MFT_Events/.test(code(path)));
+  add("source: no code hardcodes the base path -- it comes from the setting", literal.length === 0, literal.join(", "));
+  const browserFetch = files.filter((path) => /^(app|components)\//.test(path) && /(?<![.\w])fetch\(/.test(code(path)));
+  add("source: pages and components reach the API only through fetchJson", browserFetch.length === 0, browserFetch.join(", "));
+  const routeRedirects = files.filter((path) => path.startsWith("app/api/") && /from "next\/navigation"|NextResponse\.redirect/.test(code(path)));
+  add("source: no route handler redirects with Next's redirect() or NextResponse.redirect, which do not add the prefix", routeRedirects.length === 0, routeRedirects.join(", "));
 }
 
 /* ------------------------------------------------------------------ report */

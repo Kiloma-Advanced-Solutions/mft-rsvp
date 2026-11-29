@@ -21,6 +21,8 @@
  * silent default persona any more (M13 S3, C1).
  */
 
+import { hasBasePath } from "../basePath.ts";
+
 export const SESSION_COOKIE = "eb_session";
 
 export const SIGN_IN_PATH = "/api/user";
@@ -95,8 +97,14 @@ const PARSE_ORIGIN = "http://events-board.invalid";
  * backslash trick, an API route or one of the no-session pages -- so the
  * value, which arrives in a query string anyone can write, cannot redirect
  * anywhere else.
+ *
+ * It is an app path, without the base path (M13 S6): the sign-in route adds
+ * the prefix once, with `withBasePath`. A value that already starts with the
+ * prefix (`/MFT_Events/events/…`) is refused here, at the input boundary, and
+ * returns to the board -- never prefixed a second time. The proxy builds the
+ * value from Next's own pathname, which never carries the prefix.
  */
-export function safeReturnPath(value: unknown): string {
+export function safeReturnPath(value: unknown, basePath?: string): string {
   if (typeof value !== "string" || value.length === 0 || value.length > MAX_RETURN_LENGTH) return DEFAULT_RETURN_PATH;
   if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return DEFAULT_RETURN_PATH;
   // Control characters, including tabs and newlines browsers strip silently.
@@ -118,6 +126,7 @@ export function safeReturnPath(value: unknown): string {
   const result = `${url.pathname}${url.search}`;
   if (!result.startsWith("/") || result.startsWith("//") || result.includes("\\")) return DEFAULT_RETURN_PATH;
   if (isUnder(url.pathname, "/api") || OPEN_PAGES.some((path) => isUnder(url.pathname, path))) return DEFAULT_RETURN_PATH;
+  if (hasBasePath(url.pathname, basePath)) return DEFAULT_RETURN_PATH;
   return result;
 }
 

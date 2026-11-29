@@ -5,10 +5,10 @@ progresses — it is current state, not a changelog.
 
 ## Active milestone
 
-**M13, organizational users and sign-in — S0–S5 done and committed locally;
-S6–S7 not started; M13 is not complete. Nothing is pushed and there is no PR
-yet.** S5's implementation is accepted; its integration and deployment
-checks (below) are still open.
+**M13, organizational users and sign-in — S0–S6 done and committed locally;
+S7 not started; M13 is not complete. Nothing is pushed and there is no PR
+yet.** The S5 and S6 implementations are accepted; their integration and
+deployment checks (below) are still open.
 On `yardenah/m13-organizational-auth`, created from `yardenah/events-board`
 at `d439a79`. S0 (`552d283`) is documentation only — the M13 requirements,
 the decision register and this plan. S1 (`c314a88`) is migration 0005, applied
@@ -27,7 +27,11 @@ pickers, inviting and sharing an employee by username (in the request body),
 and no whole-directory read anywhere — is the local commit on top of
 `fd00391` titled "feat(auth): implement M13 S5 People-backed invitation and
 sharing search" ([dec_log.md](dec_log.md), 2026-11-26, "M13 S5" and "M13 S5
-follow-up"; 2026-11-29, "M13 S5 refinement"). How it all
+follow-up"; 2026-11-29, "M13 S5 refinement"). S6 — serving the board under a
+base path from `NEXT_PUBLIC_EVENTS_BASE_PATH`, with the start-up guard — is
+the local commit on top of it titled "feat(auth): implement M13 S6
+application base path" ([dec_log.md](dec_log.md), 2026-11-29, "M13 S6" and
+"M13 S6 accepted"). How it all
 works: [a_system.md](a_system.md) "Sessions and sign-in". The requirements are
 in [TASKS.md](../TASKS.md) §5 M13, the approved decisions in the M13 register
 in [dec_log.md](dec_log.md) (2026-11-22). Under `next dev` the board runs on
@@ -45,7 +49,7 @@ before the next starts, and each started only on explicit approval:
 | S3 | Sign-in: `/api/user`, the configured People name, creating the mapping row, auth logging, a `db:check` probe of People | Done (`9cf2b2e`): the full chain with `check:auth` and `db:check`; a local production build on 127.0.0.1 with simulated IIS headers against DEV, two People test accounts | The IIS checks below |
 | S4 | Reading users: joined to People and the role table, only the users a page needs, no title for employees | Done (`fd00391`): the full chain with `check:auth` and `db:check`; the user read run read-only against DEV; an organizer and a member persona under `next dev`; a local production build on 127.0.0.1 with simulated IIS headers, the two People test accounts and one draft test event | The collation check below |
 | S5 | People search with `purpose=invite` and `purpose=share`, inviting and sharing by username, the pickers; follow-up: one-character prefix search, a results area of fixed height; refinement: result and selection motion, delayed loading feedback, usernames in request bodies | Done, committed locally (not pushed); accepted by you in the browser on 2026-11-29 (below): the full chain with `check:auth`, `check:logging` and `db:check`, and three deliberate-breakage passes; the search statement timed read-only on DEV; under `next dev` as an organizer persona, an employee who had never opened the board found, invited by username (one user row created, then reused), and the page and colours checked; that employee's first sign-in on a local production build on 127.0.0.1 with a simulated IIS header reusing the row; a share by username to an invited test employee through every check up to the unconfigured mail service; fixture isolation on a local production build | No email was delivered; the integration checks below |
-| S6 | Hosting: `basePath: "/MFT_Events"` from a build-time setting, the `fetchJson` prefix, absolute URLs from the configured application URL, the cookie path, share and email links with the prefix | Production build with the prefix set; click-through | — |
+| S6 | Hosting: `basePath: "/MFT_Events"` from a build-time setting, the `fetchJson` prefix, absolute URLs from the configured application URL, the cookie path, share and email links with the prefix | Done, accepted by you and committed locally ([dec_log.md](dec_log.md), 2026-11-29, "M13 S6" and "M13 S6 accepted"): `NEXT_PUBLIC_EVENTS_BASE_PATH`, `lib/basePath.ts`, the start-up guard; the full chain with `check:auth` 414/414 and a 19-of-19 breakage pass; root and prefixed production builds on 127.0.0.1 with simulated IIS headers (sign-in, refusals, loop guard, cookies, assets, isolation, logs, audit); the guard against real starts; a browser click-through under the prefix on `next dev` with fixture personas and the S6 test event; your own browser acceptance, including no persona picker or persona API on the prefixed production build | Real IIS forwarding exactly `/MFT_Events`; build and start with the same value (S7 checklist) |
 | S7 | Architecture and environment documentation; the deployment checklist | — | Running the checklist |
 
 Checks only the organization's environment can answer. None of them blocks
@@ -68,8 +72,15 @@ local work; all of them come before production:
   IIS sends is the person's `People.UserName` (compared without regard to
   case) — S3's local tests simulate the header and cannot show this.
 - `X-Request-Id` still reaches the browser through IIS; one session secret
-  shared by every PM2 instance; `NODE_ENV=production`; the build-time
-  `/MFT_Events` prefix.
+  shared by every PM2 instance; `NODE_ENV=production`;
+  `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events` set for the build **and** for
+  `next start` (a mismatch stops the server with `config.base_path_mismatch`,
+  M13 S6).
+- That IIS forwards exactly `/MFT_Events` — the case included, since Next's
+  prefix is case-sensitive and `/mft_events` is a 404 — and leaves the
+  board's relative `Location` headers alone (M13 S6; recorded as verified by
+  you in the organization's environment, never tested against this
+  application).
 - End to end: a real sign-in, expiry and reload after an hour, a role granted
   and revoked by the permissions application, a deactivated employee refused
   at the next session, an invitation to someone who has never opened the
@@ -111,10 +122,15 @@ deployment checks, none resolved by S5:
   invitation. **Still in place, kept for manual testing:** the S5 test event
   `dc87fab9-0f9e-400d-94fa-f22601b45b89` ("M13 S5 test — draft, do not
   publish", organized by the Daniel persona), published by hand on
-  2026-11-26, with its invitation of PersonID 28188's row and five more
+  2026-11-26, with its invitation of PersonID 28188's row and more
   invitations of employees (not test records) made by hand on 2026-11-26 and
-  later, which created their five mapping rows (13 rows in `Events_Users` on
-  2026-11-29). Also on DEV, not ours: an invitation of
+  later, which created their mapping rows — 11 invitations and 21 rows in
+  `Events_Users` when read during S6 on 2026-11-29 (five of the invitations
+  were made by hand that morning, before S6 began). **The S6 test event**
+  `5a40af0e-775a-4186-9085-2e0c16ed622a` ("M13 S6 test", organized by the
+  Daniel persona), created for the S6 click-through: published, now
+  invite-only, two fixture registrations (Priya `going`, Tom `rejected`), no
+  invitations; fixtures only. Also on DEV, not ours: an invitation of
   28187's row to Daniel's event `231c9cf9-…`, added from a manual browser
   session on 2026-11-25 (left as instructed).
 - **The DEV login can write to People.** The application never does —
@@ -718,8 +734,8 @@ Verification requirements and their sources are in
 
 ---
 
-Last updated: 2026-11-23 — M13 S0 and S1 done on
-`yardenah/m13-organizational-auth`; migration 0005 applied to shared DEV, not
-to production; S2–S7 not started.
+Last updated: 2026-11-29 — M13 S0–S6 committed locally on
+`yardenah/m13-organizational-auth`; S6 accepted; S7 not started; migration 0005 applied to
+shared DEV, not to production.
 M12 merged (PR #56, `d439a79`); M11 complete (PRs #46 and #48–#53); C6
 (host participation) merged (PR #54).

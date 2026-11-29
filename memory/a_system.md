@@ -50,8 +50,8 @@ proxy.ts → app/layout.tsx → app/(board)/layout.tsx → AppShell (server) →
                                                    → page (server)     → lib/session, lib/events → lib/db
 ```
 
-**Client mutation.** A Client Component calls `fetchJson` from `lib/api.ts`,
-which hits a route handler. The handler establishes identity itself via
+**Client mutation.** A Client Component calls `fetchJson` from `lib/api.ts` with
+an app path, which adds the base path (M13 S6) and hits a route handler. The handler establishes identity itself via
 `getCurrentUser()`, enforces the rules, writes through `lib/db`, and returns a
 plain object. The client then refreshes the server-rendered view.
 
@@ -108,9 +108,11 @@ refuses extra claims. It never throws: it returns a reason code (`expired`,
 `bad_signature`, `malformed`, `dev_token`, …).
 
 **The cookie** ([lib/auth/cookie.ts](../lib/auth/cookie.ts)). `eb_session`:
-`HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age=3600` — the same hour as the
-token — and `Secure` only when `EVENTS_APP_BASE_URL` is `https`, which it is
-not yet. The unsigned `eb_persona` cookie it replaced is ignored, and deleted
+`HttpOnly`, `SameSite=Lax`, `Max-Age=3600` — the same hour as the token — and
+`Secure` only when `EVENTS_APP_BASE_URL` is `https`, which it is not yet. Its
+`Path` is the base path the board is served under — `/MFT_Events` in the
+organization, `/` without one (M13 S6, "Serving under a base path" below) —
+so it is never sent to another application on the same host. The unsigned `eb_persona` cookie it replaced is ignored, and deleted
 whenever a session is issued.
 
 **The secret** ([lib/auth/config.ts](../lib/auth/config.ts)). Required in every
@@ -190,10 +192,13 @@ never cached. In order, the first failing step deciding:
 2. the session secret, else `/server-error`;
 3. the loop guard: the `eb_signin` cookie counts sessions issued to this
    browser, each within a minute of the previous one — the count expires a
-   minute after the last sign-in (`HttpOnly`, `Path=/`, never `Secure`); a
-   fourth means the session cookie is not coming back — a browser refusing
-   it, or instances that do not share the secret — and the person sees
-   `/unauthorized?reason=session_not_stored` instead of a redirect loop;
+   minute after the last sign-in (`HttpOnly`, never `Secure`, and since M13 S6
+   the same `Path` as the session cookie); a fourth means the session cookie
+   is not coming back — a browser refusing it, or instances that do not share
+   the secret — and the person sees `/unauthorized?reason=session_not_stored`
+   instead of a redirect loop. A browser that keeps no cookies at all is not
+   caught: the count never comes back either, and the loop runs until the
+   browser's own redirect limit (true before S6 as well);
 4. the IIS identity, parsed as on every request. Missing or malformed:
    `identity_unavailable`. A well-formed single word the username pattern does
    not accept (a `#`, Hebrew letters) is `unsupported`: not eligible — the
@@ -417,6 +422,53 @@ SELECT-only grant, and one secret shared by every PM2 instance are
 **deployment prerequisites**: none of them has been tested against a real IIS
 deployment. The local production-build tests simulate the header; they prove
 the application's logic, not the infrastructure.
+
+**Serving under a base path** (M13 S6, M13-D10 and its S6 correction in
+[dec_log.md](dec_log.md)). In the organization the board is
+`http://company/MFT_Events/events`; IIS forwards the prefix unchanged, and
+Next.js serves the app under it (`basePath`). Local development runs without
+one.
+
+- **The setting.** `NEXT_PUBLIC_EVENTS_BASE_PATH`: unset or empty, or a path
+  such as `/MFT_Events` — validated by `parseBasePath`
+  ([lib/basePath.ts](../lib/basePath.ts)) in `next.config.ts`, so a malformed
+  value fails the build. `next.config.ts` passes it to Next as `basePath`
+  and also through `env`, which inlines it into every bundle at build time,
+  empty included: Next leaves a `NEXT_PUBLIC_` variable that is *unset* at
+  build to be read at run time, in server code only, which would let a root
+  build follow whatever the server was later started with.
+- **Build and start must agree.** `next start` reads `next.config.ts` again,
+  so Next's routing follows the variable at start while the prefix the app
+  adds itself was frozen at build. A server started with a different value
+  cannot work, so `register()` in `instrumentation.ts` runs
+  [lib/basePathGuard.ts](../lib/basePathGuard.ts) first: it compares the
+  inlined build value with the variable read at start by a computed name
+  (which no build step can inline), and on a difference — or a malformed
+  start value — logs `config.base_path_mismatch` with a reason code (no
+  values) and ends the process with exit code 1. Each deployment path needs
+  its own build.
+- **App paths everywhere.** Code passes paths relative to the app
+  (`/events/…`, `/api/…`). Next adds the prefix to `<Link>`, the router and
+  `redirect()` in a page. It does **not** add it to a browser `fetch`, a
+  redirect a route handler or the proxy builds (`NextResponse.redirect`,
+  `redirect()` in a route handler, a raw `Location`), or a cookie path
+  (verified on Next 16.3.1). Those go through `withBasePath`, once each:
+  `fetchJson` ([lib/api.ts](../lib/api.ts)), the proxy's no-session redirect
+  ([proxy.ts](../proxy.ts)), the sign-in route's `Location`
+  ([app/api/user/route.ts](../app/api/user/route.ts)), `cookiePath` for both
+  cookies, and the shared link ([lib/shareLinks.ts](../lib/shareLinks.ts)).
+  `withBasePath` throws — never repairs — for anything that is not an app path
+  or that already carries the prefix. A page's refusal target stays an app
+  path, because `redirect()` in a page prefixes it.
+- **What the server sees.** The proxy's `nextUrl.pathname`, its matcher and a
+  route handler's `request.url` carry no prefix, so the proxy's rule, route
+  labels in the log and the audit route patterns are unchanged. A request
+  outside the prefix is a 404 that never reaches the proxy. The prefix is
+  case-sensitive (`/mft_events` is a 404).
+- **`returnTo`** is an app path. `safeReturnPath` refuses one that already
+  starts with the prefix and returns to the board instead, so sign-in can
+  never send the browser to a doubled prefix; every earlier rule (no other
+  host, no API, no no-session page) is unchanged.
 
 ### Data layer — `lib/db.ts` and `lib/data/`
 
@@ -1626,9 +1678,12 @@ POST /api/events/[id]/share-emails/[userId]   email this person the link -> { se
 ```
 
 **The link.** `buildEventShareUrl()` in [lib/shareLinks.ts](../lib/shareLinks.ts)
-is the one place it is built: `<EVENTS_APP_BASE_URL>/events/<id>`. The origin is
-configuration, never the request's `Host` header, and only a bare `http`/`https`
-origin is accepted. When it is missing or unusable the function returns `null`,
+is the one place it is built: `<EVENTS_APP_BASE_URL><base path>/events/<id>` —
+`http://company/MFT_Events/events/<id>` in the organization (M13 S6). The origin
+is configuration, never the request's `Host` header, and only a bare
+`http`/`https` origin is accepted; the base path comes from the build alone, so
+a value with a path is still refused rather than becoming a second source of the
+prefix. When it is missing or unusable the function returns `null`,
 and the Share menu says sharing is unavailable — the rest of the page is
 unaffected, and nothing falls back to another origin. Because the link is the
 canonical URL, whoever opens it is answered by `canViewEvent()` as if they had
@@ -1832,6 +1887,7 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | Removing and restoring an attendee | [app/api/events/\[id\]/registrations/\[registrationId\]/remove/route.ts](../app/api/events/[id]/registrations/[registrationId]/remove/route.ts) · [.../restore/route.ts](../app/api/events/[id]/registrations/[registrationId]/restore/route.ts) |
 | Inviting a person and revoking an invitation | [app/api/events/\[id\]/invitations/\[userId\]/route.ts](../app/api/events/[id]/invitations/[userId]/route.ts) · writes in [lib/data/events.ts](../lib/data/events.ts) |
 | An event's share link, and its origin | [lib/shareLinks.ts](../lib/shareLinks.ts) — server only |
+| The base path the board is served under, and adding it to a URL | [lib/basePath.ts](../lib/basePath.ts) (the setting, `withBasePath`, the cookie path; client-safe); the start-up check in [lib/basePathGuard.ts](../lib/basePathGuard.ts) |
 | Emailing a person an event's link | [app/api/events/\[id\]/share-emails/\[userId\]/route.ts](../app/api/events/[id]/share-emails/[userId]/route.ts) |
 | Email content, rendering and delivery | [lib/emails/](../lib/emails/) · [lib/services/](../lib/services/) — the latter server only |
 | Email templates, their Outlook constraints and the email palette | [emails/](../emails/) — the headers of [BaseEmail.tsx](../emails/BaseEmail/BaseEmail.tsx) and [BaseEmailStyles.ts](../emails/BaseEmail/BaseEmailStyles.ts) |

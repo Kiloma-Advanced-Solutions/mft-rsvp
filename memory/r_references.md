@@ -36,6 +36,7 @@ wins. **Supporting** means: useful background, safe to skip.
 | [components/ui/](../components/ui/) · [components/events/](../components/events/) · [components/layout/](../components/layout/) | What already exists, and what it expects to be passed | **Authoritative** |
 | [app/styles/tokens.css](../app/styles/tokens.css) | Every colour, space, radius, shadow and type size, light and dark, and the font stack, Rubik first | **Authoritative** |
 | [lib/shareLinks.ts](../lib/shareLinks.ts) | How an event's share link is built, and why its origin is configuration rather than the request | **Authoritative** |
+| [lib/basePath.ts](../lib/basePath.ts) | The base path the board is served under (`NEXT_PUBLIC_EVENTS_BASE_PATH`), which URLs get it added and which Next prefixes itself, and the build/start rule (M13 S6) | **Authoritative** |
 | [lib/services/](../lib/services/) · [lib/emails/](../lib/emails/) | Sending email: the organization's transport and its sender configuration in `emailService.ts`, the event-share send, and the email content model, plain-text part and address check | **Authoritative** |
 | [emails/](../emails/) | The React Email shell and templates. The headers of `BaseEmail/BaseEmail.tsx` and `BaseEmail/BaseEmailStyles.ts` explain the Outlook 2016 constraints and the email styling exception | **Authoritative** for email markup |
 | [scripts/base64convertor.mts](../scripts/base64convertor.mts) | Turning an image into a `data:` URI module in `emails/images/`. Usage is in its header | **Authoritative** |

@@ -23,11 +23,16 @@
  * reach the page with whatever `x-request-id` the client chose, and keeping
  * prefetches out of the *audit* log is the page-audit helper's job, not a
  * reason to let a client pick the id.
+ *
+ * UNDER A BASE PATH (M13 S6). Next strips the prefix before the matcher and
+ * `request.nextUrl.pathname` see the path, so both work with app paths, and a
+ * request outside the prefix never reaches this function.
  */
 
 import { NextResponse, type NextRequest } from "next/server";
 
 import { isDevelopment, missingSessionRedirect, SESSION_COOKIE } from "./lib/auth/routes";
+import { withBasePath } from "./lib/basePath";
 import { newRequestId, REQUEST_ID_HEADER } from "./lib/requestId";
 
 export function proxy(request: NextRequest): NextResponse {
@@ -47,7 +52,10 @@ export function proxy(request: NextRequest): NextResponse {
     development: isDevelopment(),
   });
   if (target !== null) {
-    const response = NextResponse.redirect(new URL(target, request.url));
+    // `target` is an app path, built from Next's pathname, which never carries
+    // the base path; a redirect from here is not prefixed by Next (M13 S6), so
+    // it is prefixed once here. Same origin, so Next sends it relative.
+    const response = NextResponse.redirect(new URL(withBasePath(target), request.url));
     response.headers.set(REQUEST_ID_HEADER, requestId);
     return response;
   }

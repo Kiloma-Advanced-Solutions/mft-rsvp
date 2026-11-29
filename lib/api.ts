@@ -18,6 +18,7 @@
  * bare-Node self-check through `lib/apiHandler.ts`.
  */
 
+import { withBasePath } from "./basePath.ts";
 import { API_ERRORS, requestFailedLabel } from "./labels.ts";
 
 /**
@@ -150,13 +151,18 @@ const reloadPage: SessionExpiryHandler = () => {
  * they still want it. Every other failure, including a 401
  * `identity_unavailable` (a new session would not fix it) and a 403 (the
  * person is known and not allowed), is thrown as before.
+ *
+ * `path` is an app path -- `/api/events/…` -- never a full URL or one that
+ * already carries the base path. A browser `fetch` is not prefixed by Next, so
+ * this is where the board's base path is added, once (M13 S6,
+ * `lib/basePath.ts`).
  */
 export async function fetchJson<T>(
-  input: RequestInfo | URL,
+  path: string,
   init?: RequestInit,
   onSessionExpired: SessionExpiryHandler = reloadPage,
 ): Promise<T> {
-  const response = await fetch(input, {
+  const response = await fetch(withBasePath(path), {
     ...init,
     headers: {
       "Content-Type": "application/json",

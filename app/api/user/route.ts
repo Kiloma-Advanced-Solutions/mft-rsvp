@@ -22,12 +22,18 @@
 
 import { withErrorHandling } from "@/lib/apiHandler";
 import { SERVER_ERROR_PATH } from "@/lib/auth/routes";
+import { withBasePath } from "@/lib/basePath";
 import { errorKind, log } from "@/lib/log";
 import { signIn } from "@/lib/session";
 
-/** A relative `Location`: the browser resolves it against the address it used, never a host the request claimed. */
+/**
+ * A relative `Location`: the browser resolves it against the address it used,
+ * never a host the request claimed. `location` is an app path; a header Next
+ * does not write is not prefixed by Next, so the base path is added here, once
+ * (M13 S6).
+ */
 function redirectTo(location: string): Response {
-  return new Response(null, { status: 303, headers: { Location: location, "Cache-Control": "no-store" } });
+  return new Response(null, { status: 303, headers: { Location: withBasePath(location), "Cache-Control": "no-store" } });
 }
 
 export const GET = withErrorHandling(async (request: Request) => {

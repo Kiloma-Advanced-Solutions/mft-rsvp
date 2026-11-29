@@ -239,7 +239,12 @@ service by `lib/services/`.
 
 Configuration is in `.env.example`, which names every variable.
 `EVENTS_APP_BASE_URL` is the origin used for every event link — set it to
-`http://localhost:3000` locally. The mail service and sender variables are left
+`http://localhost:3000` locally. In the organization the board is served under
+`/MFT_Events` (`http://company/MFT_Events/events`): build **and** start with
+`NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events`. The value is fixed at build time,
+and a server started with a different one refuses to start
+(`config.base_path_mismatch`). Locally leave it unset; links, API calls,
+redirects and cookies then work from the root as before. The mail service and sender variables are left
 unset locally: sending is then refused as "not configured", and nothing else is
 affected.
 

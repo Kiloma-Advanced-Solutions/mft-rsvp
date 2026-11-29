@@ -3762,3 +3762,95 @@ pushed. Still open, as integration and deployment checks rather than S5 work:
 
 The DEV test event, its invitations and the mapping rows stay until a cleanup
 is approved separately.
+
+## 2026-11-29 — M13 S6: serving the board under `/MFT_Events` (M13-D10, D7)
+
+Context: S6 implements M13-D10 — Next.js `basePath` from a build-time
+setting, empty for local development, `/MFT_Events` in the organization, where
+IIS forwards the prefix unchanged — and the cookie path of M13-D7. The plan
+and its decisions (S6-D1 to D5) were approved by the owner on 2026-11-29.
+Framework behaviour was checked on the installed Next 16.3.1 with a
+throwaway app and then on this app's own builds; the docs alone did not say.
+
+Decisions, as implemented:
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S6-1 (D1) | **One setting, `NEXT_PUBLIC_EVENTS_BASE_PATH`**: unset or empty, or `/segment…` (letters, digits, `_`, `-`; no trailing slash), validated by `parseBasePath` in `lib/basePath.ts`; `next.config.ts` gives it to Next as `basePath` **and** through `env`, so it is inlined into every bundle at build time, empty included. `EVENTS_APP_BASE_URL` stays a bare origin. | One source of the prefix. The `env` entry is needed because Next inlines a `NEXT_PUBLIC_` variable only when it is *set* at build: an unset one stays a run-time lookup in server code, so a root build started with `/MFT_Events` would have half-followed it (found when the start-up guard first failed to fire). |
+| M13-D-S6-2 | **App paths everywhere; the prefix is added once, by `withBasePath`, only where Next does not add it**: `fetchJson`, the proxy's no-session redirect, the sign-in route's `Location`, both cookie paths, the shared link. `withBasePath` throws — never repairs — for anything but an app path, or one that already carries the prefix. Page refusals stay app paths. | Next prefixes `<Link>`, the router and `redirect()` in a page; it does not prefix a browser `fetch`, `NextResponse.redirect` or `redirect()` in a route handler or the proxy, a raw `Location`, or a cookie path (all verified). Prefixing anything Next handles would double it. |
+| M13-D-S6-3 | **Correction to M13-D10.** D10 said Next adds the prefix to "its own … redirects", and listed `fetchJson`, absolute URLs, the cookie path and share and email links as the explicit places. Two more redirects need it explicitly: the proxy's (`NextResponse.redirect(new URL(target, request.url))` dropped the prefix) and the sign-in route's raw `Location`. Both now use `withBasePath`. D10 is otherwise unchanged and stands. | Within TASKS' rule that redirects carry the prefix exactly once; found by testing, not assumed. |
+| M13-D-S6-4 (D2) | **Both cookies use the base path as `Path`** (`/` without one): `eb_session` as D7 said, and `eb_signin` too — a change from S3's deliberate `Path=/` for the loop guard. Other attributes unchanged; `eb_signin` is still never `Secure`. | Keeps every board cookie off other applications on `http://company`. Both paths come from the one setting that also decides where Next serves the app, kept equal at build and start by the guard (S6-5), so a browser gets both cookies on a board request or neither. Verified over HTTP under both configurations: with the session cookie dropped each time and `eb_signin` kept, the fourth sign-in goes to `/unauthorized?reason=session_not_stored` (prefixed). What no cookie-based guard can catch, before or after: a browser that keeps no cookies, or an external path that differs from the one Next serves (IIS rewriting the prefix — contrary to the recorded fact that it preserves it). |
+| M13-D-S6-5 (D3) | **A start-up guard.** `register()` in `instrumentation.ts` first runs `lib/basePathGuard.ts`: the inlined build value against the variable read at start by a computed name (which no build step can inline). A difference, or a malformed start value, logs `config.base_path_mismatch` with a reason code (`differs`, `invalid_at_start`; no values) and exits with code 1. A malformed value at start is also refused by `next.config.ts` itself. | `next start` reads `next.config.ts` again, so Next's routing follows the start value while the app's own prefix was frozen at build; a mismatch otherwise serves a board whose every link 404s. Kept in its own Node-only module, imported after the runtime check, so the Edge compile of `instrumentation.ts` never sees `process.exit`. |
+| M13-D-S6-6 (refinement A) | **`returnTo` that already carries the prefix returns to the board**: `safeReturnPath` refuses it at the input boundary, after every existing rule. No second normalization mechanism; `withBasePath` itself refuses a prefixed path. | An already-prefixed value must never become `/MFT_Events/MFT_Events/…`. The proxy builds `returnTo` from Next's pathname, which carries no prefix. |
+
+Verified on 2026-11-29, locally:
+- **`check:auth` 414/414**, with a new section 16 (setting, helper, cookies,
+  `returnTo`, `fetchJson`, the real `proxy.ts`, sign-in targets, page
+  refusals, the shared link, the guard, three light source checks), each with
+  no prefix and with `/MFT_Events`. **Breakage pass: 19 of 19 caught**
+  (missing and doubled prefixes at every boundary, both cookie paths, the
+  `returnTo` refusal, the helper's refusals, the setting's validation, the
+  guard, `next.config.ts`, a native `fetch`, a hardcoded prefix).
+- **Start-up guard, real builds on 127.0.0.1:3001:** root build started unset
+  or empty — starts; root build started with `/MFT_Events` — mismatch, exit 1;
+  prefixed build started unset, empty or `/Other` — mismatch, exit 1; prefixed
+  build started with `/MFT_Events` — starts; a malformed start value — refused
+  by `next.config.ts`, exit 1. Next prints "Ready" a few milliseconds before
+  the guard ends the process.
+- **Production build with `/MFT_Events`, simulated IIS identity (two People
+  test accounts):** entry `/MFT_Events` → `/MFT_Events/events`; no cookie →
+  `/MFT_Events/api/user?returnTo=…` → back to the page; cookies
+  `Path=/MFT_Events`; refusals (`identity_unavailable`, `not_eligible`, a
+  forged cookie, another identity) prefixed once; hostile and prefixed
+  `returnTo` → `/MFT_Events/events`; unprefixed `/`, `/events`, `/api/…`,
+  `/favicon.ico`, `/mft_events/…` and `/MFT_EVENTS/…` 404; `/MFT_Events/api/session` 404; all
+  page assets, the favicon and the fonts 200 under the prefix; every internal
+  link on the board prefixed; a member refused 404 by the people, invite and
+  share routes; log lines with no username and no prefix; audit rows with
+  route patterns only. The root build gave the same results without the
+  prefix (`Path=/`).
+- **Browser, `next dev` with the prefix, fixture personas, the S6 test event
+  only:** persona choice and switching; board, filters, sections, detail and
+  Back; create, edit, publish; request, approve, reject, remove, restore;
+  switching to invite-only; the S5 people search, invite and revoke a fixture;
+  copy link (`http://localhost:3000/MFT_Events/events/<id>`); the email dialog
+  stopping at 503 `email_not_configured` (nothing sent); not-found and error
+  pages. Every request the app made was under `/MFT_Events` (Next's own dev
+  overlay fetched one font from the root, under `next dev` only). The browser
+  pane was hidden: checked through the page, its requests and screenshots,
+  not watched.
+
+Not verified, still open: real IIS (that it forwards exactly `/MFT_Events`,
+in that case, and leaves relative `Location` headers alone); the by-username
+invite and share routes succeeding under the prefix (a member's refusal went
+through them; a success needs an employee, outside the approved test data); a
+delivered email; every check listed under S5.
+
+DEV data: one test event, `5a40af0e-775a-4186-9085-2e0c16ed622a` ("M13 S6
+test"), with two fixture registrations and no invitation left; audit rows. No
+People row, mapping row or role was written.
+
+Consequences: in the organization, build and start with
+`NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events` (S7's deployment checklist); a new
+path needs a new build. S6 is implemented and verified locally, not
+committed, awaiting the owner's acceptance.
+
+## 2026-11-29 — M13 S6 accepted and committed locally
+
+The owner tested S6 by hand and accepted it:
+- under `next dev` with `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events`: navigation,
+  event actions, the People search, invitations and share links;
+- a local production build made and started with the same value, opened in
+  the owner's own browser with no simulated identity and no session. It
+  refused with `/MFT_Events/unauthorized?reason=identity_unavailable`, showed
+  no persona picker or persona switcher, and `/MFT_Events/api/session`
+  answered 404. That confirms the development personas stay out of a
+  production build under the prefix.
+
+This covers what the owner tried, nothing more. Committed as one local commit
+on `yardenah/m13-organizational-auth`, not pushed. Still open, as integration
+and deployment checks rather than S6 work: real IIS forwarding exactly
+`/MFT_Events` and leaving relative `Location` headers alone; a by-username
+invite and share succeeding under the prefix; building and starting with the
+same value in the organization (S7's checklist); every check listed under S5.
+The S5 and S6 DEV test events stay until a cleanup is approved separately.

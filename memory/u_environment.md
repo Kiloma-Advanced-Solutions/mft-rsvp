@@ -196,7 +196,8 @@ none. To confirm:
   בשרת.", `SHARE_LABELS.unavailable`). For the dev server that is one line in
   the worktree's own git-ignored `.env.local`:
   `EVENTS_APP_BASE_URL="http://localhost:3000"` — a bare http(s) origin, no
-  path; `lib/shareLinks.ts` refuses anything else. Restart `npm run dev`
+  path; `lib/shareLinks.ts` refuses anything else. The base path is never part
+  of it: links get it from `NEXT_PUBLIC_EVENTS_BASE_PATH` (below). Restart `npm run dev`
   after changing it. Each worktree has its own `.env.local`. The mail
   variables (`MAIL_SERVICE_URL`, `EVENTS_MAIL_SENDER_NAME`,
   `EVENTS_MAIL_SENDER_EMAIL`, `EVENTS_MAIL_SYSTEM_ID`) are left unset locally
@@ -248,6 +249,19 @@ What to expect while working:
   header — and send the identity as `Authorization: Bearer <username>`. Stop
   that server afterwards. It shows the application's logic works; it says
   nothing about IIS.
+- **The base path (M13 S6).** Locally `NEXT_PUBLIC_EVENTS_BASE_PATH` stays
+  unset and the board is served from the root; do not add it to `.env.local`.
+  To check the board under `/MFT_Events`, set it for one process only, at
+  build **and** start:
+  `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events npm run build`, then
+  `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events npx next start -H 127.0.0.1 -p 3001`
+  (the board is then `http://127.0.0.1:3001/MFT_Events`). Started without it,
+  that build logs `config.base_path_mismatch` and exits — on purpose. For a
+  browser click-through with personas,
+  `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events npx next dev -p 3000`. A production
+  build and `next dev` keep separate output (`.next` and `.next/dev`), but run
+  one build and one dev server at a time, and rebuild without the variable
+  before the usual chain: the last build is what `.next` holds.
 
 **Organizational test data on DEV (M13).** Three People rows that are plainly
 test records (PersonID 28185, 28187 and 28188) are the board's test
@@ -263,9 +277,18 @@ always do.
 **Still in place, kept for manual testing:** the S5 test event
 `dc87fab9-0f9e-400d-94fa-f22601b45b89` ("M13 S5 test — draft, do not
 publish", organized by the Daniel persona, invite-only). It has since been
-published by hand, on purpose, and five more employees (not test records)
-were invited to it by hand, which created their mapping rows; with 28188 it
-has six invitations (2026-11-29). Leave it, and them, until a cleanup is approved.
+published by hand, on purpose, and more employees (not test records) were
+invited to it by hand, which created their mapping rows: 11 invitations and 21
+`Events_Users` rows when read on 2026-11-29 during S6 (five of those
+invitations were made by hand that morning, before S6 started). Leave it, and
+them, until a cleanup is approved.
+
+**The S6 test event** `5a40af0e-775a-4186-9085-2e0c16ed622a` ("M13 S6 test",
+organized by the Daniel persona), created for the S6 base-path click-through
+on 2026-11-29: published, now invite-only, with two fixture registrations —
+Priya `going` (requested, approved, removed and restored) and Tom `rejected` —
+and no invitations (one to Tom was made and revoked). Fixtures only; no
+employee, mapping row or role was touched. Leave it until a cleanup is approved.
 Details: the 2026-11-25 and 2026-11-26 entries in [dec_log.md](dec_log.md).
 
 **Why this matters for every task:** switching persona is how visibility and
