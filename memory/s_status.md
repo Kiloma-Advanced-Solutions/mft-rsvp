@@ -5,8 +5,10 @@ progresses — it is current state, not a changelog.
 
 ## Active milestone
 
-**M13, organizational users and sign-in — S0–S3 done; S4 implemented and
-verified, awaiting your approval to commit; S5–S7 not started.**
+**M13, organizational users and sign-in — S0–S5 done and committed locally;
+S6–S7 not started; M13 is not complete. Nothing is pushed and there is no PR
+yet.** S5's implementation is accepted; its integration and deployment
+checks (below) are still open.
 On `yardenah/m13-organizational-auth`, created from `yardenah/events-board`
 at `d439a79`. S0 (`552d283`) is documentation only — the M13 requirements,
 the decision register and this plan. S1 (`c314a88`) is migration 0005, applied
@@ -16,11 +18,16 @@ signed sessions, the IIS identity check, page redirects and development-only
 personas ([dec_log.md](dec_log.md), 2026-11-24). S3 (`9cf2b2e`) is
 organizational sign-in at `/api/user`, the read-only People directory, employee
 mapping rows, and the end of the development default persona
-([dec_log.md](dec_log.md), 2026-11-25). S4 — People-backed user display: one
-resolver for every user the board shows, batched reads of only the people a
-screen needs, other employees' roles from `Events_UserRoles`, and the signed-in
-user built from the token alone — is in the working tree on top of `9cf2b2e`,
-not yet committed ([dec_log.md](dec_log.md), 2026-11-25, "M13 S4"). How it all
+([dec_log.md](dec_log.md), 2026-11-25). S4 (`fd00391`) is People-backed user
+display: one resolver for every user the board shows, batched reads of only
+the people a screen needs, other employees' roles from `Events_UserRoles`, and
+the signed-in user built from the token alone ([dec_log.md](dec_log.md),
+2026-11-25, "M13 S4"). S5 — the People search behind the invite and share
+pickers, inviting and sharing an employee by username (in the request body),
+and no whole-directory read anywhere — is the local commit on top of
+`fd00391` titled "feat(auth): implement M13 S5 People-backed invitation and
+sharing search" ([dec_log.md](dec_log.md), 2026-11-26, "M13 S5" and "M13 S5
+follow-up"; 2026-11-29, "M13 S5 refinement"). How it all
 works: [a_system.md](a_system.md) "Sessions and sign-in". The requirements are
 in [TASKS.md](../TASKS.md) §5 M13, the approved decisions in the M13 register
 in [dec_log.md](dec_log.md) (2026-11-22). Under `next dev` the board runs on
@@ -36,8 +43,8 @@ before the next starts, and each started only on explicit approval:
 | S1 | Migration 0005, additive: `Events_Users.UserName` and nullable display columns; `Events_UserRoles` | `check:tsql`, script review; applied to shared DEV 2026-11-23 and verified | Applying it to production (SQL Server 2008 R2), after the checks below |
 | S2 | Session core: `jose`, the server-only token module, cookie and identity helpers, `getCurrentUser()` from the token, the `proxy.ts` redirect, `/unauthorized` and `/server-error`, development personas on the same token, `401 session_expired` and the reload in `fetchJson`, a new `check:auth` self-test | Done (`fd2eed8`): the full chain with `check:auth`; all five personas against DEV; a local production build with simulated IIS headers | The IIS checks below |
 | S3 | Sign-in: `/api/user`, the configured People name, creating the mapping row, auth logging, a `db:check` probe of People | Done (`9cf2b2e`): the full chain with `check:auth` and `db:check`; a local production build on 127.0.0.1 with simulated IIS headers against DEV, two People test accounts | The IIS checks below |
-| S4 | Reading users: joined to People and the role table, only the users a page needs, no title for employees | Done, uncommitted: the full chain with `check:auth` and `db:check`; the user read run read-only against DEV; an organizer and a member persona under `next dev`; a local production build on 127.0.0.1 with simulated IIS headers, the two People test accounts and one draft test event | Your approval to commit. The collation check below |
-| S5 | People search with `purpose=invite` and `purpose=share`, inviting and sharing by username, the pickers | Host and non-host; at most five results; invited people still offered for sharing; inactive and no-email cases | — |
+| S4 | Reading users: joined to People and the role table, only the users a page needs, no title for employees | Done (`fd00391`): the full chain with `check:auth` and `db:check`; the user read run read-only against DEV; an organizer and a member persona under `next dev`; a local production build on 127.0.0.1 with simulated IIS headers, the two People test accounts and one draft test event | The collation check below |
+| S5 | People search with `purpose=invite` and `purpose=share`, inviting and sharing by username, the pickers; follow-up: one-character prefix search, a results area of fixed height; refinement: result and selection motion, delayed loading feedback, usernames in request bodies | Done, committed locally (not pushed); accepted by you in the browser on 2026-11-29 (below): the full chain with `check:auth`, `check:logging` and `db:check`, and three deliberate-breakage passes; the search statement timed read-only on DEV; under `next dev` as an organizer persona, an employee who had never opened the board found, invited by username (one user row created, then reused), and the page and colours checked; that employee's first sign-in on a local production build on 127.0.0.1 with a simulated IIS header reusing the row; a share by username to an invited test employee through every check up to the unconfigured mail service; fixture isolation on a local production build | No email was delivered; the integration checks below |
 | S6 | Hosting: `basePath: "/MFT_Events"` from a build-time setting, the `fetchJson` prefix, absolute URLs from the configured application URL, the cookie path, share and email links with the prefix | Production build with the prefix set; click-through | — |
 | S7 | Architecture and environment documentation; the deployment checklist | — | Running the checklist |
 
@@ -70,29 +77,79 @@ local work; all of them come before production:
 - What `AllowEmails` means — a business question for People's owner, not a
   technical check.
 
-Open items after S4:
+**S5 manual acceptance (2026-11-29).** You reviewed S5 in the browser under
+`next dev` and accepted the overall search experience: the one-character
+prefix search, the restored placeholder "שם או שם משתמש", the result
+transitions, the delayed loading feedback and the sliding, bounded area for
+ticked people. You also checked the difference between the two searches on
+the invite-only test event: an employee who was not invited did not appear in
+the share search, and appeared once invited — sharing an invite-only event
+reaches only people who can already see it, while the invite search offers
+anyone who may be invited. That is the intended rule, not a bug. The
+acceptance covers what you tried in the browser; the items below stay open.
+
+Open items after S5 — the implementation is done; these are integration and
+deployment checks, none resolved by S5:
+
+- **Outstanding verification, in one place:** a delivered share email (no
+  mail service locally); a successful share by username to an eligible
+  employee with no user row (needs a public event); the production build
+  driven over HTTP by an employee who manages an event (none has a role or
+  hosts anything); real IIS — the identity header and what IIS logs, request
+  bodies included; production People's schema, collation, indexes and
+  search performance. Each is described below or in the checks above.
 
 - **Three eligible People usernames** contain characters the board's username
   pattern does not accept (two with Hebrew letters, one with a `#`; counted by
   `npm run db:check`). They are refused as not eligible; the pattern was not
   widened. A data question for People's owner (M13 S3, C4).
-- **DEV test data** from S3: two mapping rows in `Events_Users` for People test
-  accounts (PersonID 28185, 28187), and one temporary `Events_UserRoles` row
-  (`organizer`, `UpdatedBy = 'M13-S3 temporary test role'`) for 28187.
-  Removing that row needs your explicit approval.
-- **DEV test data** from S4, created through the application on 2026-11-25 and
-  left in place: the draft event `e8bb1eb6-08e2-4f44-acba-dde60cd714cb`
-  ("M13 S4 test — draft, do not publish"), organized by PersonID 28187's
-  mapping row, and its one invitation (`Events_EventInvites`, that event and
-  PersonID 28185's mapping row). Removing them needs your explicit approval.
+- **DEV test data.** Kept permanently, as approved: three mapping rows in
+  `Events_Users` for People test accounts — PersonID 28185 and 28187 (S3) and
+  28188 (S5, created by the invitation under test, id
+  `41c531ef-c8bd-415e-9297-9fe6a5bb5d9f`). Removed on 2026-11-25 with
+  approval: the S3 temporary role row and the S4 draft event and its
+  invitation. **Still in place, kept for manual testing:** the S5 test event
+  `dc87fab9-0f9e-400d-94fa-f22601b45b89` ("M13 S5 test — draft, do not
+  publish", organized by the Daniel persona), published by hand on
+  2026-11-26, with its invitation of PersonID 28188's row and five more
+  invitations of employees (not test records) made by hand on 2026-11-26 and
+  later, which created their five mapping rows (13 rows in `Events_Users` on
+  2026-11-29). Also on DEV, not ours: an invitation of
+  28187's row to Daniel's event `231c9cf9-…`, added from a manual browser
+  session on 2026-11-25 (left as instructed).
 - **The DEV login can write to People.** The application never does —
   `check:tsql` now also refuses a write through the interpolated People name —
   but production should grant SELECT only (M13-D16).
-- **The host's invite and share pickers still read the whole directory**:
-  every `Events_Users` row with its People row, once per render of the event
-  page for a host (the API routes do not). Small on DEV (7 rows); in
-  production it grows with every employee who has signed in. S5 replaces the
-  pickers with a People search (M13-D11).
+- **The People search reads all of People by name** (no name index, and the
+  trimmed name predicates could not use one; People is not ours to index).
+  On DEV (2,677 rows, 1,823 active with a username), a prefix search takes
+  27–124 ms; one Latin letter ("a") reaches the 500-row cap, the largest
+  one-letter Hebrew search matched 488. Production's People size, and its
+  behaviour under load, are unknown.
+- **No share email has been delivered.** No mail service is configured
+  locally and there is no mail-capture mechanism. A share by username to an
+  invited test employee passed every check live — the recipient resolved on
+  the server, able to see the event, the link built from
+  `EVENTS_APP_BASE_URL`, the email rendered — and stopped at 503
+  `email_not_configured`, writing nothing but its audit row. Delivery needs
+  the mail settings and an approved recipient. Sharing with an employee who
+  has no user row cannot succeed on an invite-only event (seeing it needs an
+  invitation, which creates the row); it needs a public event to test.
+- **The username travels in the body of the by-username routes** (since the
+  S5 refinement; it was in the URL path). Neither the URL, `next dev`'s
+  request line, the application log nor the audit row carries it. Whether IIS
+  or a proxy logs request bodies is a deployment check; nothing here can
+  promise a body is never logged.
+- **A production employee who manages an event was not available** to drive
+  the search and the id routes over HTTP on the production build: no employee
+  has a role or hosts anything, and granting one was out of scope. The
+  production search was run in-process against DEV instead.
+- **Production fixtures (S5, D2).** Whether the production database holds
+  the five fixture rows is unknown; if it does, they are shown where they
+  already appear but nothing new can be started with them outside `next dev`.
+- **IIS logging.** The search text travels in a POST body, never a URL
+  (D1); whether IIS logs request bodies, and what it does with query
+  strings, is a deployment check.
 - **Every page now depends on People being readable**: an invalid
   `EVENTS_PEOPLE_TABLE`, or a login without SELECT on People, fails the board
   and the event pages with a generic 500 (and, under `next dev`, the persona

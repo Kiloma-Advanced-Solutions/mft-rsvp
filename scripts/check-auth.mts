@@ -91,7 +91,7 @@ const { assertPersonaRouteAvailable, isPersonaId } = await import("../lib/auth/p
 const { currentRequestContext, runWithRequestContext } = await import("../lib/requestContext.ts");
 const { DEFAULT_USER_ID, SEED_USER_IDS } = await import("../lib/seed.ts");
 const { accentFor, initialsFor } = await import("../lib/userDisplay.ts");
-const { readFileSync } = await import("node:fs");
+const { existsSync, readFileSync } = await import("node:fs");
 import type { AuditInput } from "../lib/audit.ts";
 import type { User } from "../lib/types.ts";
 const { isDevelopment, readSessionConfig } = await import("../lib/auth/config.ts");
@@ -106,6 +106,13 @@ const checks: Check[] = [];
 
 function add(name: string, ok: boolean, detail?: string): void {
   checks.push({ name, ok, detail });
+}
+
+/** `first` appears in `source`, and before `then` -- which must appear too. */
+function appearsBefore(source: string, first: string, then: string): boolean {
+  const a = source.indexOf(first);
+  const b = source.indexOf(then);
+  return a >= 0 && b >= 0 && a < b;
 }
 
 /* ------------------------------------------------------- synthetic fixtures */
@@ -659,9 +666,9 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
     outcome(valid),
   );
   add(
-    "session (S4 C1): the user is the token alone -- id, name, role; no email or title; initials and accent computed",
+    "session (S4 C1, S5 D3): the user is the token alone -- id, name, role; no email or title; initials computed, accent keyed by the username",
     JSON.stringify(valid.user) ===
-      JSON.stringify({ id: UID, name: NAME, email: "", title: "", role: "organizer", initials: initialsFor(NAME), accent: accentFor(UID) }) &&
+      JSON.stringify({ id: UID, name: NAME, email: "", title: "", role: "organizer", initials: initialsFor(NAME), accent: accentFor(USERNAME) }) &&
       initialsFor(NAME) === "SN",
     JSON.stringify(valid.user),
   );
@@ -1271,6 +1278,7 @@ const PERSON: DirectoryEntry = {
   userName: "S3.Member",
   firstName: " Synthetic ",
   lastName: "Employee ",
+  email: "",
   isActive: true,
   role: null,
   mappingId: null,
@@ -1536,12 +1544,14 @@ function readRow(fields: Partial<UserReadRow> & { Id: string }): UserReadRow {
 /** An organizational mapping row whose username exactly one People row carries. */
 function employeeRow(id: string, fields: Partial<UserReadRow> = {}): UserReadRow {
   return readRow({
-    Id: id.toUpperCase(), UserName: `synth.${id.slice(0, 4)}`, PeopleMatches: 1,
+    Id: id.toUpperCase(), UserName: `Synth.${id.slice(-4)}`, PeopleMatches: 1,
     FirstName: "Synthetic", LastName: "Employee", PeopleEmail: "synthetic.employee@example.invalid", IsActive: true,
     ...fields,
   });
 }
 const sid = (n: number) => `5a5a5a5a-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const DEV_SERVER = { development: true };
+const PROD_BUILD = { development: false };
 
 // The resolver: one function, every kind of row.
 {
@@ -1560,7 +1570,7 @@ const sid = (n: number) => `5a5a5a5a-0000-4000-8000-${String(n).padStart(12, "0"
     "resolve: an employee's name and email come from People, trimmed; no title; member without a role row",
     employee.standing === "active" && employee.user.id === sid(2) && employee.user.name === "Synthetic Employee" &&
       employee.user.email === "synthetic.employee@example.invalid" && employee.user.title === "" && employee.user.role === "member" &&
-      employee.user.initials === "SE" && employee.user.accent === accentFor(sid(2)) && employee.hasEmail,
+      employee.user.initials === "SE" && employee.user.accent === accentFor("synth.0002") && employee.hasEmail,
     JSON.stringify(employee),
   );
   const stale = toResolvedUser(employeeRow(sid(2), { Name: "Stored Name", Email: "stored@example.invalid", Title: "Stored Title", Role: "admin" }));
@@ -1586,7 +1596,7 @@ const sid = (n: number) => `5a5a5a5a-0000-4000-8000-${String(n).padStart(12, "0"
   const inactive = toResolvedUser(employeeRow(sid(5), { IsActive: false, DirectoryRole: "admin" }));
   add(
     "resolve: an inactive employee keeps their People name, is inactive, and holds no elevated role",
-    inactive.standing === "inactive" && inactive.user.name === "Synthetic Employee" && inactive.user.role === "member" && !isAddressable(inactive),
+    inactive.standing === "inactive" && inactive.user.name === "Synthetic Employee" && inactive.user.role === "member" && !isAddressable(inactive, DEV_SERVER) && !isAddressable(inactive, PROD_BUILD),
     JSON.stringify(inactive),
   );
 
@@ -1600,13 +1610,15 @@ const sid = (n: number) => `5a5a5a5a-0000-4000-8000-${String(n).padStart(12, "0"
       `resolve: ${label} -> the fixed label, no email, member, unavailable`,
       resolved.standing === "unavailable" && resolved.user.name === USER_LABELS.unavailable && resolved.user.email === "" &&
         !resolved.hasEmail && resolved.user.role === "member" && resolved.user.title === "" && resolved.user.initials === "?" &&
-        resolved.user.accent === accentFor(sid(6)) && !isAddressable(resolved),
+        resolved.user.accent === accentFor("synth.0006") && !isAddressable(resolved, DEV_SERVER),
       JSON.stringify(resolved),
     );
   }
   add(
-    "resolve: only fixtures and active employees are addressable",
-    isAddressable({ standing: "fixture" }) && isAddressable({ standing: "active" }) && !isAddressable({ standing: "inactive" }) && !isAddressable({ standing: "unavailable" }),
+    "resolve: active employees are addressable everywhere; fixtures only on a development server (S5, D2); nobody else",
+    isAddressable({ standing: "fixture" }, DEV_SERVER) && !isAddressable({ standing: "fixture" }, PROD_BUILD) &&
+      isAddressable({ standing: "active" }, DEV_SERVER) && isAddressable({ standing: "active" }, PROD_BUILD) &&
+      ["inactive", "unavailable"].every((standing) => ![DEV_SERVER, PROD_BUILD].some((env) => isAddressable({ standing: standing as "inactive" }, env))),
   );
 }
 
@@ -1670,7 +1682,9 @@ const sid = (n: number) => `5a5a5a5a-0000-4000-8000-${String(n).padStart(12, "0"
     "sql: the only interpolations are the validated People name and the id filter",
     (builder.match(/\$\{[^}]*\}/g) ?? []).sort().join() === "${people},${people},${where}" &&
       (users.match(/userReadStatement\(/g) ?? []).length === 3 && users.includes("userReadStatement(people, idFilter(batch))") &&
-      users.includes('userReadStatement(peopleTable(), "")'),
+      users.includes(
+        `"WHERE  u.UserName IS NULL\\n  AND  (LTRIM(u.Name) LIKE @pattern OR u.Name LIKE N'% ' + @pattern)\\nORDER  BY u.Name ASC, u.Id ASC"`,
+      ),
   );
   add(
     "sql: screens get no addresses -- only getUser keeps the email",
@@ -1764,12 +1778,12 @@ const sid = (n: number) => `5a5a5a5a-0000-4000-8000-${String(n).padStart(12, "0"
   );
 
   reset();
-  const guest = await getEventDetailForViewer(INVITE.id, EMP_ACTIVE.user, { pickers: true });
+  const guest = await getEventDetailForViewer(INVITE.id, EMP_ACTIVE.user);
   add(
     "detail, not a host: reads only the hosts and who is going -- never the directory -- and builds nothing host-only",
     guest !== null && calls.list === 0 && calls.getMany.length === 1 &&
       [...calls.getMany[0]].sort().join() === [ORGANIZER, OTHER_HOST, EMP_INACTIVE, EMP_ACTIVE, EMP_ADMIN].map(({ user }) => user.id).sort().join() &&
-      guest.invitations === null && guest.shareRecipients === null && guest.requests.length === 0 && guest.managedAttendees.length === 0,
+      guest.invitations === null && guest.requests.length === 0 && guest.managedAttendees.length === 0,
     JSON.stringify(calls),
   );
   add(
@@ -1779,42 +1793,25 @@ const sid = (n: number) => `5a5a5a5a-0000-4000-8000-${String(n).padStart(12, "0"
   );
 
   reset();
-  const routeLoad = await getEventDetailForViewer(INVITE.id, ORGANIZER.user);
+  const host = await getEventDetailForViewer(INVITE.id, ORGANIZER.user);
   add(
-    "detail, host without pickers (every API route): reads only the hosts and everyone registered, never the directory; no picker lists",
+    "detail, host (S5): one read of the hosts, everyone registered and everyone invited -- never the directory",
     calls.list === 0 && calls.getMany.length === 1 &&
-      [...calls.getMany[0]].sort().join() === [ORGANIZER, OTHER_HOST, EMP_INACTIVE, EMP_ACTIVE, EMP_ADMIN].map(({ user }) => user.id).sort().join() &&
-      routeLoad?.invitations === null && routeLoad?.shareRecipients === null && routeLoad.managedAttendees.length === 3,
+      [...new Set(calls.getMany[0])].sort().join() ===
+        [ORGANIZER, OTHER_HOST, EMP_INACTIVE, EMP_ACTIVE, EMP_ADMIN, EMP_MISSING, EMP_NOMAIL].map(({ user }) => user.id).sort().join() &&
+      host?.managedAttendees.length === 3 && !("shareRecipients" in (host ?? {})) && !("candidates" in (host?.invitations ?? {})),
     JSON.stringify(calls),
   );
-  reset();
-  const host = await getEventDetailForViewer(INVITE.id, ORGANIZER.user, { pickers: true });
-  add("detail, host with pickers (the event page): reads the whole directory, once, and nothing else", calls.list === 1 && calls.getMany.length === 0, JSON.stringify(calls));
-  const candidates = (host?.invitations?.candidates ?? []).map((user) => user.id).sort().join();
+  const invitees = (host?.invitations?.invitees ?? []).map(({ invitee }) => invitee);
   add(
-    "detail, host: new invitees are addressable non-managers not yet invited -- no inactive, unavailable or employee admin",
-    candidates === [MEMBER].map(({ user }) => user.id).sort().join(),
-    names(host?.invitations?.candidates),
-  );
-  add(
-    "detail, host: everyone already invited stays listed, inactive and unavailable included",
-    (host?.invitations?.invitees ?? []).map(({ invitee }) => invitee.id).sort().join() ===
+    "detail, host: everyone already invited stays listed, inactive and unavailable included, in display-name order",
+    invitees.map((invitee) => invitee.id).sort().join() ===
       [EMP_ACTIVE, EMP_INACTIVE, EMP_MISSING, EMP_ADMIN, EMP_NOMAIL].map(({ user }) => user.id).sort().join() &&
-      names(host?.invitations?.invitees.map(({ invitee }) => invitee)).includes(USER_LABELS.unavailable),
+      names(invitees).includes(USER_LABELS.unavailable) &&
+      invitees.every((invitee, index) => index === 0 || new Intl.Collator("he", { sensitivity: "base", numeric: true }).compare(invitees[index - 1].name, invitee.name) <= 0),
+    names(invitees),
   );
-  const fresh = await getEventDetailForViewer(INVITE_EMPTY.id, ORGANIZER.user, { pickers: true });
-  add(
-    "detail, host: on an empty invite list, an active employee with no address may still be invited -- an invitation needs none",
-    (fresh?.invitations?.candidates ?? []).map((user) => user.id).sort().join() ===
-      [MEMBER, OTHER_HOST, EMP_ACTIVE, EMP_NOMAIL].map(({ user }) => user.id).sort().join(),
-    names(fresh?.invitations?.candidates),
-  );
-  const recipients = (host?.shareRecipients ?? []).map((user) => user.id).sort().join();
-  add(
-    "detail, host: share recipients can see the event, are addressable and have an address (not the invited one without); an employee admin can see it",
-    recipients === [OTHER_HOST, EMP_ADMIN, EMP_ACTIVE].map(({ user }) => user.id).sort().join() && canView(INVITE, EMP_ADMIN.user),
-    names(host?.shareRecipients),
-  );
+  add("detail: canViewEvent still lets an employee admin see an invite-only event", canView(INVITE, EMP_ADMIN.user));
   const removal = new Map((host?.managedAttendees ?? []).flatMap((row) => (row.status === "going" ? [[row.attendee.id, row.removal.state]] : [])));
   const reasons = new Map((host?.managedAttendees ?? []).flatMap((row) => (row.status === "going" && row.removal.state === "closed" ? [[row.attendee.id, row.removal.reason]] : [])));
   add(
@@ -1857,17 +1854,23 @@ const sid = (n: number) => `5a5a5a5a-0000-4000-8000-${String(n).padStart(12, "0"
   const post = invite.slice(invite.indexOf("export const POST"), invite.indexOf("export const DELETE"));
   const del = invite.slice(invite.indexOf("export const DELETE"));
   add(
-    "invite route: a new invitation refuses an unaddressable person before any rule or write; revoking does not",
-    /if \(!isAddressable\(resolved\)\) throw ApiError\.notFound\(undefined, "invitee_unavailable"\);/.test(post) &&
-      post.indexOf("isAddressable(resolved)") < post.indexOf("getInvitationAvailability(") &&
-      post.indexOf("isAddressable(resolved)") < post.indexOf("db.events.invite(") && !del.includes("isAddressable"),
+    "invite route (id): refuses an unaddressable person -- fixtures outside development included (D2) -- before any rule or write; revoking does not",
+    /if \(!isAddressable\(resolved, \{ development: isDevelopment\(\) \}\)\) \{\s*throw ApiError\.notFound\(undefined, "invitee_unavailable"\);/.test(post) &&
+      appearsBefore(post, "isAddressable(resolved", "getInvitationAvailability(") &&
+      appearsBefore(post, "isAddressable(resolved", "db.events.invite(") && !del.includes("isAddressable"),
   );
-  const share = read("app/api/events/[id]/share-emails/[userId]/route.ts");
+  const share = read("lib/shareEmail.ts");
+  const shareBody = share.slice(share.indexOf("export async function shareEvent"));
   add(
-    "share route: an unaddressable recipient is the same 404, before the visibility rule and the send; the address is the resolved one",
-    /if \(!isAddressable\(resolved\)\) throw ApiError\.notFound\(undefined, "recipient_unavailable"\);/.test(share) &&
-      share.indexOf("isAddressable(resolved)") < share.indexOf("canViewEvent(event, recipient)") &&
-      share.indexOf("isAddressable(resolved)") < share.indexOf("await sendEventShareEmail(") && share.includes("recipientEmail: recipient.email"),
+    "share (both routes): an unaddressable recipient is the same 404, before the visibility rule and the send; the address is the resolved one",
+    /if \(!isAddressable\(resolved, \{ development: isDevelopment\(\) \}\)\) \{\s*throw ApiError\.notFound\(undefined, "recipient_unavailable"\);/.test(shareBody) &&
+      appearsBefore(shareBody, "isAddressable(resolved", "canViewEvent(event, person)") &&
+      appearsBefore(shareBody, "isAddressable(resolved", "await sendEventShareEmail(") && shareBody.includes("recipientEmail: person.email") &&
+      appearsBefore(shareBody, "ApiError.notFound()", "await recipient.read()") && appearsBefore(shareBody, "ApiError.forbidden(", "await recipient.read()") &&
+      appearsBefore(shareBody, "await recipient.read()", "getSharingAvailability(event)") &&
+      appearsBefore(shareBody, "getSharingAvailability(event)", "await recipient.find(named, event)") &&
+      read("app/api/events/[id]/share-emails/[userId]/route.ts").includes("shareEvent(viewer, id, { read: async () => userId, find: (named) => db.users.get(named) })") &&
+      read("app/api/events/[id]/share-emails/by-username/route.ts").includes("read: () => readUsernameBody(request),"),
   );
   const remove = read("app/api/events/[id]/registrations/[registrationId]/remove/route.ts");
   add("remove route: the attendee's role is the resolved one", /const resolved = await db\.users\.get\(registration\.userId\);[^]*?const attendee = resolved\.user;/.test(remove));
@@ -1881,14 +1884,539 @@ const sid = (n: number) => `5a5a5a5a-0000-4000-8000-${String(n).padStart(12, "0"
   const events = read("lib/events.ts");
   const board = events.slice(events.indexOf("export async function getVisibleEventsWithContext"), events.indexOf("export async function getEventForViewer"));
   add("board: the loader never reads the whole directory", !board.includes("db.users.list(") && board.includes("db.users.getMany(visible.flatMap(getHostIds))"));
-  const { execFileSync } = await import("node:child_process");
-  const pickerCallers = execFileSync("git", ["grep", "-l", "pickers: true", "--", "app", "lib", "components"], { encoding: "utf8" }).trim().split("\n");
-  add("detail: only the event page asks for the pickers' whole-directory read", pickerCallers.join() === "app/(board)/events/[id]/page.tsx", pickerCallers.join());
+  add(
+    "detail (S5): nothing reads the whole directory any more -- no list read in the store, the loaders or the pages",
+    !read("lib/db.ts").includes("async list(): Promise<ResolvedUser[]>") && !/export async function listUsers/.test(read("lib/data/users.ts")) &&
+      !events.includes("db.users.list(") && !read("app/(board)/events/[id]/page.tsx").includes("pickers"),
+  );
   const signIn = read("lib/auth/signIn.ts");
   add(
     "sign-in: name and role use the shared rules the lists use",
     signIn.includes("personName(person.firstName, person.lastName)") && signIn.includes("directoryRole(person.role)"),
   );
+}
+
+/* ----------------------------------------------- 15. the People search (S5) */
+
+{
+  const {
+    createEmployeeInvitation,
+    createPeopleSearch,
+    parseSearchPurpose,
+    parseSearchQuery,
+    pickResults,
+    resolveEmployee,
+    SEARCH_QUERY_MAX,
+    SEARCH_QUERY_MIN,
+    SEARCH_RESULT_LIMIT,
+  } = await import("../lib/people.ts");
+  const { SEARCH_CANDIDATE_CAP, prefixPattern, directorySearchStatement } = await import("../lib/data/people.ts");
+  const { apiRouteLabel, API_ROUTE_PATTERNS } = await import("../lib/apiHandler.ts");
+  const { toResolvedUser: resolve } = await import("../lib/data/rows.ts");
+  type Row = import("../lib/data/rows.ts").UserReadRow;
+  type Entry = import("../lib/data/people.ts").DirectoryEntry;
+  type Event = import("../lib/types.ts").EventRecord;
+  type Person = import("../lib/types.ts").ResolvedUser;
+  type Write = import("../lib/data/events.ts").InvitationWrite;
+
+  const FUTURE = "2099-03-01T10:00:00.000Z";
+  const HOST_ID = sid(900);
+  const event = (fields: Partial<Event> = {}): Event =>
+    ({
+      id: sid(901), title: "E", summary: "", description: "", startsAt: FUTURE, endsAt: FUTURE, location: { kind: "online" },
+      category: "social", accent: "blue", capacity: null, access: "invite", status: "published", organizerId: HOST_ID,
+      coHostIds: [], invitedUserIds: [], createdAt: FUTURE, updatedAt: FUTURE, ...fields,
+    }) as Event;
+  const HOST = { id: HOST_ID, name: "Host Person", email: "", title: "", role: "organizer" as const, initials: "HP", accent: "blue" as const };
+
+  /** A People search row: an active employee, mapped when `mapping` is given. */
+  const searchRow = (n: number, fields: Partial<Row> & { mapping?: string } = {}): Row => {
+    const { mapping, ...rest } = fields;
+    return {
+      Id: mapping === undefined ? "" : mapping.toUpperCase(),
+      UserName: `Emp.${String(n).padStart(4, "0")}`,
+      Name: null, Email: null, Title: null, Role: null,
+      PeopleMatches: 1, FirstName: "Emp", LastName: `Number${n}`, PeopleEmail: `emp${n}@example.invalid`, IsActive: true, DirectoryRole: null,
+      ...rest,
+    };
+  };
+
+  // Input validation.
+  const long = "א".repeat(50);
+  add(
+    "search: the text is trimmed and must be 1–50 characters of text -- one character is a search, empty or whitespace is not; Hebrew counted by character, control characters refused",
+    SEARCH_QUERY_MIN === 1 && SEARCH_QUERY_MAX === 50 &&
+      parseSearchQuery("  ab ") === "ab" && parseSearchQuery("a") === "a" && parseSearchQuery(" ד ") === "ד" &&
+      parseSearchQuery("") === null && parseSearchQuery("   ") === null && parseSearchQuery("\u00a0") === null && parseSearchQuery(long) === long &&
+      parseSearchQuery(`${long}א`) === null && parseSearchQuery("מי") === "מי" && parseSearchQuery("a\nb") === null &&
+      parseSearchQuery(42) === null && parseSearchQuery(undefined) === null,
+  );
+  add(
+    "search: the purpose is invite or share, nothing else",
+    parseSearchPurpose("invite") === "invite" && parseSearchPurpose("share") === "share" && parseSearchPurpose("Invite") === null && parseSearchPurpose(null) === null,
+  );
+  add("search: a prefix pattern -- LIKE wildcards in the text match only themselves, one % after it", prefixPattern("a%b_c[d") === "a[%]b[_]c[[]d%" && prefixPattern("לוי") === "לוי%" && prefixPattern("d") === "d%");
+
+  // What the pattern matches, by SQL Server's LIKE rules in a case-insensitive
+  // collation: `%` any run, `_` one character, `[x]` the character x.
+  const like = (value: string | null, pattern: string): boolean => {
+    if (value === null) return false;
+    const source = pattern.replace(/\[(.)\]|%|_|[^[%_]+/gu, (token, bracketed: string | undefined) =>
+      bracketed !== undefined ? bracketed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : token === "%" ? ".*" : token === "_" ? "." : token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+    );
+    return new RegExp(`^${source}$`, "isu").test(value);
+  };
+  /** The four predicates of the search statement, as SQL Server evaluates them. */
+  const employeeMatches = (q: string, p: { first: string | null; last: string | null; userName: string }): boolean => {
+    const pattern = prefixPattern(q);
+    const ltrim = (v: string | null) => (v === null ? null : v.replace(/^ +/, ""));
+    const full = p.first === null || p.last === null ? null : `${p.first.trim()} ${p.last.trim()}`;
+    return like(ltrim(p.first), pattern) || like(ltrim(p.last), pattern) || like(full, pattern) || like(p.userName, pattern);
+  };
+  /** The fixture predicate: the name, or a word after a space in it. */
+  const fixtureMatches = (q: string, name: string): boolean => like(name.replace(/^ +/, ""), prefixPattern(q)) || like(name, `% ${prefixPattern(q)}`);
+  const DANIEL = { first: "Daniel", last: "Ross", userName: "dross" };
+  add(
+    "search: prefix, not substring -- 'dan', 'D', 'ross', 'dro' and 'daniel r' find Daniel Ross; 'niel', 'oss', 'el r' and 'ross d' do not",
+    ["dan", "D", "ross", "dro", "daniel r", "DANIEL ROSS"].every((q) => employeeMatches(q, DANIEL)) &&
+      ["niel", "oss", "el r", "ross d", "aniel"].every((q) => !employeeMatches(q, DANIEL)),
+  );
+  add(
+    "search: padded People names still match -- leading and trailing spaces in first and last name, and in the full name",
+    employeeMatches("dan", { first: "  Daniel ", last: " Ross  ", userName: "x" }) &&
+      employeeMatches("daniel ro", { first: "  Daniel ", last: " Ross  ", userName: "x" }) &&
+      employeeMatches("ross", { first: "  Daniel ", last: " Ross  ", userName: "x" }),
+  );
+  add(
+    "search: Hebrew prefixes -- 'כ' and 'כהן' find כהן; 'הן' does not",
+    employeeMatches("כ", { first: "דנה", last: "כהן", userName: "dk" }) && employeeMatches("כהן", { first: "דנה", last: "כהן", userName: "dk" }) &&
+      employeeMatches("דנה כ", { first: "דנה", last: "כהן", userName: "dk" }) && !employeeMatches("הן", { first: "דנה", last: "כהן", userName: "dk" }),
+  );
+  add(
+    "search: typed wildcards are literal -- '%', '_' and '[' match only names that begin with them",
+    !employeeMatches("%", DANIEL) && !employeeMatches("_", DANIEL) && !employeeMatches("[", DANIEL) && !employeeMatches("d%s", DANIEL) &&
+      employeeMatches("a_", { first: "a_b", last: "c", userName: "y" }) && employeeMatches("50%", { first: "50% off", last: "c", userName: "y" }),
+  );
+  add(
+    "search: fixtures by the same rule -- the name or the last name begins with it, not the middle of a word",
+    fixtureMatches("dan", "Daniel Ross") && fixtureMatches("ross", "Daniel Ross") && fixtureMatches("daniel r", "Daniel Ross") &&
+      !fixtureMatches("niel", "Daniel Ross") && !fixtureMatches("oss", "Daniel Ross") && !fixtureMatches("%", "Daniel Ross"),
+  );
+
+  // The field in the dialogs asks by the same bounds, and never for nothing.
+  const searchField = readFileSync(new URL("../components/events/PeopleSearch.tsx", import.meta.url), "utf8");
+  add(
+    "search field: from one character to fifty, empty or whitespace asks nothing; 250 ms pause, aborts the last request, uses an answer only for the text now",
+    searchField.includes("const MIN = 1;") && searchField.includes("const MAX = 50;") && searchField.includes("const DEBOUNCE_MS = 250;") &&
+      searchField.includes("const q = query.trim();") && searchField.includes("const ready = length >= MIN && length <= MAX;") &&
+      searchField.includes("if (!ready) return;") && searchField.includes('if (!ready) return { status: "idle" };') &&
+      searchField.includes("controller.abort();") && searchField.includes("if (answer?.key !== key)") && searchField.includes("maxLength={MAX}") &&
+      !searchField.includes("keepTyping"),
+  );
+  add(
+    "search field: loading feedback only after 400 ms, on its own clock -- the request still waits only the 250 ms pause; a new text, an emptied field or closing clears it",
+    searchField.includes("const SLOW_MS = 400;") && searchField.includes("const timer = setTimeout(() => setSlowKey(key), SLOW_MS);") &&
+      searchField.includes("return () => clearTimeout(timer);") && /\}, DEBOUNCE_MS\);/.test(searchField) && !/SLOW_MS\);\s*return \(\) => \{\s*clearTimeout\(timer\);\s*controller/.test(searchField) &&
+      searchField.includes('status: "loading", previous: answer, slow: slowKey === key') && searchField.includes('data-stale={slow ? "" : undefined}') &&
+      searchField.includes("const note = slow && people.length === 0 ? PEOPLE_SEARCH_LABELS.searching : view.note;") &&
+      searchField.includes("if (!ready && answer !== null) setAnswer(null);"),
+  );
+  add(
+    "search field: rows keyed by person, so whoever stays is not remounted; arrivals and notes fade in with the shared entrance",
+    (searchField.match(/key=\{personKey\(person\)\}/g) ?? []).length === 2 && searchField.includes("className={styles.enter}") &&
+      searchField.includes("<p key={note} className={cx(styles.note, styles.enter)}>"),
+  );
+  add(
+    "search field: the ticked people slide (the shared hook, automatic), scroll inside themselves past about three rows, and the newest is brought into view",
+    searchField.includes('useHeightTransition(selected.map(personKey).join("\\n"), { automatic: true })') &&
+      searchField.includes("scroller.scrollTo({ top: scroller.scrollHeight") && searchField.includes('reduce ? "auto" : "smooth"'),
+  );
+  add(
+    "search field: an employee's username goes in the body of the by-username request, never in its path",
+    searchField.includes("path: `/api/events/${eventId}/${kind}/by-username`,") &&
+      searchField.includes("body: JSON.stringify({ username: person.username ?? \"\" })") && !/by-username\/\$\{/.test(searchField) &&
+      ["components/events/InvitationActions.tsx", "components/events/ShareEventActions.tsx"].every((path) => {
+        const source = readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+        return source.includes("personRequest(eventId,") && !source.includes("personActionPath");
+      }),
+  );
+  add(
+    "search field: a cut-off search says so before it could say nobody matches; already-ticked results say so",
+    appearsBefore(searchField, "if (answer.result.incomplete) return { people, note: PEOPLE_SEARCH_LABELS.incomplete };", "if (answer.result.people.length === 0) return { people, note: PEOPLE_SEARCH_LABELS.noMatches };") &&
+      searchField.includes("PEOPLE_SEARCH_LABELS.allSelected"),
+  );
+  const searchStyles = readFileSync(new URL("../components/events/PeopleSearch.module.css", import.meta.url), "utf8");
+  add(
+    "search field: the results area keeps the height of five rows, from tokens",
+    /\.results \{[^}]*min-height: calc\(5 \* var\(--result-row\) \+ 5 \* var\(--space-1\)\);[^}]*padding-bottom: var\(--space-1\);/.test(searchStyles) &&
+      searchStyles.includes("--result-row: calc(var(--avatar-size-xs) + 2 * var(--space-1));") && !/#[0-9a-f]{3,8}\b/i.test(searchStyles),
+  );
+  add(
+    "search field: the ticked area slides and clips only while moving; it scrolls past about three rows; the entrance is 120 ms and nothing else animates",
+    /\.selectedArea \{\s*transition: height var\(--transition-base\);\s*\}/.test(searchStyles) && /\.selectedArea\[data-resizing\] \{\s*overflow: hidden;/.test(searchStyles) &&
+      /\.selectedScroller \{[^}]*max-height: calc\(3\.5 \* var\(--result-row\) \+ 4 \* var\(--space-1\)\);[^}]*overflow-y: auto;[^}]*padding-bottom: var\(--space-1\);/.test(searchStyles) &&
+      /\.enter \{\s*animation: enter var\(--transition-fast\);\s*\}/.test(searchStyles) && (searchStyles.match(/animation:/g) ?? []).length === 1,
+  );
+  const sharedHook = readFileSync(new URL("../components/ui/useHeightTransition.ts", import.meta.url), "utf8");
+  const form = readFileSync(new URL("../components/events/EventForm.tsx", import.meta.url), "utf8");
+  add(
+    "height hook: shared, the form's two uses unchanged (measured, not automatic), the slide itself as it was",
+    !form.includes("function useHeightTransition") && form.includes("useHeightTransition(locationKind);") && form.includes("useHeightTransition(unlimited);") &&
+      sharedHook.includes("const start = from.current ?? (automatic ? drawn.current : null);") && sharedHook.includes("{ automatic = false }") &&
+      sharedHook.includes('element.dataset.resizing = "";') && sharedHook.includes("void element.offsetHeight;"),
+  );
+
+  // The statement.
+  const statement = directorySearchStatement("[dbo].[People]");
+  add(
+    "search sql: one SELECT, TOP (501), active rows with a username, a prefix of the trimmed first, last, full name and username, deterministic order",
+    SEARCH_CANDIDATE_CAP === 500 && /^\s*SELECT TOP \(501\)/.test(statement) &&
+      /WHERE\s+p\.IsActive = 1\s+AND\s+p\.UserName IS NOT NULL/.test(statement) &&
+      (statement.match(/LIKE @pattern/g) ?? []).length === 4 && statement.includes("(LTRIM(RTRIM(p.FirstName)) + N' ' + LTRIM(RTRIM(p.LastName))) LIKE @pattern") &&
+      statement.includes("LTRIM(p.FirstName) LIKE @pattern") && statement.includes("LTRIM(p.LastName) LIKE @pattern") && statement.includes("p.UserName LIKE @pattern") &&
+      !/N?'%'\s*\+\s*@pattern/.test(statement) &&
+      /ORDER\s+BY p\.FirstName ASC, p\.LastName ASC, p\.PersonID ASC;/.test(statement) &&
+      !/\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|CREATE|STRING_SPLIT|OPENJSON|IIF|TRY_CONVERT|OFFSET|FETCH|CONCAT)\b/i.test(statement),
+    statement,
+  );
+  const peopleSource = readFileSync(new URL("../lib/data/people.ts", import.meta.url), "utf8");
+  const builder = peopleSource.slice(peopleSource.indexOf("export function directorySearchStatement"), peopleSource.indexOf("type DirectoryCandidateRow"));
+  add(
+    "search sql: the only interpolations are the validated People name and the cap; the text is a parameter",
+    (builder.match(/\$\{[^}]*\}/g) ?? []).sort().join() === "${SEARCH_CANDIDATE_CAP + 1},${people},${people}" &&
+      peopleSource.includes('.input("pattern", sql.NVarChar(160), prefixPattern(q))') && !peopleSource.includes("containsPattern"),
+  );
+
+  // The search, against fakes.
+  type Fakes = { rows: Row[]; fixtures?: Person[]; env?: Record<string, string> };
+  const asked = { local: 0, directory: 0 };
+  const run = (fakes: Fakes, ev: Event, purpose: "invite" | "share", viewer = HOST) =>
+    createPeopleSearch({
+      searchDirectory: async () => ((asked.directory += 1), fakes.rows),
+      searchLocalUsers: async () => ((asked.local += 1), fakes.fixtures ?? []),
+      env: fakes.env ?? { NODE_ENV: "production" },
+    })(ev, viewer, { q: "em", purpose });
+  const ids = (result: { people: { username?: string; userId?: string }[] }) => result.people.map((person) => person.username ?? person.userId).join();
+
+  const invitedIds = Array.from({ length: 30 }, (_, index) => sid(1000 + index));
+  const beyond = await run(
+    { rows: [...invitedIds.map((id, index) => searchRow(index, { mapping: id })), searchRow(30)] },
+    event({ invitedUserIds: invitedIds }),
+    "invite",
+  );
+  add(
+    "search: an eligible person behind 30 ineligible matches (past the old 25-row window) is found; not incomplete",
+    ids(beyond) === "Emp.0030" && beyond.incomplete === false,
+    JSON.stringify(beyond),
+  );
+
+  const none500 = await run({ rows: invitedIds.slice(0, 1).flatMap(() => Array.from({ length: 500 }, (_, index) => searchRow(index, { PeopleMatches: 2 }))) }, event(), "invite");
+  add("search: exactly 500 matches, none eligible -> nobody, and a definite answer (not incomplete)", none500.people.length === 0 && none500.incomplete === false);
+  const cut = await run({ rows: [...Array.from({ length: 500 }, (_, index) => searchRow(index, { PeopleMatches: 2 })), searchRow(500)] }, event(), "invite");
+  add(
+    "search: 501 matches -> the 501st is never read, and the answer says incomplete rather than nobody",
+    cut.people.length === 0 && cut.incomplete === true,
+    JSON.stringify(cut),
+  );
+  const partial = await run(
+    { rows: [searchRow(1), ...Array.from({ length: 498 }, (_, index) => searchRow(index + 2, { PeopleMatches: 2 })), searchRow(600), searchRow(601)] },
+    event(),
+    "invite",
+  );
+  add(
+    "search: a cut-off window keeps what it found -- two people and incomplete",
+    ids(partial) === "Emp.0001,Emp.0600" && partial.incomplete === true,
+    JSON.stringify(partial),
+  );
+  const full = await run({ rows: [...Array.from({ length: 501 }, (_, index) => searchRow(index))] }, event(), "invite");
+  add(
+    "search: five people found is complete even when the window was cut off; at most five, in the statement's order",
+    SEARCH_RESULT_LIMIT === 5 && ids(full) === "Emp.0000,Emp.0001,Emp.0002,Emp.0003,Emp.0004" && full.incomplete === false,
+  );
+  add(
+    "search: pickResults is pure -- a window that was not cut off is never incomplete",
+    pickResults([], false, () => true).incomplete === false && pickResults([], true, () => true).incomplete === true,
+  );
+
+  const ADMIN_ROW = searchRow(7, { DirectoryRole: "admin" });
+  const MAPPED_INVITED = searchRow(8, { mapping: sid(808) });
+  const HASH = searchRow(9, { UserName: "Emp#0009" });
+  const DUP = searchRow(10, { PeopleMatches: 2 });
+  const SELF = searchRow(11, { mapping: HOST_ID });
+  const NOMAIL = searchRow(12, { PeopleEmail: null });
+  const PLAIN = searchRow(13);
+  const mixed = [ADMIN_ROW, MAPPED_INVITED, HASH, DUP, SELF, NOMAIL, PLAIN];
+  const inviteRun = await run({ rows: mixed }, event({ invitedUserIds: [sid(808)] }), "invite");
+  add(
+    "search, invite: leaves out an employee admin (role row, no user row yet), the already invited, a username sign-in refuses, a duplicated username, the host; keeps an unmapped employee with or without an address",
+    ids(inviteRun) === "Emp.0012,Emp.0013",
+    ids(inviteRun),
+  );
+  const shareInvite = await run({ rows: mixed }, event({ invitedUserIds: [sid(808)] }), "share");
+  add(
+    "search, share on an invite-only event: only who can see it -- the invited and an admin -- never the host, never someone without an address",
+    ids(shareInvite) === "Emp.0007,Emp.0008",
+    ids(shareInvite),
+  );
+  const shareOpen = await run({ rows: mixed }, event({ access: "open" }), "share");
+  add(
+    "search, share on an open event: everyone addressable with an address, people already invited included",
+    ids(shareOpen) === "Emp.0007,Emp.0008,Emp.0013",
+    ids(shareOpen),
+  );
+  add(
+    "search: a result carries a name, initials, an accent and its identifier -- never an address, title, role or standing",
+    [...inviteRun.people, ...shareOpen.people].every((person) => Object.keys(person).sort().join() === "accent,initials,name,username") &&
+      !JSON.stringify(shareOpen).includes("@example.invalid"),
+    JSON.stringify(shareOpen.people[0]),
+  );
+
+  const fixture = { ...resolve(readRow({ Id: sid(77), Name: "Fixture Person", Email: "f@example.invalid", Title: "T", Role: "member" })) };
+  asked.local = 0;
+  const prodFixtures = await run({ rows: [PLAIN], fixtures: [fixture] }, event({ access: "open" }), "invite");
+  const devFixtures = await run({ rows: [PLAIN], fixtures: [fixture], env: { NODE_ENV: "development" } }, event({ access: "invite" }), "invite");
+  add(
+    "search (D2): fixtures are read and offered only on a development server -- first, by user id",
+    asked.local === 1 && !JSON.stringify(prodFixtures).includes(sid(77)) && devFixtures.people[0]?.userId === sid(77) &&
+      Object.keys(devFixtures.people[0]).sort().join() === "accent,initials,name,userId",
+    JSON.stringify(devFixtures),
+  );
+
+  // Avatar colour (D3): the same for an employee before and after their user row exists, and in their own rail.
+  const before = (await run({ rows: [PLAIN] }, event(), "invite")).people[0];
+  const after = resolve(searchRow(13, { mapping: sid(1313) }));
+  const listed = resolve(employeeRow(sid(1313), { UserName: "Emp.0013", FirstName: "Emp", LastName: "Number13" }));
+  const rail = await signSession({ kind: "organizational", uid: sid(1313), username: "emp.0013", name: "Emp Number13", role: "member" }, SECRET, NOW);
+  const railUser = await attempt({ env: { ...PROD_ENV }, cookie: rail, authorization: `Bearer ${DOMAIN}\\emp.0013` });
+  add(
+    "colour (D3): an employee's accent is the same in search before their user row, after it, in every list and in their own rail",
+    before?.accent === accentFor("emp.0013") && after.user.accent === before?.accent && listed.user.accent === before?.accent &&
+      railUser.user?.accent === before?.accent && fixture.user.accent === accentFor(sid(77)),
+    JSON.stringify({ before: before?.accent, after: after.user.accent, rail: railUser.user?.accent ?? outcome(railUser) }),
+  );
+
+  // Acting by username: sign-in's eligibility.
+  const entry = (fields: Partial<Entry> = {}): Entry => ({
+    userName: "New.Person", firstName: "New", lastName: "Person", email: "new.person@example.invalid", isActive: true, role: null, mappingId: null, ...fields,
+  });
+  add(
+    "by username: exactly one active People row with an acceptable username that is the one asked for, and a usable name",
+    resolveEmployee([entry()], "new.person")?.person.standing === "active" && resolveEmployee([], "new.person") === null &&
+      resolveEmployee([entry(), entry()], "new.person") === null && resolveEmployee([entry({ isActive: false })], "new.person") === null &&
+      resolveEmployee([entry({ userName: "New#Person" })], "new#person") === null && resolveEmployee([entry()], "other.person") === null &&
+      resolveEmployee([entry({ firstName: " ", lastName: "" })], "new.person") === null,
+  );
+  const known = resolveEmployee([entry({ mappingId: sid(55), role: "organizer" })], "NEW.PERSON");
+  add(
+    "by username: the target keeps the People spelling, the user row, the role row's role and -- server-side only -- the address",
+    known?.userName === "New.Person" && known.mappingId === sid(55) && known.person.user.id === sid(55) &&
+      known.person.user.role === "organizer" && known.person.user.email === "new.person@example.invalid" && known.person.user.title === "",
+  );
+
+  // Inviting by username, against fakes that record every step.
+  type Log = string[];
+  const inviteWith = (log: Log, entries: Entry[], options: { write?: Write; mappings?: Map<string, string> } = {}) => {
+    const mappings = options.mappings ?? new Map<string, string>();
+    let next = 0;
+    return createEmployeeInvitation({
+      findPeople: async (userName) => (log.push(`find:${userName}`), entries),
+      ensureMapping: async (userName) => {
+        // The filtered unique index on Events_Users.UserName, as ensureMapping meets it: one row, whoever asks first.
+        await Promise.resolve();
+        const key = userName.toLowerCase();
+        if (!mappings.has(key)) mappings.set(key, sid(7000 + next++));
+        log.push(`ensure:${userName}`);
+        return mappings.get(key)!;
+      },
+      invite: async (eventId, invitee) => (log.push(`invite:${eventId}:${invitee.id}:${invitee.role}`), options.write ?? { outcome: "invited" }),
+    });
+  };
+  {
+    const log: Log = [];
+    const mappings = new Map<string, string>();
+    const result = await inviteWith(log, [entry()], { mappings })(event(), "new.person");
+    add(
+      "invite by username, never opened the board: People read, rules first, then exactly one user row, then the locked write with that id -- no role, member",
+      result.outcome === "written" && result.write.outcome === "invited" && result.invitee.id === sid(7000) && result.invitee.role === "member" &&
+        log.join(" ") === `find:new.person ensure:New.Person invite:${sid(901)}:${sid(7000)}:member` && mappings.size === 1,
+      log.join(" "),
+    );
+  }
+  {
+    const log: Log = [];
+    const result = await inviteWith(log, [entry({ mappingId: sid(55) })])(event(), "new.person");
+    add(
+      "invite by username, already has a user row: it is reused, nothing is created",
+      result.outcome === "written" && result.invitee.id === sid(55) && log.join(" ") === `find:new.person invite:${sid(901)}:${sid(55)}:member`,
+      log.join(" "),
+    );
+  }
+  for (const [label, ev, entries] of [
+    ["already invited", event({ invitedUserIds: [sid(55)] }), [entry({ mappingId: sid(55) })]],
+    ["an admin by the role row, with no user row yet", event(), [entry({ role: "admin" })]],
+    ["the list closed (not invite-only)", event({ access: "open" }), [entry()]],
+    ["the list closed (cancelled)", event({ status: "cancelled" }), [entry()]],
+  ] as const) {
+    const log: Log = [];
+    const result = await inviteWith(log, [...entries])(ev, "new.person");
+    add(
+      `invite by username, refused (${label}): closed before anything is written -- no user row, no invitation; the existing user row, if any, for the audit`,
+      result.outcome === "closed" && log.join(" ") === "find:new.person" &&
+        result.userId === (entries[0]?.mappingId ?? null),
+      log.join(" "),
+    );
+  }
+  for (const [label, username, entries, reads] of [
+    ["a username sign-in refuses", "new#person", [entry()], ""],
+    ["unknown to People", "new.person", [], "find:new.person"],
+    ["two People rows", "new.person", [entry(), entry()], "find:new.person"],
+    ["inactive", "new.person", [entry({ isActive: false })], "find:new.person"],
+  ] as const) {
+    const log: Log = [];
+    const result = await inviteWith(log, [...entries])(event(), username);
+    add(`invite by username, unavailable (${label}): the 404, nothing written`, result.outcome === "unavailable" && log.join(" ") === reads, log.join(" "));
+  }
+  {
+    const log: Log = [];
+    const mappings = new Map<string, string>();
+    const invite = inviteWith(log, [entry()], { mappings });
+    const [a, b] = await Promise.all([invite(event(), "new.person"), invite(event(), "NEW.PERSON")]);
+    add(
+      "invite by username, two at once: both reach the write with the same id and one user row exists (the unique index's guarantee, as faked)",
+      a.outcome === "written" && b.outcome === "written" && a.invitee.id === b.invitee.id && mappings.size === 1,
+      log.join(" "),
+    );
+  }
+  {
+    const log: Log = [];
+    const mappings = new Map<string, string>();
+    const result = await inviteWith(log, [entry()], { mappings, write: { outcome: "refused", availability: { state: "closed", reason: "already_invited" } } })(event(), "new.person");
+    add(
+      "invite by username, refused under the lock after the row was made: the refusal stands; the user row stays (permanent by design, M13-D1)",
+      result.outcome === "written" && result.write.outcome === "refused" && mappings.size === 1,
+    );
+  }
+
+  // The routes, as written.
+  const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const code = (path: string) => read(path).replace(/^\s*(\/\/|\*|\/\*\*).*$/gm, "");
+  const searchRoute = code("app/api/events/[id]/people/route.ts");
+  add(
+    "search route (D1, C5): POST only, wrapped, no audit; 404 and 403 before the body is read; the 400 is a fixed message",
+    /export const POST = withErrorHandling\(/.test(searchRoute) && !/export const (GET|PATCH|PUT|DELETE)/.test(searchRoute) && !/audit:/.test(searchRoute) &&
+      appearsBefore(searchRoute, "ApiError.notFound()", "await readJson") && appearsBefore(searchRoute, "ApiError.forbidden(", "await readJson") &&
+      searchRoute.includes('typeof body === "object" && body !== null') &&
+      searchRoute.includes('ApiError.badRequest(PEOPLE_SEARCH_LABELS.invalidSearch, undefined, "invalid_search")') && !/log\.|console\./.test(searchRoute),
+  );
+  const byUsernameInvite = code("app/api/events/[id]/invitations/by-username/route.ts");
+  const byUsernameShare = code("app/api/events/[id]/share-emails/by-username/route.ts");
+  add(
+    "invite route (username in the body): 404, 403, then the body (400), then the factory; the audit subject is the invitee's user id; audited as invitation.add",
+    appearsBefore(byUsernameInvite, "ApiError.notFound()", "ApiError.forbidden(") &&
+      appearsBefore(byUsernameInvite, "ApiError.forbidden(", "await readUsernameBody(request)") &&
+      byUsernameInvite.indexOf("readUsernameBody(") > byUsernameInvite.indexOf("ApiError.forbidden(") && !/readJson|request\.(json|text|clone)\(/.test(byUsernameInvite) &&
+      appearsBefore(byUsernameInvite, "await readUsernameBody(request)", "inviteEmployee(event, username)") &&
+      !byUsernameInvite.includes("[username]") && !/\{ id, username \}/.test(byUsernameInvite) &&
+      byUsernameInvite.includes("noteAuditSubjectUser(invitee.id)") && byUsernameInvite.includes("if (result.userId !== null) noteAuditSubjectUser(result.userId);") &&
+      byUsernameInvite.includes('{ audit: "invitation.add" }'),
+  );
+  add(
+    "share route (username in the body): read through shareEvent after 404 and 403, resolved with sign-in's rules, audited as share.email",
+    byUsernameShare.includes("read: () => readUsernameBody(request),") && byUsernameShare.includes("if (!isUsername(username)) return null;") &&
+      byUsernameShare.includes("resolveEmployee(await db.directory.find(username), username)?.person ?? null") &&
+      byUsernameShare.includes('{ audit: "share.email" }') && !byUsernameShare.includes("[username]"),
+  );
+  add(
+    "the username-in-path routes are gone; only the body routes and the id routes remain",
+    !existsSync(new URL("../app/api/events/[id]/invitations/by-username/[username]", import.meta.url)) &&
+      !existsSync(new URL("../app/api/events/[id]/share-emails/by-username/[username]", import.meta.url)),
+  );
+  {
+    const { parseUsernameField, readUsernameBody, USERNAME_FIELD_MAX } = await import("../lib/people.ts");
+    add(
+      "username body: a string that is not empty or whitespace is taken as sent; anything else is no username",
+      parseUsernameField({ username: "Some.Person" }) === "Some.Person" && parseUsernameField({ username: "not a username!" }) === "not a username!" &&
+        [null, undefined, "Some.Person", 42, [], {}, { username: null }, { username: 7 }, { username: "" }, { username: "   " }, { username: ["a"] },
+          { username: "a".repeat(USERNAME_FIELD_MAX + 1) }, { user: "Some.Person" }].every((body) => parseUsernameField(body) === null),
+    );
+    const refusal = async (body: string) => {
+      try {
+        await readUsernameBody(new Request("http://localhost/x", { method: "POST", body, headers: { "content-type": "application/json" } }));
+        return null;
+      } catch (error) {
+        return error as { status?: number; message?: string; reason?: string };
+      }
+    };
+    const malformed = await refusal("{not json");
+    const nothing = await refusal("null");
+    // Each refused body carries a marker elsewhere in it, so an echo of the body would show.
+    const wrong = await refusal(JSON.stringify({ username: 12, note: "Leaky.Name" }));
+    const blank = await refusal(JSON.stringify({ username: "   ", note: "Leaky.Name" }));
+    add(
+      "username body: malformed JSON, null, a wrong type and a blank value are 400s with fixed words that echo nothing",
+      malformed?.status === 400 && nothing?.status === 400 && wrong?.status === 400 && blank?.status === 400 &&
+        nothing?.reason === "invalid_username" && wrong?.reason === "invalid_username" &&
+        [malformed, nothing, wrong, blank].every((error) => !JSON.stringify({ message: error?.message, details: (error as { details?: unknown } | null)?.details }).includes("Leaky")),
+    );
+    const accepted = await refusal(JSON.stringify({ username: "Some.Person" }));
+    add("username body: a username string is accepted", accepted === null);
+  }
+  const noRowWriters = ["lib/shareEmail.ts", "app/api/events/[id]/share-emails/by-username/route.ts", "app/api/events/[id]/people/route.ts"];
+  const peopleModule = code("lib/people.ts");
+  const searchPart = peopleModule.slice(peopleModule.indexOf("export function createPeopleSearch"), peopleModule.indexOf("export type EmployeeTarget"));
+  add(
+    "no user row from a search or a share: neither the search nor either share path can reach ensureMapping or the insert",
+    noRowWriters.every((path) => !/ensureMapping|insertUserMapping|INSERT/.test(code(path))) && !/ensureMapping|insertUserMapping/.test(searchPart),
+  );
+  add(
+    "no role is ever written: nothing in the application writes Events_UserRoles",
+    !/INSERT INTO dbo\.Events_UserRoles|UPDATE dbo\.Events_UserRoles|DELETE FROM dbo\.Events_UserRoles/.test(
+      ["lib/people.ts", "lib/data/people.ts", "lib/data/users.ts", "lib/db.ts", "lib/shareEmail.ts"].map(code).join("\n"),
+    ),
+  );
+  add(
+    "logs and audit name the new routes by pattern -- the by-username routes are static, not mistaken for an id; an old username path is unmatched",
+    ["/api/events/[id]/people", "/api/events/[id]/invitations/by-username", "/api/events/[id]/share-emails/by-username"].every((pattern) =>
+      (API_ROUTE_PATTERNS as readonly string[]).includes(pattern),
+    ) && !(API_ROUTE_PATTERNS as readonly string[]).some((pattern) => pattern.includes("[username]")) &&
+      apiRouteLabel(`/api/events/${sid(1)}/invitations/by-username`) === "/api/events/:id/invitations/by-username" &&
+      apiRouteLabel(`/api/events/${sid(1)}/share-emails/by-username`) === "/api/events/:id/share-emails/by-username" &&
+      apiRouteLabel(`/api/events/${sid(1)}/invitations/by-username/Some.Person`) === "unmatched" &&
+      apiRouteLabel(`/api/events/${sid(1)}/invitations/${sid(2)}`) === "/api/events/:id/invitations/:userId" &&
+      apiRouteLabel(`/api/events/${sid(1)}/people`) === "/api/events/:id/people",
+  );
+
+  // The audit row of a by-username action: the user id as subject, never the username.
+  {
+    const rows: AuditInput[] = [];
+    const withHandling = createErrorHandling(async (input) => {
+      rows.push(input);
+    });
+    const { noteAuditSubjectUser } = await import("../lib/requestContext.ts");
+    const handler = withHandling(
+      async (request: Request, context: { params: Promise<{ id: string }> }) => {
+        void context;
+        const { readUsernameBody } = await import("../lib/people.ts");
+        await readUsernameBody(request);
+        noteAuditSubjectUser(sid(4242));
+        return Response.json({ ok: true }, { status: 201 });
+      },
+      { audit: "invitation.add" },
+    );
+    const request = new Request(`http://localhost/api/events/${sid(1)}/invitations/by-username`, {
+      method: "POST",
+      headers: { "x-request-id": "5e6f7a8b-1111-4222-8333-444455557777", "content-type": "application/json" },
+      body: JSON.stringify({ username: "Some.Person" }),
+    });
+    const logged = await captureLog(() => handler(request, { params: Promise.resolve({ id: sid(1) }) }));
+    const row = rows[0];
+    add(
+      "audit (by username in the body): the subject is the user id the route noted; the route is the pattern; the username is in neither the row nor the log",
+      row?.subject?.type === "user" && row.subject.id === sid(4242) && row.route === "/api/events/:id/invitations/by-username" &&
+        !JSON.stringify(row).toLowerCase().includes("some.person") && !JSON.stringify(logged).toLowerCase().includes("some.person"),
+      JSON.stringify(row),
+    );
+  }
 }
 
 /* ------------------------------------------------------------------ report */

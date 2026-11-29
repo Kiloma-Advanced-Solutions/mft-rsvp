@@ -192,9 +192,19 @@ none. To confirm:
 - **Configuration.** [.env.example](../.env.example) is authoritative for the
   variables, what each means and their format. Locally, set
   `EVENTS_APP_BASE_URL` to the dev server's origin, or the Share menu reports
-  sharing as unavailable. The mail variables are left unset locally on purpose:
-  their real values belong to the organization's mail service, and unset, every
-  send is refused as "not configured" before any request is made.
+  sharing as unavailable ("שיתוף האירוע לא זמין כרגע: כתובת האתר לא הוגדרה
+  בשרת.", `SHARE_LABELS.unavailable`). For the dev server that is one line in
+  the worktree's own git-ignored `.env.local`:
+  `EVENTS_APP_BASE_URL="http://localhost:3000"` — a bare http(s) origin, no
+  path; `lib/shareLinks.ts` refuses anything else. Restart `npm run dev`
+  after changing it. Each worktree has its own `.env.local`. The mail
+  variables (`MAIL_SERVICE_URL`, `EVENTS_MAIL_SENDER_NAME`,
+  `EVENTS_MAIL_SENDER_EMAIL`, `EVENTS_MAIL_SYSTEM_ID`) are left unset locally
+  on purpose: their real values belong to the organization's mail service,
+  and unset, every send is refused as "not configured" (503
+  `email_not_configured`) after every other check and the rendering, before
+  any request is made. There is no mail-capture mechanism; setting the real
+  values would email the real People address of whoever is picked.
 - **Previewing an email.** `npm run email:preview` starts the React Email
   preview server on **port 3002**, separate from the dev server, and shows the
   templates in [emails/](../emails/) with their built-in sample data. It needs no
@@ -239,20 +249,24 @@ What to expect while working:
   that server afterwards. It shows the application's logic works; it says
   nothing about IIS.
 
-**Organizational test data on DEV (M13 S3).** Two People rows that are plainly
-test records (PersonID 28185 and 28187) were used as test identities; their
-first sign-ins created two `Events_Users` mapping rows, and 28187 holds a
-temporary `Events_UserRoles` row (`organizer`, `UpdatedBy = 'M13-S3 temporary
-test role'`). Removing that row needs explicit approval. Details: the
-2026-11-25 entries in [dec_log.md](dec_log.md).
+**Organizational test data on DEV (M13).** Three People rows that are plainly
+test records (PersonID 28185, 28187 and 28188) are the board's test
+identities. Each has a permanent `Events_Users` mapping row: 28185 and 28187
+from their first sign-ins (S3), 28188 from an invitation by username (S5, id
+`41c531ef-c8bd-415e-9297-9fe6a5bb5d9f`) — created by the application, as
+approved, and kept. None has a role row. On 2026-11-25, with approval, one
+guarded transaction removed the S3 temporary `organizer` role row of 28187
+(the role table was empty before S3, and is again) and the S4 draft event
+`e8bb1eb6-…` with its one invitation; their audit rows stay, as audit rows
+always do.
 
-**S4 display test data on DEV (M13 S4, 2026-11-25).** Created through the
-application, signed in as those two test identities on a local production
-build: one draft event, `e8bb1eb6-08e2-4f44-acba-dde60cd714cb`, titled "M13
-S4 test — draft, do not publish", organized by 28187's mapping row, invite-only;
-and one row in `Events_EventInvites` inviting 28185's mapping row to it. No
-registration. As a draft it is visible only to its host and admins. Left in
-place; removing either needs explicit approval.
+**Still in place, kept for manual testing:** the S5 test event
+`dc87fab9-0f9e-400d-94fa-f22601b45b89` ("M13 S5 test — draft, do not
+publish", organized by the Daniel persona, invite-only). It has since been
+published by hand, on purpose, and five more employees (not test records)
+were invited to it by hand, which created their mapping rows; with 28188 it
+has six invitations (2026-11-29). Leave it, and them, until a cleanup is approved.
+Details: the 2026-11-25 and 2026-11-26 entries in [dec_log.md](dec_log.md).
 
 **Why this matters for every task:** switching persona is how visibility and
 permission rules get verified. An invite-only event must vanish entirely for

@@ -43,6 +43,30 @@ export type User = {
  */
 export type DirectoryStanding = "fixture" | "active" | "inactive" | "unavailable";
 
+/** What the People search is for (M13-D11). */
+export type SearchPurpose = "invite" | "share";
+
+/**
+ * One person as the People search returns them to the browser (M13 S5): enough
+ * to show and to act on, and nothing else -- never an address. Exactly one of
+ * `userId` (a development fixture) and `username` (an employee) is present,
+ * and it decides which route acts on them.
+ */
+export type PersonResult = {
+  userId?: string;
+  username?: string;
+  name: string;
+  initials: string;
+  accent: AccentKey;
+};
+
+/** The search's answer: at most five people, and whether the search was cut off. */
+export type PeopleSearchResult = {
+  people: PersonResult[];
+  /** More people matched than were read, and fewer than five were found. */
+  incomplete: boolean;
+};
+
 /** A user as the server resolved them: the `User`, and what only the server needs. */
 export type ResolvedUser = {
   user: User;
@@ -480,27 +504,16 @@ export type EventDetailContext = EventWithContext & {
    */
   managedAttendees: ManagedAttendee[];
   /**
-   * Who is invited, and who could be, as the host's invitation list needs it.
+   * Who is invited, as the host's invitation list needs it.
    *
    * **`null` for anyone who may not manage the event** -- an invitee
-   * included -- so the list, the candidates and what may be done about them
-   * are never assembled for a viewer who has no business seeing them. Unlike
+   * included -- so the list and what may be done about it are never
+   * assembled for a viewer who has no business seeing them. Unlike
    * `requests`, an empty list is meaningful to a host (it is where inviting
-   * starts), so "not yours" is `null` rather than empty. Also `null` unless
-   * the caller asked for the pickers (`getEventDetailForViewer`'s `pickers`):
-   * only the event page does, because it is built from the whole directory.
+   * starts), so "not yours" is `null` rather than empty. Who may be added, or
+   * emailed, is not here at all: the pickers ask the People search (M13 S5).
    */
   invitations: EventInvitations | null;
-  /**
-   * Who a host may email this event to: everyone who can already see it, less
-   * the host. Empty while sharing is closed (`getSharingAvailability()`).
-   *
-   * **`null` for anyone who may not manage the event**, like `invitations`, so
-   * nobody else is handed a list of the people who can see it. Sending an
-   * email grants nothing, so it never adds anybody who cannot. Like
-   * `invitations`, also `null` unless the caller asked for the pickers.
-   */
-  shareRecipients: User[] | null;
 };
 
 /**
@@ -519,14 +532,8 @@ export type EventInvitations = {
   active: boolean;
   /** Whether anybody may be added right now, and if not, why. */
   inviting: InvitationListAvailability;
-  /** Everyone on the list, in the user list's order. */
+  /** Everyone on the list, in display-name order. */
   invitees: InvitedPerson[];
-  /**
-   * Everyone who may be invited right now, in the same order. Empty whenever
-   * `inviting` is closed, and never anyone already invited or anyone who may
-   * manage the event.
-   */
-  candidates: User[];
 };
 
 /**

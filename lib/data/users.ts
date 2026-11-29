@@ -19,10 +19,11 @@
  *   - `getUser(id)`     one person, the same read -- the only one that keeps
  *                       the email address, for the routes that act on one
  *                       person (the share route sends to it).
- *   - `listUsers()`     everyone: only the event page's invite and share
- *                       pickers need it, for a host, until S5 replaces them
- *                       with a search (`getEventDetailForViewer`'s
- *                       `pickers`; the API routes never ask for it).
+ *   - `searchLocalUsers(q)` the development fixtures whose name matches, for
+ *                       the People search on a development server (M13 S5).
+ *
+ * Nothing reads every user any more: S4's whole-directory read for the
+ * pickers was replaced by the People search in S5 (`./people.ts`).
  *
  * Per mapping row the People table is reached twice through its username
  * index: the first row by `PersonID`, and how many there are, so a username
@@ -46,7 +47,7 @@ import sql from "mssql";
 
 import { getPool } from "./client";
 import { isDuplicateKey } from "./errors";
-import { peopleTable } from "./people";
+import { peopleTable, prefixPattern } from "./people";
 import { isUuid, toResolvedUser, type UserReadRow } from "./rows";
 import type { ResolvedUser } from "../types";
 
@@ -143,20 +144,24 @@ export async function getUser(id: string): Promise<ResolvedUser | null> {
   return user ?? null;
 }
 
-const byName = new Intl.Collator("he", { sensitivity: "base", numeric: true });
-
 /**
- * Everyone, without addresses, in display-name order with the id breaking
- * ties, so the order is
- * the same on every call. Sorted here rather than in SQL because an
- * employee's name is People's, not a column of `Events_Users`.
+ * The development fixtures whose stored name begins with `q`, or has a word
+ * that does -- a fixture has one `Name`, so "first last" and the last name are
+ * both found, as they are for an employee -- by name, then id (M13 S5). Only a
+ * development server asks (D2); the People search covers employees.
  */
-export async function listUsers(): Promise<ResolvedUser[]> {
+export async function searchLocalUsers(q: string): Promise<ResolvedUser[]> {
   const pool = await getPool();
-  const result = await pool.request().query<UserReadRow>(userReadStatement(peopleTable(), ""));
-  return result.recordset
-    .map((row) => withoutEmail(toResolvedUser(row)))
-    .sort((a, b) => byName.compare(a.user.name, b.user.name) || (a.user.id < b.user.id ? -1 : a.user.id > b.user.id ? 1 : 0));
+  const result = await pool
+    .request()
+    .input("pattern", sql.NVarChar(160), prefixPattern(q))
+    .query<UserReadRow>(
+      userReadStatement(
+        peopleTable(),
+        "WHERE  u.UserName IS NULL\n  AND  (LTRIM(u.Name) LIKE @pattern OR u.Name LIKE N'% ' + @pattern)\nORDER  BY u.Name ASC, u.Id ASC",
+      ),
+    );
+  return result.recordset.map((row) => withoutEmail(toResolvedUser(row)));
 }
 
 const INSERT_MAPPING = `

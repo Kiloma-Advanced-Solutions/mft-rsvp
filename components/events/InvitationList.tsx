@@ -11,7 +11,7 @@ import styles from "./InvitationList.module.css";
 
 /**
  * The host's invitation list: who may see this invite-only event, where each of
- * them stands, and who may be added.
+ * them stands, and the way to add more.
  *
  * A Server Component, and it derives nothing. `invitations` is built by
  * `lib/events.ts` only for a viewer who may manage the event -- everyone else,
@@ -25,9 +25,10 @@ import styles from "./InvitationList.module.css";
  * because that is where inviting starts; any other event only while it still
  * holds invitations from when it was invite-only, shown read-only.
  *
- * The client parts are the picker and the revoke buttons. They receive ids,
- * names, the job titles the picker lists under each name, and the one flag the
- * dialog needs -- never the event, the list, or anybody's email.
+ * The client parts are the picker and the revoke buttons. The picker receives
+ * only the event's id and finds people through the server's People search;
+ * the revoke buttons receive an id, a name and the one flag the dialog needs
+ * -- never the event, the list, or anybody's email.
  */
 export function InvitationList({
   eventId,
@@ -36,7 +37,7 @@ export function InvitationList({
   eventId: string;
   invitations: EventInvitations;
 }) {
-  const { active, inviting, invitees, candidates } = invitations;
+  const { active, inviting, invitees } = invitations;
   if (!active && invitees.length === 0) return null;
 
   return (
@@ -75,8 +76,9 @@ export function InvitationList({
 
         {/*
           Adding people. A dormant list says why it is inactive above and offers
-          nothing here; an active one either offers the picker, says nobody is
-          left to invite, or says why the list is closed to additions.
+          nothing here; an active one either offers the picker -- a People
+          search, so there is no list of candidates to send (M13 S5) -- or says
+          why the list is closed to additions.
         */}
         {active && (
           <div className={styles.adding}>
@@ -84,17 +86,8 @@ export function InvitationList({
               <p className={styles.note}>
                 {invitationClosedNote(inviting.reason)}
               </p>
-            ) : candidates.length === 0 ? (
-              <p className={styles.note}>{INVITATION_LABELS.noCandidates}</p>
             ) : (
-              <InvitePicker
-                eventId={eventId}
-                candidates={candidates.map((user) => ({
-                  id: user.id,
-                  name: user.name,
-                  title: user.title,
-                }))}
-              />
+              <InvitePicker eventId={eventId} />
             )}
           </div>
         )}

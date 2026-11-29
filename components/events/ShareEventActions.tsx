@@ -1,13 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 
 import {
   ActionMenu,
   Button,
-  Checkbox,
-  Field,
   Input,
   Modal,
   useToast,
@@ -26,10 +24,10 @@ import {
   shareEmailsSentLabel,
 } from "@/lib/labels";
 
-import styles from "./ShareEventActions.module.css";
+import type { PersonResult } from "@/lib/types";
 
-/** Somebody the host may email the link to: no address, which stays on the server. */
-type ShareRecipient = { id: string; name: string; title: string };
+import { PeopleSearch, personKey, personRequest } from "./PeopleSearch";
+import styles from "./ShareEventActions.module.css";
 
 /** A batch that did not all go out: its headline and who was refused, and why. */
 type BatchFailure = { title: string; detail: string };
@@ -41,7 +39,7 @@ type BatchFailure = { title: string; detail: string };
  * URL this server was never given.
  */
 export type ShareState =
-  | { state: "open"; url: string; recipients: ShareRecipient[] }
+  | { state: "open"; url: string }
   | { state: "closed"; note: string };
 
 /**
@@ -50,15 +48,14 @@ export type ShareState =
  * Interaction only. Whether sharing is on offer, the URL itself and who may be
  * emailed are all worked out on the server -- the page renders this only for
  * someone `canManageEvent()` allows, from `getSharingAvailability()`,
- * `buildEventShareUrl()` and the loader's `shareRecipients`. Nothing here
- * builds a URL or reads `window.location`.
+ * and `buildEventShareUrl()`. Nothing here builds a URL or reads
+ * `window.location`.
  *
  * The link grants nothing, so this is not an authorisation boundary either: a
  * member who copies the address bar has the same URL and the same access.
  *
  * When sharing is closed the menu still opens, on its copy item, disabled,
- * with the reason under it. With nobody to email, the email item is disabled
- * the same way.
+ * with the reason under it.
  *
  * Copying changes no server state, so there is no `router.refresh()`. A
  * clipboard refusal -- a denied permission, or an origin that is not a secure
@@ -110,11 +107,6 @@ export function ShareMenu({
             id: "email",
             label: SHARE_EMAIL_LABELS.menuItem,
             icon: "mail",
-            disabled: share.recipients.length === 0,
-            note:
-              share.recipients.length === 0
-                ? SHARE_EMAIL_LABELS.noRecipients
-                : undefined,
             onSelect: () => setEmailOpen(true),
           },
         ];
@@ -154,7 +146,6 @@ export function ShareMenu({
             open={emailOpen}
             onClose={() => setEmailOpen(false)}
             eventId={eventId}
-            recipients={share.recipients}
           />
         </>
       )}
@@ -179,8 +170,9 @@ export function ShareMenu({
  * nobody who already has the email. It cannot be dismissed while a batch is
  * going out.
  *
- * Who is offered was decided on the server: only people who can already see
- * the event, never the host. That list is an affordance; the route asks every
+ * Who is offered is the server's People search (`PeopleSearch`, M13 S5): only
+ * people who can already see the event and have an address, never the host,
+ * at most five at a time. The results are an affordance; the route asks every
  * question again before it sends.
  *
  * A successful send changes nothing the page shows, so it does not refresh. A
@@ -193,77 +185,44 @@ function ShareEmailDialog({
   open,
   onClose,
   eventId,
-  recipients,
 }: {
   open: boolean;
   onClose: () => void;
   eventId: string;
-  recipients: ShareRecipient[];
 }) {
-  const [selected, setSelected] = useState<string[]>([]);
-  const [filter, setFilter] = useState("");
+  const [selected, setSelected] = useState<PersonResult[]>([]);
+  const [query, setQuery] = useState("");
+  const [searchRound, setSearchRound] = useState(0);
   const [sending, setSending] = useState(false);
   // The last batch's refusals, shown inside the dialog: the toasts live
   // outside it, where a native modal leaves them inert and under its backdrop.
   const [failure, setFailure] = useState<BatchFailure | null>(null);
   const [refreshing, startTransition] = useTransition();
-  const recipientArea = useRef<HTMLDivElement>(null);
   const router = useRouter();
   const toast = useToast();
 
   const busy = sending || refreshing;
 
-  // Keeps the dialog from jumping as the search narrows the list -- the same
-  // measurement `InvitePicker` makes, for the same reason.
-  useEffect(() => {
-    const area = recipientArea.current;
-    const body = area?.parentElement;
-    if (!area || !body) return;
-
-    area.style.minHeight = "";
-    if (!open) return;
-
-    const visible =
-      body.clientHeight -
-      parseFloat(getComputedStyle(body).paddingBottom) -
-      (area.offsetTop - body.offsetTop);
-    area.style.minHeight = `${Math.min(area.offsetHeight, visible)}px`;
-  }, [open]);
-
-  // A tick lasts only as long as the server still offers the person: after a
-  // refresh, anybody no longer eligible leaves the selection.
-  const recipientIds = recipients.map((recipient) => recipient.id).join(" ");
-  const [offeredIds, setOfferedIds] = useState(recipientIds);
-  if (offeredIds !== recipientIds) {
-    setOfferedIds(recipientIds);
-    setSelected((current) =>
-      current.filter((id) => recipients.some((recipient) => recipient.id === id)),
-    );
-  }
-
-  // In list order, so the requests go out in the order the host sees.
-  const chosen = recipients.filter((recipient) =>
-    selected.includes(recipient.id),
-  );
-
-  function toggle(id: string, checked: boolean) {
+  function toggle(person: PersonResult, checked: boolean) {
+    const key = personKey(person);
     setSelected((current) =>
       checked
-        ? current.includes(id)
+        ? current.some((other) => personKey(other) === key)
           ? current
-          : [...current, id]
-        : current.filter((selectedId) => selectedId !== id),
+          : [...current, person]
+        : current.filter((other) => personKey(other) !== key),
     );
   }
 
   function close() {
     onClose();
-    setFilter("");
+    setQuery("");
     setFailure(null);
   }
 
   async function send() {
-    if (chosen.length === 0 || busy) return;
+    if (selected.length === 0 || busy) return;
+    const chosen = selected;
     setSending(true);
     setFailure(null);
 
@@ -272,14 +231,14 @@ function ShareEmailDialog({
     let stale = false;
 
     try {
-      for (const recipient of chosen) {
+      for (const person of chosen) {
         try {
-          // No body: the route reads the address, the names and the link on
-          // the server.
-          await fetchJson(`/api/events/${eventId}/share-emails/${recipient.id}`, {
-            method: "POST",
-          });
-          sent.add(recipient.id);
+          // Who, and nothing else -- a fixture's id in the path, an employee's
+          // username in the body; the route reads the address, the names and
+          // the link on the server, an employee's from People (M13 S5).
+          const { path, init } = personRequest(eventId, "share-emails", person);
+          await fetchJson(path, init);
+          sent.add(personKey(person));
         } catch (error) {
           if (
             error instanceof RequestError &&
@@ -289,7 +248,7 @@ function ShareEmailDialog({
             stale = true;
           }
           failures.push({
-            name: recipient.name,
+            name: person.name,
             message: error instanceof Error ? error.message : "",
           });
         }
@@ -311,22 +270,15 @@ function ShareEmailDialog({
 
       // Whoever was emailed leaves the selection, so a second click cannot
       // email them again; whoever was not stays ticked for the host to retry.
-      setSelected((current) => current.filter((id) => !sent.has(id)));
+      setSelected((current) => current.filter((person) => !sent.has(personKey(person))));
       setSending(false);
       if (failures.length === 0) close();
-      if (stale) startTransition(() => router.refresh());
+      if (stale) {
+        setSearchRound((round) => round + 1);
+        startTransition(() => router.refresh());
+      }
     }
   }
-
-  const query = filter.trim().toLocaleLowerCase();
-  const visible =
-    query === ""
-      ? recipients
-      : recipients.filter(
-          (recipient) =>
-            recipient.name.toLocaleLowerCase().includes(query) ||
-            recipient.title.toLocaleLowerCase().includes(query),
-        );
 
   return (
     <Modal
@@ -342,18 +294,18 @@ function ShareEmailDialog({
             <Button
               onClick={send}
               loading={sending}
-              disabled={chosen.length === 0 || busy}
+              disabled={selected.length === 0 || busy}
             >
-              {chosen.length === 0
+              {selected.length === 0
                 ? SHARE_EMAIL_LABELS.send
-                : sendShareEmailsLabel(chosen.length)}
+                : sendShareEmailsLabel(selected.length)}
             </Button>
             <Button variant="secondary" onClick={close} disabled={sending}>
               {SHARE_EMAIL_LABELS.done}
             </Button>
           </div>
           <p className={styles.dialogCount} aria-live="polite">
-            {selectedCountLabel(chosen.length)}
+            {selectedCountLabel(selected.length)}
           </p>
         </div>
       }
@@ -370,39 +322,19 @@ function ShareEmailDialog({
         </div>
       )}
 
-      <div className={styles.filter}>
-        <Field label={SHARE_EMAIL_LABELS.filterLabel}>
-          {/* No `dir="auto"`, as in the invitation picker: it is a query. */}
-          <Input
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            placeholder={SHARE_EMAIL_LABELS.filterPlaceholder}
-          />
-        </Field>
-      </div>
-
-      <div ref={recipientArea}>
-        <div
-          className={styles.recipientList}
-          role="group"
-          aria-label={SHARE_EMAIL_LABELS.pickerTitle}
-        >
-          {visible.map((recipient) => (
-            <Checkbox
-              key={recipient.id}
-              checked={selected.includes(recipient.id)}
-              onChange={(event) => toggle(recipient.id, event.target.checked)}
-              disabled={sending}
-              label={<span dir="auto">{recipient.name}</span>}
-              hint={<span dir="auto">{recipient.title}</span>}
-            />
-          ))}
-        </div>
-
-        {visible.length === 0 && (
-          <p className={styles.hint}>{SHARE_EMAIL_LABELS.noMatches}</p>
-        )}
-      </div>
+      {open && (
+        <PeopleSearch
+          eventId={eventId}
+          purpose="share"
+          query={query}
+          onQueryChange={setQuery}
+          selected={selected}
+          onToggle={toggle}
+          disabled={sending}
+          refresh={searchRound}
+          label={SHARE_EMAIL_LABELS.pickerTitle}
+        />
+      )}
     </Modal>
   );
 }

@@ -29,3 +29,4 @@ export { SegmentIndicator } from "./SegmentIndicator";
 export { SegmentedControl } from "./SegmentedControl";
 export type { SegmentLink, SegmentOption } from "./SegmentedControl";
 export { ToastProvider, useToast } from "./Toast";
+export { useHeightTransition } from "./useHeightTransition";

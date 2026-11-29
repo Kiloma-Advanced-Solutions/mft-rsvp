@@ -3435,3 +3435,330 @@ database's collation, so in production a People collation that differs would
 keep those joins from using People's username index (a deployment check in
 [s_status.md](s_status.md)). A change in People shows in lists at the next
 page load, but in the signed-in person's own rail only at their next sign-in.
+
+## 2026-11-25 — M13 DEV test-data cleanup: the S3 temporary role and the S4 test event (M13-D16)
+
+Context: the S3 and S4 live checks left a temporary `organizer` role row for
+PersonID 28187 (`UpdatedBy = 'M13-S3 temporary test role'`) and the S4 draft
+event `e8bb1eb6-08e2-4f44-acba-dde60cd714cb` with its one invitation. The user
+approved removing exactly those three records and restoring the original
+role state.
+
+Decision: one guarded transaction, run outside the repository, in the manner
+of the 2026-10 host-held registration cleanup. Before it: the database was
+confirmed to be DEV (the Azure SQL DEV server, `AccessPoint`, not the
+SQL Server 2008 R2 production server); the snapshots recorded during S3 showed
+the role table was empty before S3, so restoring it meant removing the row,
+not changing it; the role table's checksum was unchanged since S3 inserted the
+row; nothing referenced the event but its one invitation (no registrations,
+no co-hosts); and every row was backed up. Inside it, under the event-row
+lock, every condition was checked again; exactly one invitation, one event and
+one role row were deleted, and any other count would have rolled back. The
+application's own event delete was not used: it is a soft delete, which would
+have left the rows and written another audit row.
+
+Verified afterwards: the role table is empty; `Events_Events` has its exact
+pre-S4 checksum; People, `Events_Users`, registrations and co-hosts are
+unchanged; the event's eight audit rows remain (the audit log has no foreign
+keys and is never cleaned). An invitation of 28187's row to Daniel's event
+`231c9cf9-…`, added by the Sara Klein persona from a manual browser session,
+was found and left untouched, as outside the approved scope.
+
+---
+
+## 2026-11-26 — M13 S5: the People search, inviting and sharing by username, and no whole-directory read (M13-D4, D11, D12; supersedes parts of M13-D11, M13-D-S4-2 and M13-D-S4-4)
+
+Context: S5 replaces the invite and share pickers' full lists with a People
+search, on top of S4 (`fd00391`). The plan review settled C1–C6 and a
+follow-up settled D1–D4; one condition of C6 was revised before
+implementation. Recorded here as `M13-D-S5-<n>`. Where a row changes an
+earlier accepted decision, it says so; the earlier rows stand as the record of
+what was decided then.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S5-1 (C1) | **Employees are identified by People username, development fixtures by user id**, with explicit routes beside the id routes: `POST /api/events/[id]/invitations/by-username/[username]` and `POST /api/events/[id]/share-emails/by-username/[username]`. The id routes keep working for anyone with a user row; revoking stays the id route's `DELETE`. | An employee who has never opened the board has no id to send; two explicit routes avoid guessing whether a segment is an id or a username. |
+| M13-D-S5-2 (D1) | **The search is an unaudited POST**, `POST /api/events/[id]/people` with `{ q, purpose }`. **This changes the route shape of M13-D11** (`GET …/people?q=…&purpose=…`); everything else in D11 stands. Read-only, manager-only, no audit row (C5), the text never in a URL, a log or an error. | IIS and other access logs keep query strings; part of somebody's name should not end up there. |
+| M13-D-S5-3 (C2, D2) | **Fixtures are searched, invited and shared with only on a development server**, by the existing `isDevelopment()` rule that already confines signing in as one. `isAddressable()` now takes the environment, so every route enforces it, the id routes included, not only the search. Existing fixture invitations, registrations and history are untouched. **This changes M13-D-S4-4's `isAddressable()`**, which accepted a fixture everywhere. | A production build must never start something new with a demo person, whatever rows its database holds. No new flag or mechanism. |
+| M13-D-S5-4 (C3) | **Contains matching** on first name, last name, `first last` and username; 2–50 characters, case-insensitive (People's collation), LIKE wildcards escaped, the text a parameter; at most five results. Username prefix matching was measured and rejected: alone it is the cheapest, but beside a name search the statement reads People in full either way. | People has no name index, so every name search reads the table; contains finds someone from part of a name at no extra cost, and one rule is easier to predict. |
+| M13-D-S5-5 (C4, D3) | **An employee's avatar accent is keyed by their lower-cased People username everywhere** — search results, lists, and the signed-in person's rail (from the token's `sub`); fixtures stay keyed by user id. **This changes M13-D-S4-2**, which keyed every accent by user id; an already-mapped employee's colour may change once. | An employee found before they have a user row, then invited, listed and signed in, keeps one colour. No column, no migration. |
+| M13-D-S5-6 (C5) | **No audit row for a search**; no search text in any log or response; non-sensitive reason codes only. Invitations and shares stay audited as before; the by-username routes declare the same operations and record the person's user id as the audit subject (`noteAuditSubjectUser`), never the username. | A search changes nothing; the names a host types are not an audit fact. |
+| M13-D-S5-7 (D4) | **A 500-candidate cap with an honest `incomplete`.** The People statement returns `TOP (501)` in a fixed order; the application walks at most 500, keeps whoever the existing rules accept, stops at five, and answers `incomplete: true` when the 501st row existed and fewer than five were found — keeping whoever was found. The dialog then asks for more letters; a cut-off search is never shown as "nobody matches". | A fixed 25-row window could answer "nobody" while an eligible person matched further down (share on an invite-only event made that the common case). The rules stay in `lib/permissions.ts`, nothing moves into SQL, and memory stays bounded. |
+| M13-D-S5-8 (C6, revised) | **Live verification may create at most one further permanent `Events_Users` row**, for a People record that is plainly a test record, only through the invitation under test — never by SQL — with no role, no People change and no email to anyone. Temporary events and invitations are reported, not cleaned up without approval. | Proves the never-opened-the-board invitation against the real database, which fakes cannot. |
+
+What S5 decided within that scope:
+
+- **Search eligibility reuses the action rules**: `canOfferInvitation` (an
+  addressable person `getInvitationAvailability()` would let in) and
+  `canOfferShare` (addressable, a usable address, not the caller,
+  `canViewEvent()`), plus sign-in's username pattern; an employee with no
+  user row yet is resolved with an empty id, which no list or host can match.
+- **Acting by username uses sign-in's People read and rules**
+  (`resolveEmployee`); `createEmployeeInvitation` checks the invitation rule
+  before creating anything, creates the user row only if missing, and invites
+  through the existing locked write. Built from injected steps, like
+  `createSignIn`, so `check:auth` drives the whole flow with fakes.
+- **Both share routes run one `shareEvent()`** (`lib/shareEmail.ts`), so the
+  refusal order and the address checks exist once; `check:logging` now also
+  checks that helper's commit note.
+- **Nothing reads the whole directory**: `db.users.list()`, S4's `pickers`
+  option, `EventInvitations.candidates` and
+  `EventDetailContext.shareRecipients` are gone; a host's page reads the
+  hosts, everyone registered and everyone invited in one batched read.
+- **Sign-in's People read also returns the address**, used only by the share
+  route that names its recipient by username; it never leaves the server.
+
+Verified: `typecheck`, `lint`, `build`, `check:tsql`, `check:logging` (the
+audit matrix with both new routes, twenty handlers, the share helper's commit
+note), `check:redaction`, `check:auth` (350 checks: query and purpose
+validation, wildcard escaping, the statement's shape and parameters; an
+eligible person behind 30 ineligible matches; exactly 500 matches with none
+eligible as a definite answer; 501 matches as `incomplete`; partial results
+kept; five found as complete; the invite and share eligibility matrix
+including an unmapped employee admin, the already invited, an unacceptable
+username, a duplicated username, the caller and no address; fixtures only in
+development; result fields; one accent before and after the user row and in
+the rail; `resolveEmployee`; the invitation flow by username with fakes —
+rules before the row, one row then reuse, refusals writing nothing, two at
+once ending with one row, a refusal under the lock; no user-row writer
+reachable from search or share; no role writer anywhere; route labels and the
+audit subject without the username), `db:check`, `git diff --check`. Fifteen
+deliberate breakages (truncation ignored, a 25-row window, the 501st row read,
+`incomplete` despite five, six results, fixtures in a production search or
+addressable in production, share ignoring addresses or offering the caller,
+unacceptable usernames offered, a row always created, no rule before the row,
+the accent by id, unescaped wildcards, no audit subject) were each caught.
+
+Live, against DEV: under `next dev` as the Daniel persona, a draft test event
+was created; the invite search for part of a name found PersonID 28188 (a
+plainly test People record, active, unique valid username, no user row, no
+role) by username and without an address; searching created no row; inviting
+by username created exactly one `Events_Users` row (username only), the
+invitation named it, no role and no registration came with it; inviting again
+was refused with no second row; revoking and inviting again reused the row;
+the host's page showed the invitee by People name with the accent the search
+had shown, and no address. On a production build bound to `127.0.0.1` with a
+simulated IIS header, 28188's first sign-in reused that row as a member, with
+the same accent in the rail. A search wrote no audit row; the by-username
+routes' rows named the route by pattern and the new user as subject. Search
+timings on DEV (best of three): 22–159 ms; the largest 2-character search
+matched 245 rows. Not exercised live: sharing by username with someone who
+can see the event — DEV had no published invite-only event still to come,
+and such a share sends a real email; the route was reached only up to its
+closed-sharing refusal.
+
+Review: an independent review of the whole S5 diff found no authorization
+bypass and no address leak. Fixed before completion: a JSON `null` or string
+body to the search was a 500, now the same 400 as a bad field; the full-name
+match now trims each name part, so padded People columns still match; a search
+whose every result is already ticked now says so instead of showing an empty
+panel; order assertions in `check:auth` now fail when either anchor is
+missing. Found while verifying and fixed: a by-username invitation refused
+before the write recorded no audit subject even when the employee had a user
+row; it now does, as the id route does. Noted and left: the two-at-once test
+proves the flow against a fake `ensureMapping`, not the database's duplicate
+handling (S3's live race showed that); the id routes do not re-check the
+username pattern of an existing user row (only hand-made data could break
+it); the development fixtures search is not capped (five rows); a refusal
+under the lock after a user row was created keeps the row (M13-D1).
+
+DEV rows written: one `Events_Users` row for PersonID 28188
+(`41c531ef-c8bd-415e-9297-9fe6a5bb5d9f`, permanent, as approved); the draft
+event `dc87fab9-0f9e-400d-94fa-f22601b45b89` ("M13 S5 test — draft, do not
+publish") and its one invitation of that row (temporary, awaiting a cleanup
+decision); and the audit rows of those requests. People unchanged (row count
+and checksum); no role row written.
+
+## 2026-11-26 — M13 S5 follow-up: one-character prefix search and a steady search dialog (supersedes M13-D-S5-4)
+
+Context: after reviewing S5 in the browser, the owner asked for searching from
+one character, prefix matching instead of contains, and a dialog that does not
+change height as results change. Still uncommitted, in the same working tree
+as S5. Recorded as `M13-D-S5-<n>`, continuing the S5 numbering.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S5-9 | **A one-character prefix search, superseding M13-D-S5-4's two-character contains search.** `q` is 1–50 characters after trimming; empty or all-whitespace is never sent and is a 400. An employee matches when their first name, last name, `first last` (each part trimmed) or username **begins with** the text — "dan" finds Daniel, "niel" does not, "daniel r" finds Daniel Ross; a fixture when its name, or a word in it, does. Still case-insensitive, a parameter, LIKE wildcards bracketed (`prefixPattern`), `TOP (501)` in the same order, the same rules in the application, five results, the same `incomplete`. | People are looked up by how their name starts; middle-of-word matches were noise. One character is useful because the cap and `incomplete` already make a broad search honest rather than misleading. |
+| M13-D-S5-10 | **The results area keeps the height of five rows** (`min-height` from the avatar and spacing tokens, not shrinkable), and the last results stay, dimmed and `aria-busy`, until the next answer arrives. The event form's height animation (`useHeightTransition`) was considered and not used. | A slide on every keystroke would keep the dialog moving while the host types; a fixed area does not move at all. Only ticking someone, which the host does, makes the dialog grow. |
+
+Kept as decided: the 250 ms pause, aborting the previous request, using an
+answer only for the current text, ticks kept across searches, the 500-row
+cap, fixtures only under `next dev`, a mapping row kept after a refusal
+under the lock (M13-D1).
+
+Verification (2026-11-26). Search on DEV, read-only, best of three: 27–124 ms.
+One Latin letter ("a") returned 501 rows, so the search was cut off. As a
+share search on the invite-only test event, it answered one person with
+`incomplete: true`, never "nobody matches". As an invite search it found
+five. The largest one-letter Hebrew search matched 488 rows; a mid-word
+search matched nothing (the contains search had matched two); typed `%`,
+`_` and `[` matched nothing.
+
+Under `next dev` as an organizer persona:
+- empty, whitespace and 51-character searches were refused with the fixed
+  400, and one and fifty characters were accepted;
+- the prefix, full-name and username searches found the test employee, and
+  the middle of the name did not;
+- a fixture was found by the start of its last name;
+- a search wrote no audit row.
+
+Sharing by username to the invited test employee, PersonID 28188, passed
+every check: the recipient was resolved on the server and could see the
+event, the link was built and the email rendered. It stopped at 503
+`email_not_configured` because no mail service is configured locally. No
+email was sent. It created no user row, invitation, registration or role.
+Its audit row is `share.email`, 503, with that user's id as subject and the
+route as a pattern. The id route answered the same. `EVENTS_APP_BASE_URL`
+was added to the worktree's `.env.local` so the share link could be built.
+
+On a local production build on `127.0.0.1` with a simulated IIS identity
+(a People test record):
+- the persona route was 404;
+- a correctly signed development persona token was sent to sign-in on a
+  page and got 401 on the API;
+- the id invite and share routes refused a fixture's id;
+- historical fixture rows were unchanged.
+
+In-process against DEV, the real search with `NODE_ENV=production` never
+asked the fixture table and returned only employees, while under
+`development` it offered a fixture. `isAddressable`, `canOfferInvitation`
+and `canOfferShare` refused a fixture outside development.
+
+Dialogs, in the browser:
+- both dialogs kept the same height and button position through empty,
+  searching, 0, 2, 3 and 5 results, "nobody matches" and "too many matches";
+- the same held at mobile width in the dark theme;
+- no horizontal scroll and no console errors.
+
+Not verified:
+- a delivered email;
+- a share by username to an employee with no user row who can see the
+  event, which needs a public event;
+- the production routes driven by an employee who manages an event, since
+  none exists without a role grant.
+
+Review:
+- **The id routes do not check the username format of a user row.** This
+  creates no inconsistency in eligibility or authorization: the only writers
+  of a user row with a username are sign-in and the by-username invitation,
+  and both require the pattern, so only hand-made data could reach the id
+  routes with a non-conforming username. Who may act is decided by the
+  caller's own checks, which are the same on both routes. Left as is.
+- **The username is in the by-username URL path, as decided under C1.** The
+  application log names the route by pattern, but `next dev`'s request line
+  prints the full path, and IIS logs will too.
+- **People changed outside this work.** Its checksum changed between the S5
+  report and this follow-up: one People row, not a test record and with no
+  mapping, has a `LastUpdate` earlier than this work's first read. The board
+  never writes People. People was unchanged during this run's tests.
+
+DEV rows written by this follow-up: audit rows only. No user, invitation,
+registration, role or People change. The test event stays as the owner left
+it, published, with four invitations.
+
+## 2026-11-29 — M13 S5 refinement: result and selection motion, delayed loading feedback, usernames in request bodies (supersedes the route shape of M13-D-S5-1)
+
+Context: after a second browser review the owner asked for smoother search
+dialogs and approved a proposal with decisions. Still uncommitted, in the same
+working tree as S5. The numbering continues from M13-D-S5-10.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S5-11 | **The placeholder goes back to "שם או שם משתמש"**, S5's wording. The follow-up's "תחילת שם או שם משתמש" is withdrawn. The prefix search (M13-D-S5-9) is unchanged. | Owner's preference; copy only. |
+| M13-D-S5-12 | **Rows and notes fade in; nothing else animates on an answer.** Rows are keyed by person, so whoever stays between answers keeps their DOM node. A newcomer plays a 120 ms fade-and-rise when it mounts; it follows the same pattern as the menu's `drop`, with `--transition-fast`. A row that leaves goes at once. A note, keyed by its words, fades in when it appears or changes. The results area keeps its five-row minimum. When a long name or a two-line note needs more, it slides taller once and stays that tall until the dialog closes. Bottom padding in the results area and the ticked list holds a rising row, so it never overflows a scroll box. | Answers change on every keystroke; animating only what is new avoids a flickering list. The padding fixes a scrollbar flash that measurement found: a rising row overflowed the scroll box by 4 px, which shows on systems with visible scrollbars. |
+| M13-D-S5-13 | **Loading feedback after 400 ms.** The last answer stays as it was while a new one is pending. Only a text still unanswered 400 ms after it changed dims it, or shows "מחפשים…" where nothing was shown. The 400 ms clock is separate from the 250 ms request pause and delays nothing. A new text, an emptied field or closing the dialog clears it. Emptying the field also forgets the last answer, so it cannot flash back. | DEV answers arrive in roughly 250 + 100 ms, so a quick search goes straight to its results with no dim-and-brighten pulse. |
+| M13-D-S5-13a | **Ticked people: option B, a sliding area that takes no space until used.** It is empty, and has no height, until someone is ticked. It then slides open, grows and shrinks with the ticks, up to about three and a half rows, and scrolls inside itself beyond that, bringing the newest person into view. There is no limit on how many are ticked. **The recommended alternative — a reserved, fixed-height area that would keep the dialog still — was not selected**: it cost about 140 px of empty space when the dialog opens. The approved hint "האנשים שתבחרו יופיעו כאן" is **not shown**: in option B the area is never visible while empty, which is the condition under which the hint was approved. A person ticked or unticked from the keyboard keeps the focus: it moves to their row in the other list, or back to the field. | The owner preferred a compact dialog to a perfectly still one. The focus rule fixes a keyboard problem found in review: the ticked checkbox unmounted and the focus was lost. |
+| M13-D-S5-13b | **`useHeightTransition` moved to `components/ui/useHeightTransition.ts`**, its slide code unchanged. It gains an opt-in `automatic` mode, in which an observer keeps the drawn height so that changes from anywhere slide, a batch trimming the ticks included. The event form calls it exactly as before, measured and not automatic. | One implementation for both uses. Re-verified in the browser: the location type and "no limit" still slide and leave no inline height behind. |
+| M13-D-S5-14 | **The username moves from the URL path into the JSON body**: `POST /api/events/[id]/invitations/by-username` and `POST /api/events/[id]/share-emails/by-username` with `{ "username": "…" }`. **This supersedes the route shape of M13-D-S5-1** (`…/by-username/[username]`); keeping employees and fixtures on separate routes stands. The old routes are removed: nothing outside the uncommitted S5 used them. The body is read after the 404 and 403, by `readUsernameBody`, and the share route reads it through `shareEvent`'s new `read` step. Malformed JSON, `null`, a missing, wrong-type, empty or blank `username` is a 400 with fixed words that echo nothing. A string no username could be, or one People does not know, is the 404 it always was. Audit, refusal order, locking, user-row behavior and the id routes are unchanged. | Request lines and access logs keep paths, so a path with a username records whom a host acted on outside the audit log. Moving it to the body takes it out of URL-based logs; it does not promise that no body is ever logged — IIS and proxy body logging stay a deployment check. |
+
+Verification (2026-11-29).
+
+**Browser, under `next dev`.** The pane was hidden, so frame timing could not
+be watched. Instead, MutationObserver records, `getAnimations()` and layout
+reads after each change were used.
+- When an answer changed:
+  - rows that stayed kept the same DOM node and played no animation;
+  - only new rows and notes played the entrance;
+  - fast searches never set the dim.
+- A response delayed in the page (1.2 s) showed "מחפשים…" or dimmed the previous
+  rows about 400 ms after the text changed, and cleared on the answer.
+- Ticking:
+  - the area slid open (a running height transition);
+  - it grew to 3.5 rows, then stopped growing and scrolled, with the newest
+    person in view;
+  - on desktop the dialog went from 441 px to at most 602 px;
+  - unticking slid it back to 0;
+  - twelve rapid ticks and unticks left a consistent state with no errors.
+- A long three-line name at phone width slid the results area taller once,
+  and it stayed that height.
+- A two-line "too many matches" note fitted within the reserved height.
+- Keyboard focus followed the person both ways.
+- Under the reduced-motion rule, every entrance and slide took 0.01 ms.
+- The event form's format switch and "no limit" toggle slid as before.
+
+**The real share dialog** sent `POST …/share-emails/by-username` with only
+`{ username }` in its body. It showed the server's "mail not configured"
+failure inside the dialog and kept the person ticked.
+
+**API, live on DEV as an organizer persona:**
+- no session: 401;
+- bad bodies (malformed, `null`, `{}`, a number, empty, blank, an array): 400,
+  for both routes;
+- a malformed or unknown username: 404, not echoed;
+- a missing event: 404 before the body is read;
+- an event they cannot manage: 403 before the body is read;
+- inviting the already-invited test employee: 409, with an audit row whose
+  subject is their user id and whose route is the pattern;
+- sharing to them: every check passed, then 503 `email_not_configured` — no
+  email was sent;
+- the id routes unchanged;
+- the old path: 404;
+- no user row, invitation, registration or role written, and People
+  unchanged;
+- `next dev`'s request lines carried no real username. The only one shown
+  was a deliberately fake one, in the 404 check of the old path.
+
+**Production build on 127.0.0.1** with a simulated IIS identity: the earlier
+isolation checks passed again, and the body routes answer a member 404 or
+403. Full chain: typecheck, lint, build, `check:tsql`, `check:logging`
+222/222, `check:redaction` 198/198, `check:auth` 369/369, `db:check`,
+`git diff --check`.
+
+**Breakage pass: 18 of 18 caught.** Two were first missed because their test
+anchors were too loose; the tests were tightened and both are now caught.
+
+**Not verified:** smoothness by eye, because the pane was hidden; a delivered
+email; real IIS logging.
+
+**DEV:** this refinement wrote only audit rows. Since the last report the
+owner invited two more employees (not test records) to the test event by
+hand, creating their two user rows: 13 rows in `Events_Users` and six
+invitations on the event.
+
+## 2026-11-29 — M13 S5 accepted in the browser and committed locally
+
+The owner reviewed S5 by hand under `next dev` and accepted it: the
+one-character prefix search, the placeholder "שם או שם משתמש", the result
+transitions, the 400 ms loading feedback, the sliding and bounded area for
+ticked people, and the search experience as a whole. That closes "smoothness
+by eye", which the refinement entry left unverified. It covers what the owner
+tried, nothing more.
+
+The owner also confirmed the difference between the two searches as intended
+(no change):
+- the invite search offers anyone who may be invited;
+- the share search offers only people who can already see the event;
+- on an invite-only event, that means only people already invited. An
+  uninvited employee was absent from the share search and appeared once
+  invited.
+
+Committed as one local commit on `yardenah/m13-organizational-auth`, not
+pushed. Still open, as integration and deployment checks rather than S5 work:
+- a delivered email;
+- a successful share to an eligible employee with no user row;
+- the production build driven over HTTP by an employee who manages an event;
+- real IIS and its logging;
+- production People's schema, collation, indexes and performance.
+
+The DEV test event, its invitations and the mapping rows stay until a cleanup
+is approved separately.

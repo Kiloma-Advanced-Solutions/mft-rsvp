@@ -102,8 +102,11 @@ username — issues a one-hour session and sends them back to the page they
 wanted. Their role is `organizer` or `admin` only if the organization's
 permissions application recorded one in `Events_UserRoles`; otherwise they are
 a `member`. The first sign-in creates their row in `Events_Users`, holding the
-People username and nothing else. Someone People does not know, or knows as
-inactive, sees `/unauthorized`. Everywhere the board shows an employee it
+People username and nothing else — or their first invitation does, since a
+host can invite any active employee by typing the beginning of their name or
+username; the search returns at most five people and never an address. Someone People does
+not know, or knows as inactive, sees `/unauthorized`. Everywhere the board
+shows an employee it
 shows their People name, with initials and an avatar colour computed from it,
 and no job title; the session carries only who signed in, so nothing about the
 signed-in person is looked up again until their next sign-in. There are no personas: the switcher is not

@@ -25,12 +25,9 @@ import {
   getAttendeeRemovalAvailability,
   getAttendeeRestoreAvailability,
   getHostIds,
-  getInvitationAvailability,
   getInvitationListAvailability,
   getInvitationRevocationAvailability,
   getRequestDecisionAvailability,
-  getSharingAvailability,
-  isAddressable,
 } from "./permissions";
 import type {
   EventDetailContext,
@@ -139,28 +136,23 @@ export async function eventExists(eventId: string): Promise<boolean> {
 export async function getEventDetailForViewer(
   eventId: string,
   viewer: User,
-  { pickers = false }: { pickers?: boolean } = {},
 ): Promise<EventDetailContext | null> {
   const event = await getEventForViewer(eventId, viewer);
   if (!event) return null;
 
-  // Who is read depends on who is looking, and for what (M13 S4). Only the
-  // event page, for a host, shows the invite and share pickers, which choose
-  // from everyone -- so only it asks for `pickers` and reads the whole
-  // directory, until S5 replaces the pickers with a search. Everything else,
-  // the API routes that load this for its counts and rules included, reads
-  // just the people involved: the hosts and who is going, plus -- for a host
-  // -- everyone with a registration, whom the queue and attendee list show.
+  // Only the people this screen shows are read, in one batched read (M13 S4,
+  // S5): the hosts and who is going for everyone, and for a host also
+  // everyone with a registration -- the queue and the attendee list show them
+  // -- and everyone invited. Nobody reads the whole directory: the invite and
+  // share pickers find people through the People search instead.
   const manages = canManageEvent(event, viewer);
-  const withPickers = manages && pickers;
-  const [directory, rows] = withPickers
-    ? await Promise.all([db.users.list(), db.registrations.list({ eventId })])
-    : await db.registrations.list({ eventId }).then(async (registrations) => {
-        const involved = registrations
-          .filter((row) => manages || row.status === "going")
-          .map((row) => row.userId);
-        return [await db.users.getMany([...getHostIds(event), ...involved]), registrations] as const;
-      });
+  const rows = await db.registrations.list({ eventId });
+  const involved = rows.filter((row) => manages || row.status === "going").map((row) => row.userId);
+  const directory = await db.users.getMany([
+    ...getHostIds(event),
+    ...involved,
+    ...(manages ? event.invitedUserIds : []),
+  ]);
   const usersById = new Map(directory.map(({ user }) => [user.id, user]));
   const context = toEventContext(event, rows, usersById, viewer);
 
@@ -188,70 +180,30 @@ export async function getEventDetailForViewer(
     managedAttendees: context.viewerCanManage
       ? toManagedAttendees(event, rows, usersById, context.attendanceCount)
       : [],
-    // Who is invited and who could be is host-only too -- an invitee does not
-    // get to see who else was asked -- so it is `null` for everyone else. It
-    // is also `null` unless the caller asked for the pickers: it is built
-    // from the whole directory, which is otherwise not read.
-    invitations: withPickers
+    // Who is invited is host-only too -- an invitee does not get to see who
+    // else was asked -- so it is `null` for everyone else.
+    invitations: context.viewerCanManage
       ? toInvitations(event, rows, directory)
-      : null,
-    // Who the event may be emailed to is a slice of the whole directory, so
-    // it is host-only as well, and `null` for everyone else or without
-    // `pickers`.
-    shareRecipients: withPickers
-      ? toShareRecipients(event, directory, viewer)
       : null,
   };
 }
 
 /**
- * Who a host may email this event to: everybody who can already see it,
- * except the host themselves -- `canViewEvent()` for each person, the same
- * answer the event page gives them. On an invite-only event that is the invite
- * list plus the hosts and admins; nobody else is offered, because the email
- * grants nothing and would only lead them to a 404.
- *
- * Only people a new email may go to (`isAddressable`, M13 S4 C3 and C4) and
- * who have a usable address: an inactive employee, one the directory cannot
- * identify, or one with no address on record is not offered.
- *
- * Empty whenever sharing is closed, so a draft, a cancelled event or one that
- * has started offers nobody. The share-email route asks every one of these
- * questions again before it sends; this list is what the picker shows, not
- * what makes a send allowed.
- */
-function toShareRecipients(
-  event: EventRecord,
-  directory: ResolvedUser[],
-  viewer: User,
-): User[] {
-  if (getSharingAvailability(event).state === "closed") return [];
-  return directory
-    .filter(
-      (person) =>
-        isAddressable(person) &&
-        person.hasEmail &&
-        person.user.id !== viewer.id &&
-        canViewEvent(event, person.user),
-    )
-    .map(({ user }) => user);
-}
-
-/**
- * The host's invite list: who is on it, where each of them stands, and who may
- * be added -- every answer from the rules in `lib/permissions.ts`, so the
- * screen derives nothing.
+ * The host's invite list: who is on it, where each of them stands, and
+ * whether more may be added -- every answer from the rules in
+ * `lib/permissions.ts`, so the screen derives nothing.
  *
  * Built from what the detail loader already holds: the event carries its
- * invite list, and the directory and this event's registrations are already
- * read. Both lists follow the directory, which `db.users.list()` returns in
- * display-name order, so the order is the same on every render. An invited id
- * with no user behind it is dropped, the same treatment a stale host or
- * attendee id gets.
+ * invite list, and the invitees and this event's registrations are already
+ * read. Invitees are in display-name order, the id breaking ties, so the order
+ * is the same on every render. An invited id with no user behind it is
+ * dropped, the same treatment a stale host or attendee id gets. Everyone
+ * already invited stays listed, an inactive employee or one the directory
+ * cannot identify included (M13 S4).
  *
- * Everyone already invited stays on the list, an inactive employee or one the
- * directory cannot identify included. Only people `isAddressable()` may be
- * added (M13 S4, C3 and C4).
+ * Who may be *added* is not listed: the picker asks the People search
+ * (`lib/people.ts`, M13 S5), which applies `getInvitationAvailability()` to
+ * the people it finds.
  *
  * Capacity is not consulted anywhere here. An invitation lets somebody see the
  * event; only registering takes a seat, and the seat protocol decides that.
@@ -269,24 +221,20 @@ function toInvitations(
     inviting: getInvitationListAvailability(event),
     invitees: directory
       .filter(({ user }) => invited.has(user.id))
-      .map(({ user: invitee }) => ({
+      .map(({ user }) => user)
+      .sort((a, b) => byName.compare(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .map((invitee) => ({
         invitee,
         registrationStatus: statusByUser.get(invitee.id) ?? null,
         revocation: getInvitationRevocationAvailability(event, {
           inviteeId: invitee.id,
         }),
       })),
-    // The per-person rule asks the list-level one first, so this is empty
-    // whenever nobody may be invited, without restating why here.
-    candidates: directory
-      .filter(
-        (person) =>
-          isAddressable(person) &&
-          getInvitationAvailability(event, { invitee: person.user }).state === "open",
-      )
-      .map(({ user }) => user),
   };
 }
+
+/** Display-name order for the invite list, as every list of people sorts. */
+const byName = new Intl.Collator("he", { sensitivity: "base", numeric: true });
 
 /**
  * The `going` and `removed` rows a host may take back or give back, in

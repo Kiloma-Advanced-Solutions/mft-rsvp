@@ -65,9 +65,13 @@ export function initialsFor(name: string): string {
 }
 
 /**
- * An avatar's tint, from the person's stable application id: the same person
- * always gets the same one, in every list and in the rail, and a rename does
- * not change it. FNV-1a over the lower-cased id, then one of the six.
+ * An avatar's tint from a stable key: the same key always gets the same one,
+ * in every list and in the rail, and a rename does not change it. FNV-1a over
+ * the lower-cased key, then one of the six.
+ *
+ * The key (M13 S5, D3): a development fixture's user id; an employee's People
+ * username, which is theirs before they have a user row and stays theirs after,
+ * so search results, lists and the rail agree.
  */
 export function accentFor(id: string): AccentKey {
   let hash = 0x811c9dc5;

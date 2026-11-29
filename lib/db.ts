@@ -91,8 +91,9 @@ import {
   type SeatClaim,
   type SeatRestore,
 } from "./data/seats";
-import { findDirectoryEntries, type DirectoryEntry } from "./data/people";
-import { findUserIdByUserName, getUser, getUsers, insertUserMapping, listUsers } from "./data/users";
+import { findDirectoryEntries, searchDirectory, type DirectoryEntry } from "./data/people";
+import type { UserReadRow } from "./data/rows";
+import { findUserIdByUserName, getUser, getUsers, insertUserMapping, searchLocalUsers } from "./data/users";
 import type {
   EventRecord,
   EventStatus,
@@ -180,12 +181,11 @@ function now(): string {
 export const db = {
   users: {
     /**
-     * Everyone, in display-name order. Only the host's invite and share
-     * pickers need the whole directory (until S5's search); everything else
-     * asks for the people it shows with `getMany`. See `lib/data/users.ts`.
+     * The development fixtures whose name, or a word in it, begins with `q`.
+     * The People search asks only on a development server (M13 S5, D2).
      */
-    async list(): Promise<ResolvedUser[]> {
-      return listUsers();
+    async searchLocal(q: string): Promise<ResolvedUser[]> {
+      return searchLocalUsers(q);
     },
 
     /** The people these ids name, each once; batched, and no query for none. */
@@ -215,12 +215,23 @@ export const db = {
   },
 
   /**
-   * The organization's People directory: read-only, one statement per
-   * organizational sign-in (M13-D2, D7). See `lib/data/people.ts`.
+   * The organization's People directory, read-only: one statement per
+   * organizational sign-in (M13-D2, D7), one per by-username action, and one
+   * per People search (S5). See `lib/data/people.ts`.
    */
   directory: {
     async find(userName: string): Promise<DirectoryEntry[]> {
       return findDirectoryEntries(userName);
+    },
+
+    /**
+     * Active People rows whose first name, last name, full name or username
+     * begins with `q` -- at most `SEARCH_CANDIDATE_CAP + 1`, in order, shaped
+     * for `toResolvedUser`. The People search (`lib/people.ts`) decides who
+     * of them may be offered.
+     */
+    async search(q: string): Promise<UserReadRow[]> {
+      return searchDirectory(q);
     },
   },
 

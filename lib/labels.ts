@@ -815,15 +815,10 @@ export const SHARE_EMAIL_LABELS = {
   menuItem: "שליחת הקישור במייל…",
   hint: "המייל כולל את הקישור לאירוע. הוא לא מזמין, לא רושם ולא נותן גישה.",
   pickerTitle: "בחירת נמענים",
-  pickerDescription: "מופיעים כאן רק מי שכבר יכולים לראות את האירוע.",
-  filterLabel: "חיפוש",
-  filterPlaceholder: "שם או תפקיד",
-  noMatches: "אף אחד לא מתאים לחיפוש.",
+  pickerDescription: "החיפוש מציג רק מי שכבר יכולים לראות את האירוע.",
   done: "סיום",
   /** The button while nobody is selected -- disabled, so it never counts zero. */
   send: "שליחה במייל",
-  /** Sharing is open, but nobody besides the host can see the event. */
-  noRecipients: "אין כרגע אנשים נוספים שיכולים לראות את האירוע.",
 };
 
 /** "שליחה לאדם אחד", "שליחה לשני אנשים", "שליחה ל־5 אנשים" -- a maqaf only before digits. */
@@ -1047,17 +1042,39 @@ export const INVITATION_LABELS = {
   /** Opens the dialog the candidates are picked in; the page stays short. */
   choosePeople: "בחירת אנשים",
   pickerTitle: "בחירת אנשים להזמנה",
-  pickerDescription: "אפשר לבחור אדם אחד או כמה אנשים.",
-  filterLabel: "חיפוש",
-  filterPlaceholder: "שם או תפקיד",
-  /** The filter hides everyone. Ticks on hidden people still count. */
-  noMatches: "אף אחד לא מתאים לחיפוש.",
+  pickerDescription: "אפשר לחפש ולבחור אדם אחד או כמה אנשים.",
   done: "סיום",
   /** The button while nobody is selected -- disabled, so it never counts zero. */
   invite: "הזמנה",
   revoke: "ביטול הזמנה",
-  /** Inviting is open, but everyone who could be invited already is. */
-  noCandidates: "אין כרגע אנשים נוספים שאפשר להזמין.",
+};
+
+/**
+ * The People search inside the invite and share dialogs (M13 S5). The host
+ * types the beginning of a name; the server answers with at most five people.
+ */
+export const PEOPLE_SEARCH_LABELS = {
+  fieldLabel: "חיפוש",
+  placeholder: "שם או שם משתמש",
+  searching: "מחפשים…",
+  noMatches: "אף אחד לא מתאים לחיפוש.",
+  /** More people matched than were read: never shown as "no matches". */
+  incomplete: "יש יותר מדי התאמות. כדאי להקליד עוד כדי לצמצם את החיפוש.",
+  failed: "החיפוש לא הצליח. אפשר לנסות שוב.",
+  /** Everyone this search found is already ticked: there may be more. */
+  allSelected: "כל מי שנמצא כבר נבחר. אפשר להקליד עוד כדי למצוא אנשים נוספים.",
+  selected: "נבחרו",
+  results: "תוצאות החיפוש",
+  /** The route's 400: the same words whatever was wrong, never the text typed. */
+  invalidSearch: "החיפוש צריך להיות באורך של 1 עד 50 תווים.",
+};
+
+/**
+ * The by-username invite and share routes' 400: the body does not name an
+ * employee by a `username` string. Fixed words -- never what was sent.
+ */
+export const PERSON_REQUEST_LABELS = {
+  invalidUsername: "הבקשה לא מציינת שם משתמש תקין.",
 };
 
 /** Tells one row's button from the next for a screen reader. */

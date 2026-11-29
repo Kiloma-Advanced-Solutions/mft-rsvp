@@ -181,14 +181,20 @@ const ROLES: ReadonlySet<string> = new Set<UserRole>(["admin", "organizer", "mem
  *
  * Initials and accent are computed for everybody, fixtures included, by the
  * same functions the session resolver uses for the signed-in person (C1, C2),
- * so a person looks the same in the rail and in a list. Nothing is written
- * back. The role here decides what other people's rules say about this
+ * so a person looks the same in the rail and in a list. The accent is keyed
+ * by the user id for a fixture and by the lower-cased username for an
+ * employee (M13 S5, D3): an employee found by the People search before they
+ * have a user row, invited, listed and later signed in keeps one colour.
+ * Nothing is written back.
+ *
+ * The People search (`lib/people.ts`) resolves an employee who has no user
+ * row yet through this same function, with an empty `Id`: such a person is
+ * on no list and hosts nothing, so no rule can match the empty id. The role here decides what other people's rules say about this
  * person; it is never the signed-in person's own role, which comes only from
  * their session token.
  */
 export function toResolvedUser(row: UserReadRow): ResolvedUser {
   const id = toId(row.Id);
-  const avatar = (name: string) => ({ initials: initialsFor(name), accent: accentFor(id) });
 
   if (row.UserName === null) {
     const name = row.Name ?? "";
@@ -200,17 +206,19 @@ export function toResolvedUser(row: UserReadRow): ResolvedUser {
         email,
         title: row.Title ?? "",
         role: row.Role !== null && ROLES.has(row.Role) ? (row.Role as UserRole) : "member",
-        ...avatar(name),
+        initials: initialsFor(name),
+        accent: accentFor(id),
       },
       standing: "fixture",
       hasEmail: isPlausibleRecipientEmail(email),
     };
   }
 
+  const accent = accentFor(row.UserName);
   const name = row.PeopleMatches === 1 ? personName(row.FirstName ?? "", row.LastName ?? "") : "";
   if (name === "") {
     return {
-      user: { id, name: USER_LABELS.unavailable, email: "", title: "", role: "member", initials: "?", accent: accentFor(id) },
+      user: { id, name: USER_LABELS.unavailable, email: "", title: "", role: "member", initials: "?", accent },
       standing: "unavailable",
       hasEmail: false,
     };
@@ -225,7 +233,8 @@ export function toResolvedUser(row: UserReadRow): ResolvedUser {
       email,
       title: "",
       role: active ? directoryRole(row.DirectoryRole) : "member",
-      ...avatar(name),
+      initials: initialsFor(name),
+      accent,
     },
     standing: active ? "active" : "inactive",
     hasEmail: isPlausibleRecipientEmail(email),

@@ -245,9 +245,11 @@ People row for its username (by `PersonID`) and the count of such rows, and a
 | Employee, no People row, or more than one | the fixed label `USER_LABELS.unavailable` ("משתמש לא זמין"), no email | none | `member` | `unavailable` |
 
 Initials (first letter of the first and the last word of the name, Hebrew and
-English alike; `?` when there is none) and the accent (a stable hash of the id
-over the six accent tokens) are computed for everybody, fixtures included, and
-never stored. The role here is the effective role *other* people's permission
+English alike; `?` when there is none) and the accent (a stable hash over
+the six accent tokens — of a fixture's user id, and of an employee's
+lower-cased People username, M13 S5 D3, which replaced S4's id-based key so an
+employee keeps one colour before and after their user row exists) are
+computed for everybody, fixtures included, and never stored. The role here is the effective role *other* people's permission
 checks use when they evaluate this person (M13-D-S4-4, Option A) — whether an
 employee admin can see an invite-only event, may be invited, or has a place a
 host can take back; it is never the signed-in person's own role, which comes
@@ -261,15 +263,11 @@ Who is read, per screen — never per person, so never N+1:
   hosts of the visible events.
 - **Event page, not a host:** one `getMany` of the hosts and everyone
   `going`. Nothing host-only is built.
-- **Event page, a host:** `db.users.list()` — the whole directory, in
-  display-name order — because the invite and share pickers choose from
-  everyone. Only the page asks for it (`getEventDetailForViewer(…, { pickers:
-  true })`); until S5 replaces the pickers with a People search (M13-D11),
-  this read grows with every employee who has signed in.
-- **API routes that load the event's detail** (edit, publish, cancel,
-  approve, reject, restore, remove, invite, register): no pickers, so one
-  `getMany` of the hosts and the people involved — for a host, everyone with
-  a registration; the invite and share lists come back `null`.
+- **Event page and every API route that loads an event's detail, for a
+  host:** one `getMany` of the hosts, everyone with a registration and
+  everyone invited. Nothing reads the whole directory any more: S4's
+  full-list read for the pickers (`db.users.list()`, `pickers`) was removed
+  in S5, when the pickers moved to the People search below.
 - **Invite, share and removal routes:** `db.users.get` of the one target.
 - **Personas:** `getMany` of the five fixtures.
 
@@ -280,15 +278,110 @@ the email address — they reach the browser, and screens never show one — and
 keep `hasEmail`; only `get`, which the share route sends with, keeps it.
 
 **New invitations and shares** go only to people `isAddressable()`
-([lib/permissions.ts](../lib/permissions.ts)): a fixture or an active
-employee (C3, C4). The pickers leave everyone else out — and share recipients
-also need `hasEmail` — and the invite (`POST`) and share routes answer anyone
-else with the same `404` as nobody at all (reason `invitee_unavailable` /
+([lib/permissions.ts](../lib/permissions.ts)): an active employee, or a
+fixture **on a development server only** (C3, C4; S5, D2 — the same
+`isDevelopment()` rule that confines signing in as a persona). The People
+search leaves everyone else out — and share candidates also need `hasEmail` —
+and every invite (`POST`) and share route, by id or by username, answers
+anyone else with the same `404` as nobody at all (reason `invitee_unavailable` /
 `recipient_unavailable` in the audit row), so the answer does not reveal
 whether someone left. Nothing already there is taken away: an inactive or
 unidentifiable employee stays on the invite list and in the attendee lists,
 keeps their registration, and a `going` one still counts; revoking their
 invitation stays open.
+
+**Finding people** (M13 S5; [lib/people.ts](../lib/people.ts),
+`searchDirectory` in [lib/data/people.ts](../lib/data/people.ts),
+[app/api/events/[id]/people/route.ts](../app/api/events/[id]/people/route.ts),
+[components/events/PeopleSearch.tsx](../components/events/PeopleSearch.tsx)).
+The invite and share dialogs hold no list. The host types the beginning of a
+name or username — one character is enough; after 250 ms the dialog sends
+`POST /api/events/[id]/people` with `{ q, purpose }` — a POST so the text is
+never in a URL (D1) — and shows at most five people. An empty or
+all-whitespace field asks nothing.
+
+- **The route** answers only a manager: 404 for an event the caller cannot
+  see, 403 if they cannot manage it, 400 (a fixed message, never the text)
+  unless `purpose` is `invite` or `share` and `q` is 1–50 characters after
+  trimming (control characters refused), 409
+  when inviting or sharing is closed. It reads and writes nothing else: no
+  audit row (C5), and the log names it by pattern.
+- **The candidates:** on a development server, the fixtures whose stored name,
+  or a word in it, **begins with** the text (D2); then one statement over
+  People — `TOP (501)` active rows with a username whose first name, last
+  name, `first last` (each part trimmed) or username **begins with** the
+  text: "dan" finds Daniel, "niel" does not, "daniel r" finds Daniel Ross
+  (`prefixPattern`: LIKE wildcards bracketed, one `%` after; the text a
+  parameter), in first name, last name, `PersonID` order, each with how many
+  People rows carry that username and its mapping and role rows. The
+  trimmed names are not index-friendly, so this still reads People in full
+  (27–124 ms on DEV, 2026-11-26). A one-letter search often reaches the
+  cap; that is what `incomplete` is for. (S5 shipped a two-character
+  contains search first; the follow-up replaced it, M13-D-S5-9.)
+- **The rules decide, in the application:** each candidate is resolved by
+  `toResolvedUser` (an employee with no user row yet has an empty id, which
+  no list or host can match) and kept only if `canOfferInvitation` (an
+  addressable person `getInvitationAvailability()` would let in) or
+  `canOfferShare` (addressable, with an address, not the caller, able to see
+  the event — already invited included) says so, plus sign-in's username
+  pattern. Walking stops at five. At most 500 People rows are walked (D4):
+  if the statement returned 501 and fewer than five were kept, the answer is
+  `incomplete`, and the dialog asks for more letters instead of saying nobody
+  matches; whoever was found is still shown.
+- **A result** is `{ userId | username, name, initials, accent }` — a fixture
+  by id, an employee by username (C1); never an address, title or standing.
+- **The dialog** keeps ticks across searches (shown above the results),
+  aborts the previous request on every keystroke and uses an answer only for
+  the text now in the field, and sends each ticked person to the route that
+  matches how they are identified (`personRequest`: a fixture's id in the
+  path, an employee's username in the body). The field's placeholder is
+  "שם או שם משתמש". Motion (M13-D-S5-10 to D-S5-13), all from existing
+  patterns and timing tokens and instant under reduced motion:
+  - **results** sit in an area at least five rows high, so typing never
+    moves the dialog; a long name or two-line note makes it slide taller
+    once, and it stays that tall until the dialog closes. Rows are keyed by
+    person: a newcomer fades in (120 ms, the menu's fade-and-rise), whoever
+    stays keeps their DOM node and does not animate, whoever leaves goes at
+    once. A note fades in when it appears or changes. Bottom padding in the
+    area and the ticked list holds a rising row, so it never flashes a
+    scrollbar;
+  - **loading**: the last answer stays as it was; only a text still
+    unanswered 400 ms after it changed dims it, or shows "מחפשים…" where there
+    was nothing. That clock is separate from the 250 ms request pause and
+    delays nothing; a new text, an emptied field (which also forgets the last
+    answer) or closing clears it;
+  - **ticked people** live in an area that is empty — no height — until
+    someone is ticked, then slides open, grows and shrinks with the ticks up
+    to about three and a half rows, and scrolls inside itself beyond that,
+    bringing the newest into view. No limit on how many. The slide is
+    `useHeightTransition` ([components/ui/useHeightTransition.ts](../components/ui/useHeightTransition.ts),
+    moved out of the event form unchanged) in its `automatic` mode, so a
+    batch trimming the ticks slides too;
+  - **keyboard**: ticking or unticking from the keyboard moves the focus
+    with the person to their row in the other list, or to the field.
+
+**Acting on an employee by username** (M13-D12):
+`POST /api/events/[id]/invitations/by-username` and
+`POST /api/events/[id]/share-emails/by-username`, each with the JSON body
+`{ "username": "…" }`, beside the id routes. The username is in the body,
+never the URL, so access logs that keep paths do not record whom a host acted
+on (M13-D-S5-14); whether IIS or a proxy logs bodies is a deployment check.
+The body is read after the 404 and 403 (`readUsernameBody` in
+[lib/people.ts](../lib/people.ts)): malformed JSON, `null`, no `username`, a
+non-string, or an empty or blank value is a 400 with fixed words that echo
+nothing; a string no username could be, or one People does not know, is the
+same 404 as any ineligible employee. Both read the employee with sign-in's own People read and rules
+(`resolveEmployee`: one active People row, an acceptable username that is the
+one asked for, a usable name) — anyone else is the same 404. Inviting
+(`createEmployeeInvitation`) runs the invitation rule **before** writing
+anything, creates the user row only if there is none (`ensureMapping`, whose
+unique index makes a race end with one row), then invites through the locked
+write every invitation uses; it writes no role and no registration. Sharing
+creates no row: both share routes run `shareEvent` in
+[lib/shareEmail.ts](../lib/shareEmail.ts), which reads the address from People
+for an employee. A by-username route records the person's user id as its
+audit subject (`noteAuditSubjectUser`), never the username; logs and audit
+name the route by pattern.
 
 `/unauthorized` shows a fixed text per reason (`no_session`,
 `session_expired`, `identity_unavailable`, `not_eligible`,
@@ -1165,7 +1258,7 @@ beside their reason; a whole-form refusal from the server is a tinted notice
 above the actions. On a phone the segments stack and the primary action
 stretches beside Cancel, in source order. Switching the location type, or
 ticking and unticking "no limit", slides the height of the fields it shows
-(`useHeightTransition` in the form) rather than jumping: the fields are still
+(`useHeightTransition`, now shared in `components/ui/`, unchanged) rather than jumping: the fields are still
 swapped at once and the ones that no longer apply leave the DOM as before, and
 the inline height is only there while it slides. The "no limit" checkbox stays
 outside the sliding wrapper, so its focus ring is never clipped.
@@ -1484,13 +1577,14 @@ other access the list is **dormant**: kept exactly as it was, read-only, and
 counting again if the event goes back to `invite`.
 
 **Who sees it.** The detail loader builds `invitations` — who is on the list,
-each one's registration status (read, never written), what may be done about
-each, and the **candidates** who may be added — **only when
-`viewerCanManage`**, and leaves it `null` for everyone else, an invitee
-included. `null` rather than the queue's empty array, because an empty list is
-meaningful to a host. The candidates are worked out by the same rule the route
-runs, so the picker offers nobody the server would refuse — but they are a
-projection of the rule, not the authority; the route asks again.
+each one's registration status (read, never written) and what may be done
+about each — **only when `viewerCanManage`**, and leaves it `null` for
+everyone else, an invitee included. `null` rather than the queue's empty
+array, because an empty list is meaningful to a host. Who may be *added* is
+not built here since M13 S5: the picker asks the People search ("Finding
+people" above), which applies the same rule the route runs, so it offers
+nobody the server would refuse — but it is a projection of the rule, not the
+authority; the route asks again.
 
 **How the writes are made safe.** `db.events.invite` and
 `db.events.revokeInvitation` change one row, never the whole list — the list
@@ -1507,10 +1601,11 @@ error or a silent success.
 **Server and client.** `InvitationList` is a Server Component that derives
 nothing; it renders nothing at all on an event that is not invite-only and has
 no dormant rows. Its one client leaf, `InvitationActions`, holds the picker and
-the revoke buttons, and receives ids, names and job titles — never the event or
-anybody's email. The picker is a dialog in which a host ticks several people
-and invites them, but it sends **one per-person request at a time** through
-the same route, best effort: a refusal for one does not stop or undo the
+the revoke buttons; the revoke buttons receive ids and names, the picker only
+the event's id — never the event or anybody's email. The picker is a dialog in
+which a host searches, ticks several people and invites them, but it sends
+**one per-person request at a time** through the route that matches each
+person (by id for a fixture, by username for an employee), best effort: a refusal for one does not stop or undo the
 others, one toast sums up the batch, and the view refreshes once after the
 last. The dialog closes when every invitation went through, stays open with
 only the refused people still ticked when any did not, and cannot be
@@ -1542,8 +1637,8 @@ typed it: an invite-only event stays a 404 for anyone not on its list.
 **The rule.** `getSharingAvailability()` closes sharing on a draft, a cancelled
 event and one that has started, and nothing else; *who* may share is
 `canManageEvent()`. On the detail page, `shareState()` asks it on the server
-and hands the header's `ShareMenu` either the finished URL and the recipients
-while it is open, or the sentence naming the reason — or the "unavailable"
+and hands the header's `ShareMenu` either the finished URL while it is open,
+or the sentence naming the reason — or the "unavailable"
 note when the base URL is not configured — which the menu shows as a disabled
 item's note.
 
@@ -1553,21 +1648,25 @@ does not refresh the page. If the clipboard is refused — a denied permission,
 or an origin that is not a secure context — it says so and opens a dialog with
 the URL in a read-only field to copy by hand.
 
-**Who can be emailed.** The detail loader builds `shareRecipients` **only when
-`viewerCanManage`**, and leaves it `null` for everyone else: every user
-`canViewEvent()` admits, minus the viewer — on an invite-only event, its
-invitees, hosts and admins — and empty while sharing is closed. The picker
-receives ids, names and job titles, never an address. It is a projection of the
-rules, not the authority: the route asks again.
+**Who can be emailed.** Since M13 S5 the dialog finds recipients through the
+People search with `purpose: "share"`: people `canViewEvent()` admits, minus
+the caller, with a usable address — on an invite-only event its invitees,
+hosts and admins — and nobody while sharing is closed. A result carries a
+name, initials, an accent and an id or username, never an address. It is a
+projection of the rules, not the authority: the route asks again.
 
-**The route.** **No body**: the session says who is sending, the URL says which
-event and to whom, and the address, the names and the link are all read on the
-server. In the order the code runs them, it refuses with:
+**The routes.** Two since M13 S5 — by id, and by username for an employee —
+which differ only in how they find the recipient and both run `shareEvent()`
+([lib/shareEmail.ts](../lib/shareEmail.ts)). **No body**: the session says who
+is sending, the URL says which event and to whom, and the address, the names
+and the link are all read on the server (an employee's from People). In the
+order the code runs them, they refuse with:
 
 1. 404 — the event is missing or the caller may not see it (`getEventForViewer()`);
 2. 403 — the caller may not manage it;
 3. 409 — sharing is closed;
-4. 404 — the recipient is not a person in the product;
+4. 404 — the recipient is not a person in the product, or is one nobody may
+   start something new with (`isAddressable()`);
 5. 409 — the recipient is the caller, or cannot see the event;
 6. 503 — no usable `EVENTS_APP_BASE_URL`;
 7. 409 — the recipient's stored address is not plausible;
@@ -1577,10 +1676,11 @@ server. In the order the code runs them, it refuses with:
     error.
 
 Steps 7–10 happen inside `sendEventShareEmail()` and `sendMail()`, which return
-a result the route maps to a status. Every refusal before step 10 is decided
-without contacting the mail service. Each operational failure carries a short,
-fixed message; the mail service's status and response stay in the server log.
-The route's header comment lists the same statuses, but not in this order.
+a result `shareEvent()` maps to a status. Every refusal before step 10 is
+decided without contacting the mail service, and neither route writes
+anything. Each operational failure carries a short, fixed message; the mail
+service's status and response stay in the server log. The header comment of
+`lib/shareEmail.ts` lists the same statuses, but not in this order.
 
 **Sending.** People are picked, counted and emailed inside one dialog, opened
 from the Share menu. It sends **one request per recipient, in sequence**, best
@@ -1712,7 +1812,9 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | The People directory (read-only) and the employee mapping rows | [lib/data/people.ts](../lib/data/people.ts), [lib/data/peopleTable.mts](../lib/data/peopleTable.mts) and `insertUserMapping` in [lib/data/users.ts](../lib/data/users.ts) — server only |
 | Reading and showing users: the People-backed user read, batching, and the resolver | [lib/data/users.ts](../lib/data/users.ts) and `toResolvedUser` in [lib/data/rows.ts](../lib/data/rows.ts) — server only |
 | Initials, avatar accent, a People name and the role rule, shared by sign-in, the session and the lists | [lib/userDisplay.ts](../lib/userDisplay.ts) — pure |
-| Who may be offered as a new invitee or share recipient | `isAddressable` in [lib/permissions.ts](../lib/permissions.ts) |
+| Who may be offered as a new invitee or share recipient | `isAddressable`, `canOfferInvitation`, `canOfferShare` in [lib/permissions.ts](../lib/permissions.ts) |
+| The People search and acting on an employee by username | [lib/people.ts](../lib/people.ts) (server only), the search statement in [lib/data/people.ts](../lib/data/people.ts), the dialog part in [components/events/PeopleSearch.tsx](../components/events/PeopleSearch.tsx) |
+| Sending a share email, for both share routes | [lib/shareEmail.ts](../lib/shareEmail.ts) — server only |
 | Persistence boundary, ids and timestamps | [lib/db.ts](../lib/db.ts) — server only |
 | SQL and data access | [lib/data/](../lib/data/) — server only; connection string and pool in [lib/data/client.ts](../lib/data/client.ts) |
 | Soft deletion, the `DeletedAt IS NULL` read filter and the event-row lock (`lockEvent`) | [lib/data/events.ts](../lib/data/events.ts) |
@@ -1742,6 +1844,7 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | Design tokens | [app/styles/tokens.css](../app/styles/tokens.css) |
 | Language, direction and fonts | [app/layout.tsx](../app/layout.tsx) — `lang`, `dir` and the font variables · font stack in [app/styles/tokens.css](../app/styles/tokens.css) |
 | UI kit barrel | [components/ui/index.ts](../components/ui/index.ts) |
+| Sliding a height when content swaps (the event form, the ticked people) | [components/ui/useHeightTransition.ts](../components/ui/useHeightTransition.ts) |
 | A choice in a form — segments, chips, a labelled group | [components/ui/SegmentedControl.tsx](../components/ui/SegmentedControl.tsx) · [components/ui/Chip.tsx](../components/ui/Chip.tsx) · `Field` with `group` in [components/ui/Field.tsx](../components/ui/Field.tsx) |
 | The viewer's own registration badge, and which statuses it leaves out | `ViewerRegistrationBadge` in [components/events/EventMeta.tsx](../components/events/EventMeta.tsx) |
 | The approval queue, and its decision buttons | [components/events/ApprovalQueue.tsx](../components/events/ApprovalQueue.tsx) · [components/events/RequestDecisionActions.tsx](../components/events/RequestDecisionActions.tsx) |

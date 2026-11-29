@@ -53,6 +53,11 @@ type AuditNote = {
   /** The event a request created; every other event id comes from the URL. */
   eventId: string | undefined;
   /**
+   * The user a request acted on, when the URL names them by username rather
+   * than by id (M13 S5). Never the username: only a user id is recorded.
+   */
+  subjectUserId: string | undefined;
+  /**
    * The handler's business write has committed (or, for a share email, the
    * email went out). A failure after this point is `post_commit_error`.
    */
@@ -82,7 +87,7 @@ function emptyContext(requestId?: string): RequestContext {
   return {
     requestId,
     actor: undefined,
-    audit: { eventId: undefined, committed: false, recorded: false },
+    audit: { eventId: undefined, subjectUserId: undefined, committed: false, recorded: false },
     pageRefusal: undefined,
   };
 }
@@ -162,6 +167,15 @@ export function noteActor(
  */
 export function noteAuditEventId(eventId: string): void {
   currentRequestContext().audit.eventId = eventId;
+}
+
+/**
+ * Records the user id a by-username route acted on, for its audit row's
+ * subject -- the id route gets it from its URL. Only once the person has one:
+ * a share with someone who has no user row records no subject.
+ */
+export function noteAuditSubjectUser(userId: string): void {
+  currentRequestContext().audit.subjectUserId = userId;
 }
 
 /**

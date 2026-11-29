@@ -41,7 +41,8 @@
  * FROM THE TOKEN ONLY (M13 S4, C1). Identity, name and role come from the
  * verified token and nothing else, for an employee and a development persona
  * alike; the initials and the avatar's accent are computed from the token's
- * name and id by the same functions every list uses (`lib/userDisplay.ts`),
+ * name and, for the accent, a persona's id or an employee's username (`sub`),
+ * by the same functions every list uses (`lib/userDisplay.ts`),
  * so the person in the rail looks exactly like the same person in a list.
  * Nothing is read per request -- not `Events_Users`, not People -- so the
  * session is a snapshot of who signed in and with what role, for its one-hour
@@ -127,7 +128,8 @@ export function createCurrentUserResolver(sources: CurrentUserSources): () => Pr
       title: "",
       role: session.role,
       initials: initialsFor(session.name),
-      accent: accentFor(session.uid),
+      // A persona by its fixture id, an employee by their username (S5, D3).
+      accent: accentFor(session.dev ? session.uid : session.sub),
     };
     noteActor(user, false);
     return user;

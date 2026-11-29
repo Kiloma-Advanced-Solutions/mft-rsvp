@@ -68,6 +68,8 @@ export const API_ROUTE_PATTERNS = [
   "/api/events/[id]",
   "/api/events/[id]/cancel",
   "/api/events/[id]/invitations/[userId]",
+  "/api/events/[id]/invitations/by-username",
+  "/api/events/[id]/people",
   "/api/events/[id]/publish",
   "/api/events/[id]/registrations",
   "/api/events/[id]/registrations/[registrationId]/approve",
@@ -75,6 +77,7 @@ export const API_ROUTE_PATTERNS = [
   "/api/events/[id]/registrations/[registrationId]/remove",
   "/api/events/[id]/registrations/[registrationId]/restore",
   "/api/events/[id]/share-emails/[userId]",
+  "/api/events/[id]/share-emails/by-username",
   "/api/session",
   "/api/user",
 ] as const;
@@ -298,6 +301,11 @@ async function auditRequest(
         subject = { type, id };
         break;
       }
+    }
+    // A route that names its person by username notes their id instead (S5).
+    if (subject === null) {
+      const noted = idParam(context.audit.subjectUserId);
+      if (noted !== null) subject = { type: "user", id: noted };
     }
 
     let route = UNMATCHED_ROUTE;

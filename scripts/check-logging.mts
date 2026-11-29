@@ -18,7 +18,7 @@
  *   6. the instrumentation hooks -- `app.started` and `next.request_error`;
  *   7-10. the audit records and the D15 writer (S3);
  *   11. the audit step of the API boundary (S4) -- the approved operation on
- *      each of the 14 audited handlers and none on the session routes, outcome
+ *      each of the 16 audited handlers and none on the session routes, outcome
  *      and reason mapping, ids, actor and metadata, one row per request under
  *      concurrency, no audit call near a transaction, and responses unchanged
  *      however the audit write fails;
@@ -1854,6 +1854,9 @@ const API_AUDIT_MATRIX: Record<string, string> = {
   "POST /api/events/[id]/invitations/[userId]": "invitation.add",
   "DELETE /api/events/[id]/invitations/[userId]": "invitation.revoke",
   "POST /api/events/[id]/share-emails/[userId]": "share.email",
+  // M13 S5: an employee named by username; the same operations as by id.
+  "POST /api/events/[id]/invitations/by-username": "invitation.add",
+  "POST /api/events/[id]/share-emails/by-username": "share.email",
 };
 
 const routeSources = (readdirSync(new URL("../app/api", import.meta.url), { recursive: true }) as string[])
@@ -1884,7 +1887,7 @@ const routeSources = (readdirSync(new URL("../app/api", import.meta.url), { recu
   }
   const audited = Object.fromEntries(Object.entries(found).filter(([, op]) => op !== null));
   add(
-    "s4: the 14 audited handlers declare exactly the approved operations",
+    "s4: the 16 audited handlers declare exactly the approved operations",
     JSON.stringify(Object.entries(audited).sort()) === JSON.stringify(Object.entries(API_AUDIT_MATRIX).sort()),
     JSON.stringify(audited),
   );
@@ -1897,7 +1900,8 @@ const routeSources = (readdirSync(new URL("../app/api", import.meta.url), { recu
     "s4: GET /api/user (organizational sign-in, M13-D7) is wrapped and not audited",
     "GET /api/user" in found && found["GET /api/user"] === null,
   );
-  add("s4: seventeen wrapped handlers in all", Object.keys(found).length === 17, String(Object.keys(found).length));
+  // Seventeen, plus M13 S5's search (unaudited, D1) and its two by-username routes.
+  add("s4: twenty wrapped handlers in all", Object.keys(found).length === 20, String(Object.keys(found).length));
   add(
     "s4: no handler is exported in a form the scan above would miss",
     routeSources.every(({ source }) => !/export\s+(async\s+)?function\s+(GET|POST|PATCH|PUT|DELETE|HEAD|OPTIONS)\b|export\s*\{|export\s+const\s+(HEAD|OPTIONS)\b/.test(source)),
@@ -1968,14 +1972,19 @@ const routeSources = (readdirSync(new URL("../app/api", import.meta.url), { recu
     "db.registrations.approve",
     "db.registrations.restore",
     "sendEventShareEmail",
+    // M13 S5: the by-username invitation runs the locked write inside its factory.
+    "inviteEmployee",
   ]);
   const misplaced: string[] = [];
   let notes = 0;
-  for (const { pattern, source } of routeSources) {
+  // Both share routes send through `shareEvent` in `lib/shareEmail.ts` (M13 S5),
+  // so its note is checked by the same rule.
+  const shareHelper = { pattern: "lib/shareEmail.ts", source: readFileSync(new URL("../lib/shareEmail.ts", import.meta.url), "utf8") };
+  for (const { pattern, source } of [...routeSources, shareHelper]) {
     if (pattern === "/api/session") continue;
     for (const match of source.matchAll(/noteCommitted\(\);/g)) {
       notes += 1;
-      const calls = [...source.slice(0, match.index).matchAll(/await (db\.[A-Za-z.]+|sendEventShareEmail)\(/g)];
+      const calls = [...source.slice(0, match.index).matchAll(/await (db\.[A-Za-z.]+|sendEventShareEmail|inviteEmployee)\(/g)];
       const nearest = calls.at(-1)?.[1];
       const next = source.slice(match.index + match[0].length);
       if (nearest === undefined || !WRITES.has(nearest)) misplaced.push(`${pattern}: after ${nearest}`);
@@ -1984,7 +1993,7 @@ const routeSources = (readdirSync(new URL("../app/api", import.meta.url), { recu
   }
   add(
     "s4: every commit note follows its write and is followed by the success return",
-    notes === 14 && misplaced.length === 0,
+    notes === 15 && misplaced.length === 0,
     `${notes} notes; ${misplaced.join("; ")}`,
   );
 }

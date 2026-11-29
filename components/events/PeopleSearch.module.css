@@ -1,0 +1,129 @@
+/* One result row: the extra-small avatar and the checkbox's own padding. */
+.search {
+  --result-row: calc(var(--avatar-size-xs) + 2 * var(--space-1));
+}
+
+/* The search stays in view while the dialog's own body scrolls under it. */
+.field {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-bottom: var(--space-3);
+  background: var(--color-surface);
+}
+
+/*
+  The ticked people. Always present and empty -- no height -- until someone is
+  ticked; `useHeightTransition` slides it open, and slides it as it grows and
+  shrinks, clipped only while it moves. The space under it is its own padding,
+  so it slides with it.
+*/
+.selectedArea {
+  transition: height var(--transition-base);
+}
+
+.selectedArea[data-resizing] {
+  overflow: hidden;
+}
+
+.selectedGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-bottom: var(--space-4);
+}
+
+/*
+  About three rows, then it scrolls inside itself -- a half row more than
+  three shows there is more. The inline padding, taken back by the margin,
+  keeps a focused checkbox's ring inside the scroll box rather than cut off;
+  the bottom padding holds a row while it rises into place (`.enter`), so its
+  first frames never overflow the box and flash a scrollbar.
+*/
+.selectedScroller {
+  max-height: calc(3.5 * var(--result-row) + 4 * var(--space-1));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-inline: calc(-1 * var(--space-1));
+  padding-inline: var(--space-1);
+  padding-bottom: var(--space-1);
+}
+
+.heading {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-muted);
+}
+
+/* One person per row, so the list reads top to bottom. */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/*
+  The results and the note under them, in a box at least five rows high, so
+  the dialog and its buttons stay put while the answers change under the
+  host's typing (S5 follow-up). Five is the most a search returns. When a long
+  name or a two-line note needs more, the component raises the floor -- the
+  height slides, as the ticked people's does -- and never lowers it while the
+  dialog is open. The bottom padding, as in `.selectedScroller`, is room for a
+  row rising into place, so it never overflows into the dialog's scrolling
+  body.
+*/
+.results {
+  min-height: calc(5 * var(--result-row) + 5 * var(--space-1));
+  padding-bottom: var(--space-1);
+  transition: height var(--transition-base);
+}
+
+.results[data-resizing] {
+  overflow: hidden;
+}
+
+/* The last answer, while a slow one is on its way: dimmed, not removed. */
+.resultsContent {
+  transition: opacity var(--transition-fast);
+}
+
+.resultsContent[data-stale] {
+  opacity: 0.55;
+}
+
+/* The note's own space, only when there is a list above it: the live region
+   around it is always there, empty, and takes none. */
+.resultsContent .list + * > .note {
+  margin-top: var(--space-2);
+}
+
+/* A flex box, not inline: on a text line the avatar would sit on the
+   baseline and make each row a pixel taller than `--result-row`. */
+.person {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.note {
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  color: var(--color-text-subtle);
+}
+
+/*
+  A person or a note arriving: the menu's short fade-and-rise (`drop` in
+  `Menu.module.css`), upward like the dialog's own `pop`. It plays when the
+  element mounts, so a row that stays from one answer to the next does not
+  play it again. Instant under reduced motion (the global rule).
+*/
+.enter {
+  animation: enter var(--transition-fast);
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
