@@ -32,8 +32,11 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
-# ...except the template, which carries variable names and placeholders only.
+# ...except the templates, which carry variable names and placeholders only:
+# the development one, and the production one copied to `.env.local` on the
+# deployment host (docs/deployment.md). Never add a file holding real values.
 !.env.example
+!.env.deployment.example
 
 # vercel
 .vercel

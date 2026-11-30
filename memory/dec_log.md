@@ -3854,3 +3854,128 @@ and deployment checks rather than S6 work: real IIS forwarding exactly
 invite and share succeeding under the prefix; building and starting with the
 same value in the organization (S7's checklist); every check listed under S5.
 The S5 and S6 DEV test events stay until a cleanup is approved separately.
+
+## 2026-11-30 — M13 S7: the deployment runbook, the production environment file and one verification matrix (M13-D6, D10, D13, D16)
+
+Context: S7 is the documentation slice of M13 — the architecture and
+environment documentation and the deployment checklist. The owner approved
+its plan with seven decisions and two refinements (migration safety, rollback
+compatibility). Planning found the deployment knowledge in five places, two of
+them overlapping lists in `s_status.md`, with no order, owner or blocker
+classification, and the M13 paragraph of `TASKS.md` still saying "not yet
+implemented". No application code changes in S7.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S7-1 | **`docs/deployment.md` is the one deployment runbook**: A local preparation, B database pre-flight, C migration 0005, D application deployment, E post-deployment verification, a go-live gate, F rollback and troubleshooting. Each step names its purpose, prerequisites, owner, approvals, procedure, expected result, evidence and failure symptoms; everything the organization has to supply is a numbered field (ORG-1 to ORG-17), never a guess. | Deployment procedure is stable operational knowledge, not current state, and the Memory Bank has no home for it; `docs/` already holds the SQL Server contract. |
+| M13-D-S7-2 | **One verification matrix in `s_status.md`** (V1–V27) replaces both lists: status, why it is open, the evidence that closes it, where, who, the approval needed, and its class (Blocker, Pre-PR, Go-live gate, Open not blocking, Deferred). The runbook says how; only the matrix says whether. | Two lists of open checks had already started to say different things. |
+| M13-D-S7-3 | **`TASKS.md` M13**: the status paragraph corrected and pointed at the matrix and the runbook; the requirements and the "Done when" criteria unchanged, including running the checklist in the organization's environment. | The paragraph was out of date; the requirements are not S7's to change. |
+| M13-D-S7-4 | **Email delivery blocks nothing** — not S7, the PR, merge, deployment or go-live. The organization's mail service is reachable only inside its network. The board may go live with the mail settings empty; sharing by email then answers the existing 503 "not configured", unchanged. Delivery stays open (V21) until one message reaches a recipient the owner approves; reaching the 503 is never evidence of it. `AllowEmails` (M13-D13) stays a separate open question (V17). | The owner's decision; no code, flag or behaviour changes. |
+| M13-D-S7-5 | **The remaining locally achievable checks run in their own approved phase after S7 is committed and before the M13 PR** (V18–V20): a successful by-username invitation and the verifiable part of a by-username share under the prefix; a share to an employee with no mapping row, creating none; a production build driven by a test employee who manages an event. Each needs write limits, identities, roles and cleanup rules approved first. None ran in S7. | The owner's decision; they need DEV writes S7 is not authorized to make. |
+| M13-D-S7-6 | **The production settings live in one `.env.local` in the application directory, created from the committed template `.env.deployment.example`**, which pre-fills only `NODE_ENV=production` and `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events`. `.gitignore` gains one exception for the template; every other `.env*` file stays ignored. `.env.example` stays authoritative for what each variable means. | `.env.local` is the only file both Next.js and the database scripts read (below). `NODE_ENV=production` in it makes `db:seed` and `db:reset` refuse against that database. The name keeps the production template distinct from the development one. |
+| M13-D-S7-7 | **S7 is documentation and deployment preparation only**: no application code, scripts, automation, PM2 or IIS configuration, dependency or schema change. | The owner's scope. |
+
+Verified on 2026-11-30, in a throwaway copy of the repository at `4f1fa94`
+with dummy values only and no database (nothing in the organization):
+- Next 16.3.1 loads, in order, the process environment, `.env.production.local`,
+  `.env.local`, `.env.production`, `.env` (its documentation, and a build in
+  which `.env.production.local` won over `.env.local`).
+- A build with the base path only in `.env.local` produced `basePath:
+  "/MFT_Events"`, printed no warning for `NODE_ENV` in the file, and left the
+  secret and connection string out of the output.
+- Started with the file present, the server ran and served
+  `/MFT_Events/unauthorized`. With the file removed, or the variable set empty
+  or to another path in the shell, it logged `config.base_path_mismatch` and
+  exited 1. So the S6 guard also catches a PM2 or shell value overriding the
+  file.
+- `npm run db:check` and `migrate --status` read `.env.local` and nothing
+  else; `db:reset` refused because the file set `NODE_ENV=production`.
+- Node's `--env-file` lets the process environment win and a later file
+  override an earlier one; the migration can take the migration login's
+  connection string from a second file this way.
+- **A `$` in a value is read differently**: Next.js expands it, in quotes too
+  (`Password=p$1` became `Password=p`); Node's `--env-file` does not, and
+  `\$` fixes one reader while breaking the other. Recorded as a rule — no `$`
+  in any value — in the runbook, the template and `.env.example`. Making both
+  readers agree would need a change to the scripts' loading. That change is
+  not made, and is left for a separate decision.
+
+Migration and rollback, as documented: 0005 runs in one transaction with its
+history row. It holds a schema-modification lock on `Events_Users` until it
+commits, so it runs in a window with the application stopped, after a backup.
+Once committed there is no down-migration: reversing it is a new reviewed
+migration or a DBA restore, which loses later data. Rolling back the
+application is a different operation. A build from before M13 must never run in
+the organization: it has no organizational sign-in, so anyone could pick any
+persona, and it assumes the display columns are filled. An M13 build before S6
+cannot serve under the prefix. **No rollback candidate is established**; until
+one is validated, recovery is roll-forward.
+
+Not verified: everything in the organization — IIS, PM2 on the host, the
+production database and People, migration 0005 on SQL Server 2008 R2, the mail
+service. The matrix lists each, unchanged in substance from S5 and S6, plus the
+rollback position (V16).
+
+Consequences: S7 is implemented and verified locally, not committed, awaiting
+the owner's acceptance. M13 is not complete, nothing is deployed, and the
+pre-PR DEV checks have not started.
+
+## 2026-11-30 — M13 S7 follow-up: one SQL login, one environment file, and the `$` limitation accepted (M13-D16)
+
+Context: reviewing the S7 report, the owner clarified the organization's
+setup: there is one SQL login, to be used both by the running application and
+for database migrations. The S7 entry above stands as written; this entry
+refines it and, where they differ, supersedes it. Documentation only — no
+application code, script, environment-loading, permission or database change.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S7-8 | **One SQL login, one populated `.env.local`, one `EVENTS_DB_CONNECTION_STRING`** for the application and every database script, migration 0005 included, run with the standard commands (`npm run db:check`, `npm run db:migrate -- --status`, `npm run db:migrate`). This replaces the S7 draft's separate migration login, its second environment file and the multi-file `node --env-file` migration command, which were never adopted. `docs/deployment.md` B2 lists what the one login needs (the application's Events permissions and SELECT only on People; the runner's `SELECT` and `INSERT` on `Events_SchemaMigrations`; migration 0005's `ALTER` on `Events_Users`, `CREATE TABLE` and `ALTER` on schema `dbo`) and what it must not have (any write on People, `UPDATE` or `DELETE` on the audit log, `sysadmin`, `db_owner`, `db_ddladmin`). That the existing login has them is not assumed: V8, an open organizational check. Under this configuration `db:check`'s "CREATE TABLE permission" must be OK (S7 had said it should fail for a runtime login), and its "People permissions" must read "SELECT only". | The owner's operational decision; it matches the organization's existing setup and keeps deployment simple. **The security trade-off remains**: if the migration permissions stay granted, the running board holds schema-change rights it never uses. The DBA and owner may grant them for the migration window only; separate logins are a deferred improvement (V29), not a requirement. |
+| M13-D-S7-9 | **The `$` inconsistency stays a documented limitation.** Next.js expands `$` in environment values and the database scripts do not, so a passing `db:check` or migration does not prove the application received the same connection string. The rule — no `$` in any value, checked by the operator in the populated file — is stated in `.env.example`, `.env.deployment.example`, `docs/deployment.md` and `s_status.md`. Consistent loading is a deferred improvement (V28), not part of M13. It is not an unconditional deployment blocker: it blocks only a value that cannot be supplied without `$`, which must not be used until the limitation is addressed. | The owner's decision. A fix changes how the scripts load the file, which is code and outside M13. |
+
+Also: the explanation of `EVENTS_IIS_DOMAIN` was checked against
+`lib/auth/config.ts` and `lib/auth/identity.ts` and made explicit — the
+value is the domain alone, without the backslash (a fictional `EXAMPLE` for
+`EXAMPLE\jdoe`), compared without regard to case; empty means IIS forwards a
+bare username; a value with a backslash is refused as `domain_invalid`; an
+email-style identity is never accepted.
+
+The verification matrix gains V28 and V29 (both Deferred); V8 and V11 are
+reworded for the one login and the operator's `$` check; no row was removed
+or closed. Every other S7 decision is unchanged: email blocks nothing and its
+delivery stays open (V21), `AllowEmails` stays separately open (V17), V18–V20
+are still a separate pre-PR phase, the migration-safety and rollback
+requirements stand, and M13 is not complete.
+
+## 2026-11-30 — M13 S7 accepted and committed locally
+
+Context: the owner reviewed S7 and its follow-up (one SQL login, one
+environment file, the `$` limitation) and accepted them, subject to one
+correction, then authorized one local commit. The entries above stand as
+written.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S7-10 | **The `$` check in `docs/deployment.md` ("Populating it", step 6) is a guarded `awk` one-liner, not `grep`.** It refuses a missing, unreadable or non-regular `.env.local` (`ERROR`, exit 2) rather than passing it; skips blank lines and comments, indented ones included; counts every other line; and prints only `OK: <n> setting lines, none contains $` (exit 0) or `FAIL: <k> of <n> setting lines contain $ (values not shown)` (exit 1) — never a line or a value. A `$` quoted, single-quoted or escaped as `\$` fails, as does one after an inline `#`. The S7 follow-up's `grep -n '^[^#].*\$' .env.local` is withdrawn: it printed matching lines — values and secrets — to the terminal, and did not skip indented comments. | The owner's correction. Documentation only: no validation script, dependency or environment-loading change; consistent loading stays deferred (V28). |
+| M13-D-S7-11 | **S7 accepted and committed** as one local commit on top of `4f1fa94`, titled "docs(auth): document M13 S7 deployment runbook and environment template": the runbook, the production template, the `.gitignore` exception for it, the verification matrix and the Memory Bank, `TASKS.md`, `README.md` and `.env.example` updates. All S7 decisions above are approved as recorded, including M13-D-S7-8 (one SQL login, its trade-off; separate logins deferred, V29) and M13-D-S7-9 (the `$` limitation, deferred, V28). | The owner's acceptance. |
+
+The check was tested on 2026-11-30 with dummy files only, never the real
+`.env.local`, identically under macOS `sh`, `bash` and `zsh` with BSD `awk`.
+Results:
+- **OK:** values without `$`; comments and indented comments containing `$`;
+  blank lines; CRLF line endings; an unchanged copy of the template
+  (13 setting lines); an empty file (0 setting lines, which other steps
+  catch).
+- **FAIL:** a `$` plain, double-quoted, single-quoted, escaped as `\$`, after
+  an inline comment, on an indented setting line, on a CRLF line, or on a last
+  line with no newline.
+- **ERROR:** a missing file, an unreadable file and a directory.
+
+No output contained a value. The deployment host's shell is still ORG-1.
+
+Consequences: all eight local slices of M13 (S0–S7) are complete and
+committed locally. **M13 itself is not complete**: the pre-PR DEV integration
+checks (V18–V20) have not started and need their own approval, and running
+the deployment checklist in the organization's environment — every Blocker
+row of the matrix — is still open. Nothing is pushed, there is no PR, and
+nothing is deployed.

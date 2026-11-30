@@ -592,12 +592,16 @@ production; M13 does not read it.
 - the organization's deployment checklist has been run, in the organization's
   environment.
 
-**Planned, approved, not yet implemented.** The decisions — the database
-shape, the session token, the trusted-identity check, the hosting path and the
-two search purposes — are in the M13 decision register in
-[memory/dec_log.md](memory/dec_log.md) (2026-11-22). The slice plan, its
-verification and approval boundaries, and the deployment checklist are in
-[memory/s_status.md](memory/s_status.md).
+**Status: implemented in local slices; not complete.** The decisions — the
+database shape, the session token, the trusted-identity check, the hosting
+path and the two search purposes — are in the M13 decision register in
+[memory/dec_log.md](memory/dec_log.md) (2026-11-22), with each slice's own
+entry after it. The slice plan, its approval boundaries and the verification
+matrix — what has and has not been verified, and where — are in
+[memory/s_status.md](memory/s_status.md). The deployment checklist is
+[docs/deployment.md](docs/deployment.md). The criteria above are unchanged:
+M13 is complete only when they are all met, including running that checklist
+in the organization's environment.
 
 ---
 

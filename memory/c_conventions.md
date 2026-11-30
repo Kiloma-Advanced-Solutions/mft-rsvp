@@ -19,6 +19,7 @@ this file.
 | UI language, direction and bidi — Hebrew copy, RTL, logical properties, `dir="auto"` | [a_system.md](a_system.md) "Language and direction" · words in [lib/labels.ts](../lib/labels.ts) · dates in [lib/date.ts](../lib/date.ts) |
 | Logging and auditing — where application log lines and audit rows come from, what they may contain, and the checks that hold them | [CLAUDE.md](../CLAUDE.md) · how it fits together in [a_system.md](a_system.md) "Audit log" and "Application log" · fields in [lib/log.ts](../lib/log.ts) and [lib/audit.ts](../lib/audit.ts) |
 | Email templates and sending — the styling exception, Outlook 2016 markup, transport and sender | [CLAUDE.md](../CLAUDE.md) for the exception · the headers of [emails/BaseEmail/BaseEmail.tsx](../emails/BaseEmail/BaseEmail.tsx), [emails/BaseEmail/BaseEmailStyles.ts](../emails/BaseEmail/BaseEmailStyles.ts) and [lib/services/emailService.ts](../lib/services/emailService.ts) · shape in [a_system.md](a_system.md) "Email" |
+| Deploying in the organization — procedure, environment file, migration and rollback | [docs/deployment.md](../docs/deployment.md) · variable meanings in [.env.example](../.env.example) · status in [s_status.md](s_status.md) |
 | Verification commands | the scripts in [package.json](../package.json), in the order [CLAUDE.md](../CLAUDE.md) requires |
 | Definition of done | [TASKS.md](../TASKS.md) §7 |
 | Milestone requirements | [TASKS.md](../TASKS.md) §5 |

@@ -45,8 +45,10 @@ wins. **Supporting** means: useful background, safe to skip.
 
 | Source | Answers | Standing |
 | --- | --- | --- |
-| [README.md](../README.md) | What the project is, how to install and run it, the directory map, why there is no auth, and "The database": setup from a fresh checkout, the read-only checks, reset, and the shared-database safeguards | Supporting — a good first read for a human, superseded by `TASKS.md` on requirements. **Authoritative** for the database workflow and its commands |
+| [README.md](../README.md) | What the project is, how to install and run it, the directory map, who is signed in, and "The database": setup from a fresh checkout, the read-only checks, reset, and the shared-database safeguards | Supporting — a good first read for a human, superseded by `TASKS.md` on requirements. **Authoritative** for the database workflow and its commands |
 | [.env.example](../.env.example) | Which environment variables exist, what each means, and where each may and may not be set | **Authoritative** for configuration |
+| [docs/deployment.md](../docs/deployment.md) | How to deploy in the organization: the information the organization supplies, the environment file, database pre-flight, migration 0005, build and start, post-deployment checks, the go-live gate, rollback and troubleshooting | **Authoritative** for deployment procedure; status lives in [s_status.md](s_status.md) |
+| [.env.deployment.example](../.env.deployment.example) | The production environment template, copied to `.env.local` on the deployment host | Starting point; `.env.example` stays authoritative for what each variable means |
 | [.claude/launch.json](../.claude/launch.json) | How the dev server is launched — the `events-board` config on port 3000 | **Authoritative** for the dev server |
 | [.claude/settings.json](../.claude/settings.json) | Which commands are pre-approved for Claude Code in this repository | **Authoritative** for Claude configuration |
 | [package.json](../package.json) | The scripts — verification, the SQL checks, the database CLIs and the email preview — and the dependency set | **Authoritative** |

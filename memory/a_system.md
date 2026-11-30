@@ -421,7 +421,22 @@ Windows usernames match `People.UserName`, the production People name with a
 SELECT-only grant, and one secret shared by every PM2 instance are
 **deployment prerequisites**: none of them has been tested against a real IIS
 deployment. The local production-build tests simulate the header; they prove
-the application's logic, not the infrastructure.
+the application's logic, not the infrastructure. So does Next.js being
+reachable only through IIS: a server reachable directly would accept any
+identity in a header. How each is checked in the organization is
+[docs/deployment.md](../docs/deployment.md); whether it has been, the
+verification matrix in [s_status.md](s_status.md).
+
+**Deployment shape** (as the owner described it; none of it is configured in this
+repository). IIS, with Windows authentication, serves `/MFT_Events` and
+forwards to Next.js (`next start`) run by PM2; the application reads its
+settings from one `.env.local` in its directory, at build and at start
+([docs/deployment.md](../docs/deployment.md) "The environment file"), and the
+database scripts read the same file. The Events tables and People are in
+different databases on the same SQL Server instance in production, and in one
+database on DEV. One SQL login, in `EVENTS_DB_CONNECTION_STRING`, serves the
+application and the migrations alike (M13-D-S7-8); its required permissions
+are docs/deployment.md B2, and People stays SELECT-only to it.
 
 **Serving under a base path** (M13 S6, M13-D10 and its S6 correction in
 [dec_log.md](dec_log.md)). In the organization the board is
@@ -1888,6 +1903,7 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | Inviting a person and revoking an invitation | [app/api/events/\[id\]/invitations/\[userId\]/route.ts](../app/api/events/[id]/invitations/[userId]/route.ts) · writes in [lib/data/events.ts](../lib/data/events.ts) |
 | An event's share link, and its origin | [lib/shareLinks.ts](../lib/shareLinks.ts) — server only |
 | The base path the board is served under, and adding it to a URL | [lib/basePath.ts](../lib/basePath.ts) (the setting, `withBasePath`, the cookie path; client-safe); the start-up check in [lib/basePathGuard.ts](../lib/basePathGuard.ts) |
+| Deploying in the organization: the steps, owners, checks, rollback and troubleshooting | [docs/deployment.md](../docs/deployment.md); the production values template [.env.deployment.example](../.env.deployment.example); what has been verified: the matrix in [s_status.md](s_status.md) |
 | Emailing a person an event's link | [app/api/events/\[id\]/share-emails/\[userId\]/route.ts](../app/api/events/[id]/share-emails/[userId]/route.ts) |
 | Email content, rendering and delivery | [lib/emails/](../lib/emails/) · [lib/services/](../lib/services/) — the latter server only |
 | Email templates, their Outlook constraints and the email palette | [emails/](../emails/) — the headers of [BaseEmail.tsx](../emails/BaseEmail/BaseEmail.tsx) and [BaseEmailStyles.ts](../emails/BaseEmail/BaseEmailStyles.ts) |

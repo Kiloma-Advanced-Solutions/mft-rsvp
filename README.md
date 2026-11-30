@@ -126,6 +126,12 @@ Organizational sign-in is tested on a local production build bound to
 `127.0.0.1`, with the IIS identity simulated in a request header; that proves
 the application's logic, not that IIS is set up correctly.
 
+**Deploying in the organization** — the environment file
+([.env.deployment.example](.env.deployment.example), copied to `.env.local`
+on the host), the database pre-flight, migration 0005, building and starting
+with the base path, the checks after deployment, rollback and troubleshooting —
+is [docs/deployment.md](docs/deployment.md).
+
 ## The database
 
 Data lives in SQL Server and survives a dev-server restart. `lib/db.ts` is the

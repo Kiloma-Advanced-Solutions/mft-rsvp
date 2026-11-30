@@ -172,20 +172,12 @@ database call is two round trips.
 - **Retention differs.** Audit rows are kept indefinitely; how long log lines
   are kept is PM2's log configuration.
 
-**PM2 -- unverified, to be checked with operations before deploying to
-production.** The repository contains no PM2 configuration and M12 changes
-none. To confirm:
-
-- the app name, and fork or cluster mode;
-- the log file paths, and who can read them;
-- whether `pm2-logrotate` is installed, with its size, retention and
-  compression settings;
-- whether PM2 adds a timestamp or prefix to each line, which affects reading
-  the JSON lines with `jq`;
-- the stop signal and `kill_timeout`: **at least 1.6 s** so a pending audit
-  write can use its 1,500 ms deadline; 10 s is better. A process killed
-  before that loses the write. A graceful stop letting an in-flight write
-  finish was not verified (see [dec_log.md](dec_log.md), 2026-11-17).
+**PM2 in production** is configured by operations; the repository contains
+none. What has to be settled with them -- the app name and mode, log paths
+and readers, rotation, line prefixes, the stop signal and a `kill_timeout`
+of at least 1.6 s for the audit write's 1,500 ms deadline -- is in
+[docs/deployment.md](../docs/deployment.md) (ORG-4, D2), and its status in
+the verification matrix in [s_status.md](s_status.md).
 
 ## Sharing and email
 
@@ -248,7 +240,8 @@ What to expect while working:
   IIS in front anyone who can reach the server could claim any identity in a
   header — and send the identity as `Authorization: Bearer <username>`. Stop
   that server afterwards. It shows the application's logic works; it says
-  nothing about IIS.
+  nothing about IIS. Deploying in the organization is a different procedure:
+  [docs/deployment.md](../docs/deployment.md).
 - **The base path (M13 S6).** Locally `NEXT_PUBLIC_EVENTS_BASE_PATH` stays
   unset and the board is served from the root; do not add it to `.env.local`.
   To check the board under `/MFT_Events`, set it for one process only, at

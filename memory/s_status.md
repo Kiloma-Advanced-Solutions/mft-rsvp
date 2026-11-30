@@ -5,10 +5,24 @@ progresses — it is current state, not a changelog.
 
 ## Active milestone
 
-**M13, organizational users and sign-in — S0–S6 done and committed locally;
-S7 not started; M13 is not complete. Nothing is pushed and there is no PR
-yet.** The S5 and S6 implementations are accepted; their integration and
-deployment checks (below) are still open.
+**M13, organizational users and sign-in — all eight local slices (S0–S7)
+done, accepted and committed locally. M13 is not complete. Nothing is
+pushed, there is no PR, and nothing is deployed.** Six states are kept apart:
+1. **S7 documentation:** accepted and committed locally on 2026-11-30,
+   including the refinements for one SQL login and one environment file.
+2. **The eight local slices (S0–S7):** complete and committed locally.
+3. **The pre-PR DEV integration checks** (V18–V20 in the matrix below): not
+   started; they run only under their own approval, after S7 is committed and
+   before the M13 PR.
+4. **M13 as [TASKS.md](../TASKS.md) defines it:** not complete; its last
+   criterion is running the deployment checklist in the organization's
+   environment.
+5. **Deployment readiness:** not reached; every Blocker row in the matrix is
+   open.
+6. **Deployment and go-live:** not started.
+
+The S5, S6 and S7 work is accepted; the integration and deployment checks
+are the matrix below.
 On `yardenah/m13-organizational-auth`, created from `yardenah/events-board`
 at `d439a79`. S0 (`552d283`) is documentation only — the M13 requirements,
 the decision register and this plan. S1 (`c314a88`) is migration 0005, applied
@@ -31,7 +45,11 @@ follow-up"; 2026-11-29, "M13 S5 refinement"). S6 — serving the board under a
 base path from `NEXT_PUBLIC_EVENTS_BASE_PATH`, with the start-up guard — is
 the local commit on top of it titled "feat(auth): implement M13 S6
 application base path" ([dec_log.md](dec_log.md), 2026-11-29, "M13 S6" and
-"M13 S6 accepted"). How it all
+"M13 S6 accepted"). S7 — the deployment runbook, the production environment
+template and the verification matrix, documentation only — is the local
+commit on top of `4f1fa94` titled "docs(auth): document M13 S7 deployment
+runbook and environment template" ([dec_log.md](dec_log.md), 2026-11-30,
+"M13 S7", "M13 S7 follow-up" and "M13 S7 accepted"). How it all
 works: [a_system.md](a_system.md) "Sessions and sign-in". The requirements are
 in [TASKS.md](../TASKS.md) §5 M13, the approved decisions in the M13 register
 in [dec_log.md](dec_log.md) (2026-11-22). Under `next dev` the board runs on
@@ -50,43 +68,7 @@ before the next starts, and each started only on explicit approval:
 | S4 | Reading users: joined to People and the role table, only the users a page needs, no title for employees | Done (`fd00391`): the full chain with `check:auth` and `db:check`; the user read run read-only against DEV; an organizer and a member persona under `next dev`; a local production build on 127.0.0.1 with simulated IIS headers, the two People test accounts and one draft test event | The collation check below |
 | S5 | People search with `purpose=invite` and `purpose=share`, inviting and sharing by username, the pickers; follow-up: one-character prefix search, a results area of fixed height; refinement: result and selection motion, delayed loading feedback, usernames in request bodies | Done, committed locally (not pushed); accepted by you in the browser on 2026-11-29 (below): the full chain with `check:auth`, `check:logging` and `db:check`, and three deliberate-breakage passes; the search statement timed read-only on DEV; under `next dev` as an organizer persona, an employee who had never opened the board found, invited by username (one user row created, then reused), and the page and colours checked; that employee's first sign-in on a local production build on 127.0.0.1 with a simulated IIS header reusing the row; a share by username to an invited test employee through every check up to the unconfigured mail service; fixture isolation on a local production build | No email was delivered; the integration checks below |
 | S6 | Hosting: `basePath: "/MFT_Events"` from a build-time setting, the `fetchJson` prefix, absolute URLs from the configured application URL, the cookie path, share and email links with the prefix | Done, accepted by you and committed locally ([dec_log.md](dec_log.md), 2026-11-29, "M13 S6" and "M13 S6 accepted"): `NEXT_PUBLIC_EVENTS_BASE_PATH`, `lib/basePath.ts`, the start-up guard; the full chain with `check:auth` 414/414 and a 19-of-19 breakage pass; root and prefixed production builds on 127.0.0.1 with simulated IIS headers (sign-in, refusals, loop guard, cookies, assets, isolation, logs, audit); the guard against real starts; a browser click-through under the prefix on `next dev` with fixture personas and the S6 test event; your own browser acceptance, including no persona picker or persona API on the prefixed production build | Real IIS forwarding exactly `/MFT_Events`; build and start with the same value (S7 checklist) |
-| S7 | Architecture and environment documentation; the deployment checklist | — | Running the checklist |
-
-Checks only the organization's environment can answer. None of them blocks
-local work; all of them come before production:
-
-- IIS **replaces** the `Authorization` header with the authenticated identity
-  rather than passing on a value the browser sent, on POST requests too: a
-  request through IIS carrying someone else's name must still act as the
-  signed-in person.
-- The production People name, a `SELECT`-only grant on it for the
-  application's login, and whether the People and Events databases share a
-  collation (a mismatch breaks the joins between them; since S4 every user
-  read joins People by username, and a mismatch would also keep those joins
-  from using People's username index).
-- Migration 0005 on SQL Server 2008 R2: its precondition passes on the
-  production database, the driver, TLS and TDS connection works, and the
-  permissions application has `INSERT` and `UPDATE` on `Events_UserRoles`.
-  Applying it on Azure SQL DEV proves none of these.
-- The production domain prefix and username pattern, and that the username
-  IIS sends is the person's `People.UserName` (compared without regard to
-  case) — S3's local tests simulate the header and cannot show this.
-- `X-Request-Id` still reaches the browser through IIS; one session secret
-  shared by every PM2 instance; `NODE_ENV=production`;
-  `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events` set for the build **and** for
-  `next start` (a mismatch stops the server with `config.base_path_mismatch`,
-  M13 S6).
-- That IIS forwards exactly `/MFT_Events` — the case included, since Next's
-  prefix is case-sensitive and `/mft_events` is a 404 — and leaves the
-  board's relative `Location` headers alone (M13 S6; recorded as verified by
-  you in the organization's environment, never tested against this
-  application).
-- End to end: a real sign-in, expiry and reload after an hour, a role granted
-  and revoked by the permissions application, a deactivated employee refused
-  at the next session, an invitation to someone who has never opened the
-  board.
-- What `AllowEmails` means — a business question for People's owner, not a
-  technical check.
+| S7 | Architecture and environment documentation; the deployment checklist | Done, accepted by you and committed locally ([dec_log.md](dec_log.md), 2026-11-30, "M13 S7", "M13 S7 follow-up" and "M13 S7 accepted"): the runbook [docs/deployment.md](../docs/deployment.md), the production template [.env.deployment.example](../.env.deployment.example), this file's verification matrix; the environment-file behaviour checked in an isolated copy with dummy values; the full chain | Running the checklist (the matrix below) |
 
 **S5 manual acceptance (2026-11-29).** You reviewed S5 in the browser under
 `next dev` and accepted the overall search experience: the one-character
@@ -97,23 +79,65 @@ the invite-only test event: an employee who was not invited did not appear in
 the share search, and appeared once invited — sharing an invite-only event
 reaches only people who can already see it, while the invite search offers
 anyone who may be invited. That is the intended rule, not a bug. The
-acceptance covers what you tried in the browser; the items below stay open.
+acceptance covers what you tried in the browser.
 
-Open items after S5 — the implementation is done; these are integration and
-deployment checks, none resolved by S5:
+**S6 manual acceptance (2026-11-29).** You tested S6 under `next dev` with
+the base path and on a prefixed production build in your own browser, and
+accepted it; the production build showed no persona controls and
+`/MFT_Events/api/session` answered 404 ([dec_log.md](dec_log.md),
+2026-11-29, "M13 S6 accepted").
 
-- **Outstanding verification, in one place:** a delivered share email (no
-  mail service locally); a successful share by username to an eligible
-  employee with no user row (needs a public event); the production build
-  driven over HTTP by an employee who manages an event (none has a role or
-  hosts anything); real IIS — the identity header and what IIS logs, request
-  bodies included; production People's schema, collation, indexes and
-  search performance. Each is described below or in the checks above.
+### M13 verification matrix
 
-- **Three eligible People usernames** contain characters the board's username
-  pattern does not accept (two with Hebrew letters, one with a `#`; counted by
-  `npm run db:check`). They are refused as not eligible; the pattern was not
-  widened. A data question for People's owner (M13 S3, C4).
+The one record of what has and has not been verified for M13's integration
+and deployment. **How** each check is done is in
+[docs/deployment.md](../docs/deployment.md) (the step column); this table
+says only where each stands. Update a row when its evidence exists — never
+because related documentation or a local test exists.
+
+Classes: **Blocker** — must be closed with evidence before employees can
+reach the board (the go-live gate in docs/deployment.md); **Pre-PR** — the
+separately approved DEV integration phase after S7 is committed and before the
+M13 pull request (decision S7-5); **Go-live gate** — settled or explicitly
+accepted by you before go-live; **Open, not blocking** — open, but blocks
+neither deployment nor go-live; **Deferred** — outside M13 or accepted.
+"Org" is the organization's environment; nothing in this table has been run
+there.
+
+| # | Item | Status | Why it is open | Evidence that closes it | Where (step) | Who | Approval or dependency | Class |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| V1 | IIS **replaces** a browser-sent `Authorization` header, POST included | Open | Only simulated locally (S2–S6); never exercised through IIS | A request through IIS naming someone else acts as the signed-in person | Org (E2) | Tester, Ops | Deployment done | Blocker |
+| V2 | Next.js reachable only through IIS | Open | Depends on the host and network (ORG-5) | A direct request from another machine gets no connection | Org (E1) | Ops | — | Blocker |
+| V3 | IIS forwards exactly `/MFT_Events`, case included, without stripping it | Open | You verified IIS preserves the prefix in the organization; never tested with this application. Next's prefix is case-sensitive | The board works through IIS; other casings recorded | Org (D3, E3) | Ops, tester | — | Blocker |
+| V4 | Relative `Location` headers reach the browser unchanged | Open | Same; a change would break sign-in | Sign-in redirects through IIS land back on the page | Org (E3) | Tester | — | Blocker |
+| V5 | The identity IIS sends: `DOMAIN\username` or bare, the `EVENTS_IIS_DOMAIN` value, and that the username is the person's `People.UserName` (compared without regard to case) | Open | S3's tests simulate the header | A real employee signs in under their People name | Org (A3, E3) | Ops, tester | — | Blocker |
+| V6 | What IIS and any proxy log: query strings, request bodies (the search text and by-username usernames travel in bodies), cookies, `Authorization` | Open | Outside the application; nothing here can promise a body is never logged | Ops's description of the logged fields; your written acceptance of anything sensitive | Org (E5) | Ops, you | — | Blocker |
+| V7 | Production SQL Server 2008 R2 target: version, driver, TLS and TDS connection | Open | Only Azure SQL DEV so far | `db:check` against the production target | Org (B1) | DBA | Your approval to connect | Blocker |
+| V8 | Grants of the board's **one SQL login** (M13-D-S7-8): SELECT only on People; the application's Events permissions; the runner's and migration 0005's permissions (B2); no `sysadmin`, `db_owner` or `db_ddladmin`. Separately, `INSERT` and `UPDATE` on `Events_UserRoles` for the permissions application's login | Open | The organization's existing login is not known to hold every B2 permission (ORG-11). The DEV login is `db_owner` and can write People (M13-D16), so DEV says nothing about production; the application never writes People, and `check:tsql` refuses a write through the interpolated People name | The DBA's record of the login's effective permissions against B2; `db:check` "People permissions" = SELECT only and "CREATE TABLE permission" OK, with `db_owner` and `db_ddladmin` false or explicitly accepted by you; E4 exercising the actions | Org (B2) | DBA | Your approval for any grant or revocation | Blocker |
+| V9 | Production People name, and People's `UserName` collation equal to the Events database's | Open | A mismatch breaks every user read since S4 | `db:check` People lines, collations equal | Org (B3) | DBA | Your approval to connect | Blocker |
+| V10 | Migration 0005 on production: 0005 the only pending migration, precondition, backup, apply, catalog check | Open; applied and verified on DEV only (2026-11-23) | Never run on SQL Server 2008 R2; the precondition's refusal path never exercised | `--status`, a backup id, exit 0, the catalog checks | Org (B3, B4, C1, C2) | DBA | Your approval for each of the backup and the run; window agreed | Blocker |
+| V11 | One environment file for build, start and the database scripts; nothing in PM2; the same base path at build and start; no `$` in values, checked by the operator in the populated file | Verified locally with dummy values (2026-11-30, S7); open on the host | PM2, the host's OS and Windows line endings untested; the `$` rule is a documented limitation (V28) that only the real values can satisfy | D1 manifest shows `/MFT_Events`; each process logs `app.started` and no `config.base_path_mismatch`; the operator's check that no value contains `$` | Org (D1, D2) | Ops | — | Blocker |
+| V12 | One session secret for every PM2 process; `NODE_ENV=production`; `kill_timeout` of at least 1.6 s; log paths and rotation | Open | The repository has no PM2 configuration | Ops's PM2 settings; sign-in survives requests served by different processes | Org (D2) | Ops | — | Blocker (secret, `NODE_ENV`); the rest go-live gate |
+| V13 | Personas and fixtures absent from a production build | Verified locally: S2, S5 and S6 production builds, and your own check on 2026-11-29 | Not yet seen in the organization | No switcher; `/MFT_Events/api/session` answers 404 | Org (E3) | Tester | — | Blocker |
+| V14 | End to end in the organization: real sign-in, reload after the hour, a role granted and revoked by the permissions application, an inactive employee refused, an invitation to someone who never opened the board | Open | Needs the deployed board and real identities | E4 recorded | Org (E3, E4) | Testers, permissions team | Your approval for each role and test event | Go-live gate |
+| V15 | `X-Request-Id` through IIS; audit row and log line correlated | Open | Through IIS untested; correlation verified locally (M12) | E4 recorded | Org (E4) | Tester, Ops | — | Go-live gate |
+| V16 | Rollback position | Open: **no rollback candidate established** | The first deployment has no earlier compatible build; builds before M13 must never run in production | A validated candidate (A4), or "none — roll forward" recorded | Local + Org (A4) | Dev, you | — | Go-live gate |
+| V17 | `AllowEmails` — what it means | Open | A business question for People's owner (M13-D13); the board does not read it | A written answer, or your decision to carry it forward | — | People's owner, you | — | Go-live gate |
+| V18 | A successful invitation by username, and the locally verifiable part of a share by username, under `/MFT_Events` | Open | In S6 these routes were exercised only by a member's refusal; a success needs an employee outside the approved test data | The invitation recorded; the share passing every check up to the mail step | DEV (A5.1) | Dev | A separate approval with write limits, identities, roles and cleanup | Pre-PR |
+| V19 | A share to an eligible employee with no `Events_Users` row, creating no row | Open | Needs a public event (on an invite-only one, seeing it requires an invitation, which creates the row) | Share passes to the mail step; row count unchanged | DEV (A5.2) | Dev | Same | Pre-PR |
+| V20 | The production build driven over HTTP by an organizational test employee who manages an event | Open | No employee has a role or hosts anything; granting one was out of scope. The search ran in-process against DEV instead | The id and by-username routes and the search answered on a production build | DEV (A5.3) | Dev | Same; includes a role or hosted event for a test account | Pre-PR |
+| V21 | A delivered share email | Open | No mail service locally, and it is reachable only inside the organization's network. A share by username to an invited test employee passed every check live (recipient resolved, able to see the event, link built, email rendered) and stopped at 503 `email_not_configured`, writing only its audit row — not evidence of delivery | One message received by a recipient you approve, with its audit row and `mail.*` log lines | Org (E6) | Tester, mail service owner | Your approval of the recipient | Open, not blocking: not a blocker for S7, the PR, merge, deployment or go-live (decision S7-4); required before claiming the email integration works |
+| V22 | Production People size, and the search's performance on it | Open | The search reads all of People by name; DEV numbers are below | A timing on production | Org (B3, E4) | Tester, DBA | — | Open, not blocking |
+| V23 | Whether production holds the five fixture rows | Open | Unknown; if it does, they are shown where they already appear, but nothing new can be started with them outside `next dev` (S5, D2) | Recorded in B3 | Org (B3) | DBA | — | Open, not blocking |
+| V24 | Three eligible People usernames outside the accepted pattern (two with Hebrew letters, one with a `#`; counted by `npm run db:check`), refused as not eligible | Open | A data question for People's owner (S3, C4); the pattern was not widened | An answer; the pattern unchanged until then | — | People's owner | — | Open, not blocking |
+| V25 | M12: an in-flight audit write flushed on a graceful stop; the D16 performance findings | Accepted risks | Accepted at M12's merge, not passed | — | — | — | — | Deferred |
+| V26 | HTTPS, and `Secure` cookies | Not started | Outside M13 | — | — | — | — | Deferred |
+| V27 | Cleaning up the S5 and S6 DEV test data | Kept for testing | Needs its own approval | — | DEV | Dev | Your approval | Deferred |
+| V28 | Consistent environment loading: Next.js and the database scripts reading `$` in a value the same way | Deferred improvement (decided 2026-11-30, not part of M13) | Next.js expands `$`, Node's `--env-file` does not; fixing it means changing how the scripts load the file. Not a deployment blocker **provided no value contains `$`** (V11); if the organization cannot supply such values, this must be addressed before they are used | A separately approved change, verified with a value containing `$` | Local | Dev | Your approval | Deferred |
+| V29 | Separate runtime and migration SQL logins | Deferred improvement (decided 2026-11-30) | One login for the application and migrations is the approved configuration (M13-D-S7-8); separate logins would keep schema-change rights away from the running board | — | Org | DBA, you | Your decision | Deferred |
+
+Known limitations from M13 that are facts rather than checks:
+
 - **DEV test data.** Kept permanently, as approved: three mapping rows in
   `Events_Users` for People test accounts — PersonID 28185 and 28187 (S3) and
   28188 (S5, created by the invitation under test, id
@@ -133,39 +157,17 @@ deployment checks, none resolved by S5:
   invitations; fixtures only. Also on DEV, not ours: an invitation of
   28187's row to Daniel's event `231c9cf9-…`, added from a manual browser
   session on 2026-11-25 (left as instructed).
-- **The DEV login can write to People.** The application never does —
-  `check:tsql` now also refuses a write through the interpolated People name —
-  but production should grant SELECT only (M13-D16).
 - **The People search reads all of People by name** (no name index, and the
   trimmed name predicates could not use one; People is not ours to index).
   On DEV (2,677 rows, 1,823 active with a username), a prefix search takes
   27–124 ms; one Latin letter ("a") reaches the 500-row cap, the largest
   one-letter Hebrew search matched 488. Production's People size, and its
   behaviour under load, are unknown.
-- **No share email has been delivered.** No mail service is configured
-  locally and there is no mail-capture mechanism. A share by username to an
-  invited test employee passed every check live — the recipient resolved on
-  the server, able to see the event, the link built from
-  `EVENTS_APP_BASE_URL`, the email rendered — and stopped at 503
-  `email_not_configured`, writing nothing but its audit row. Delivery needs
-  the mail settings and an approved recipient. Sharing with an employee who
-  has no user row cannot succeed on an invite-only event (seeing it needs an
-  invitation, which creates the row); it needs a public event to test.
 - **The username travels in the body of the by-username routes** (since the
   S5 refinement; it was in the URL path). Neither the URL, `next dev`'s
   request line, the application log nor the audit row carries it. Whether IIS
   or a proxy logs request bodies is a deployment check; nothing here can
   promise a body is never logged.
-- **A production employee who manages an event was not available** to drive
-  the search and the id routes over HTTP on the production build: no employee
-  has a role or hosts anything, and granting one was out of scope. The
-  production search was run in-process against DEV instead.
-- **Production fixtures (S5, D2).** Whether the production database holds
-  the five fixture rows is unknown; if it does, they are shown where they
-  already appear but nothing new can be started with them outside `next dev`.
-- **IIS logging.** The search text travels in a POST body, never a URL
-  (D1); whether IIS logs request bodies, and what it does with query
-  strings, is a deployment check.
 - **Every page now depends on People being readable**: an invalid
   `EVENTS_PEOPLE_TABLE`, or a login without SELECT on People, fails the board
   and the event pages with a generic 500 (and, under `next dev`, the persona
@@ -173,6 +175,17 @@ deployment checks, none resolved by S5:
 - **A signed-in session is a snapshot** (S4, C1): name and role are the ones
   sign-in put in the token, for up to an hour, as before; the board no longer
   reads the session's user row on every request.
+- **No `$` in an environment value** (documented limitation, accepted
+  2026-11-30): Next.js expands `$` in a value and the database scripts do
+  not, so a passing `db:check` or migration does not prove the application
+  received the same connection string. The operator checks the populated
+  file; a value that cannot be supplied without `$` cannot be used until the
+  loading is made consistent (V28, deferred; not part of M13).
+- **One SQL login for the application and migrations** (M13-D-S7-8): the
+  approved configuration, matching the organization's setup. If migration
+  0005's permissions stay granted, the running board holds schema-change
+  rights it never uses. Separate logins are a deferred improvement (V29);
+  whether the login has what it needs is V8.
 
 **M12, application logging and the audit log — merged** (PR #56, merge
 commit `d439a79`, 2026-11-17). The D16 performance findings and the
@@ -709,7 +722,8 @@ browser's session names, or are asked to pick one — see
 
 ## Blockers
 
-**None for M13's local work.** Every slice still needs your approval to start.
+**None for M13's local work**: all eight slices are committed. The pre-PR DEV
+integration checks (V18–V20) need your approval to start.
 Migration 0005 is applied to shared DEV; on DEV, code from before M13 assumes
 the display columns are never NULL, so the other developers are told before
 S3 inserts the first organizational row. The checks that only the
@@ -734,8 +748,9 @@ Verification requirements and their sources are in
 
 ---
 
-Last updated: 2026-11-29 — M13 S0–S6 committed locally on
-`yardenah/m13-organizational-auth`; S6 accepted; S7 not started; migration 0005 applied to
-shared DEV, not to production.
+Last updated: 2026-11-30 — M13 S0–S6 committed locally on
+`yardenah/m13-organizational-auth`, and S7 (documentation) accepted and
+committed locally on 2026-11-30; the pre-PR DEV integration checks not started;
+migration 0005 applied to shared DEV, not to production; nothing deployed.
 M12 merged (PR #56, `d439a79`); M11 complete (PRs #46 and #48–#53); C6
 (host participation) merged (PR #54).
