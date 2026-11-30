@@ -3979,3 +3979,173 @@ checks (V18–V20) have not started and need their own approval, and running
 the deployment checklist in the organization's environment — every Blocker
 row of the matrix — is still open. Nothing is pushed, there is no PR, and
 nothing is deployed.
+
+## 2026-11-30 — M13 V18–V20: the pre-PR DEV integration checks
+
+Context: with S7 committed (`1402c87`), the owner approved running V18–V20
+in one session, with exact limits: one temporary `organizer` role row for
+PersonID 28187, removed afterwards by guarded SQL; one new event created
+through the application by 28187, with one invitation of PersonID 28185's
+existing row; switching that event to public for V19; no other events,
+mapping rows, registrations, co-hosts or roles; no People, schema, migration
+or environment-file change; no email. Application code was not changed.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-V-1 | **Where and how**: a local production build with `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events` at build and start, `next start -H 127.0.0.1 -p 3001`, against DEV, driven over HTTP by a scratch script with simulated IIS `Authorization` headers (bare usernames). Process-level overrides only: `EVENTS_APP_BASE_URL=http://127.0.0.1:3001`, the four mail variables and `EVENTS_IIS_DOMAIN` set empty. | The closest local stand-in for the organization's shape; process values win over `.env.local` (Next fills only keys whose process value is undefined), so mail could not be configured whatever the file held. |
+| M13-D-V-2 | **No email could be sent**, checked three ways before any share: `.env.local` declares only the connection string, the session secret and the application URL (key names read, no values printed), no other env file exists, and the shell had none of the variables; the mail variables were forced empty for the server; the server logged `mail.not_configured` (`no_api_url`) for each 503. | The owner required the effective configuration to be verified, not assumed. |
+| M13-D-V-3 | **The V19 recipient is a People test record**, not a real employee: the only active, uniquely named, unmapped person with a plausible address whose first name begins with the same Hebrew "test" stem as PersonID 28185, 28187 and 28188, with no employee number. Its identity is not recorded anywhere. | The owner's order of preference; a test record was found, so the authorization to use a real employee was not used. |
+| M13-D-V-4 | **The link and the email are evidenced in three layers**: the host's detail page from the running production build carries `http://127.0.0.1:3001/MFT_Events/events/<id>` (the same `buildEventShareUrl` the share route calls); the server's `mail.not_configured` line, which `sendMail` writes only after `sendEventShareEmail` has rendered the email (a render failure answers 500 before it); and an isolated render of the real helpers (`buildEventShareUrl`, `toEventShareEmailContent`, the `EventShareEmail` template, `buildEventShareEmailText`), bundled from the repository with the same two settings and placeholder names. | A 503 alone does not show the link or the email. No mail mock, no code change, no send. |
+| M13-D-V-5 | **Invitation management through the id routes** — revoking 28185's invitation and inviting them again — was part of V18, so the event ends with one invitation of 28185, made twice. | The id routes are in V20's scope; revoking works only while the event is invite-only, so before V19. |
+| M13-D-V-6 | **The dedicated event is kept** as test data (the owner's decision); cleanup of all M13 test data is decided separately (V27). | — |
+
+Results — 86 checks, 85 passed; the one failure was the test's own
+expectation (below). Statuses are what the production build answered.
+- **V20.**
+  - **Before the role:** 28187 signed in as a member, and creating an
+    event was refused (403).
+  - **With the role:** sign-in through `/MFT_Events/api/user` answered 303
+    to `/MFT_Events/events`. The cookie path is `/MFT_Events`. The token
+    carries role `organizer` and 28187's mapping id, and is not a
+    development token.
+  - **Management:** the board rendered (200). 28187 created the event: 201,
+    a draft, invite-only, organized by 28187's row. The host saw the draft
+    page, and share search on the draft was closed (409). An edit was
+    accepted (200, capacity 12), then publishing (200); publishing again was
+    refused (409 `already_published`).
+  - **Member PersonID 28185 (no role), invited and able to see the event:**
+    refused with 403 on create, edit, publish, cancel, delete, invite,
+    revoke, share and search. The event's fingerprint was unchanged.
+  - **28187 on another organizer's existing public event:** page 200 with no
+    host tools. The People search was refused (403), and so was an edit
+    (403), whose empty title could not have been written even past the
+    check. That event was unchanged.
+  - **Identity:**
+    - no identity header → 401 `identity_unavailable` (API), and
+      `/MFT_Events/unauthorized?reason=identity_unavailable` (page and
+      sign-in, no session);
+    - 28187's cookie with 28185's header → 401 `session_expired`, audited as
+      `identity_mismatch`;
+    - a correctly signed development persona token → the page goes to
+      `/MFT_Events/api/user`, the API answers 401 (`dev_token`).
+  - **Personas and paths:** `/MFT_Events/api/session` answered 404 to GET and
+    POST, with no cookie. Six unprefixed paths answered 404.
+  - **The one failure:** DELETE on `/MFT_Events/api/session` answered 405, not
+    the test's expected 404. The route has only GET and POST in every build,
+    so Next refuses other methods, and no cookie is set. This is a test
+    expectation, not a defect.
+- **V18.**
+  - **Searches:** the invite search found 28185 by username (no id, no
+    address) and did not offer the organizer. Share search did not offer
+    28185 before the invitation; after it, it did.
+  - **Invitation:** by username → 201 on 28185's existing row. Exactly one
+    invitation row; `Events_Users` unchanged.
+  - **Refused:**
+    - a duplicate → 409 (by username and by id);
+    - self → 409 `closed:manager`;
+    - an unknown username (absent from People) → 404 `invitee_unavailable`;
+    - a malformed username → 404;
+    - an empty username → 400 `invalid_username`;
+    - bad JSON → 400 `invalid_json`;
+    - a development fixture by id → 404 `invitee_unavailable`.
+
+    The invite search returned no fixture.
+  - **Revoke and re-invite** by id: 200, then 201; again exactly one
+    invitation.
+  - **Shares to 28185**, by username and by id: each 503
+    `email_not_configured`.
+  - **Shares refused:** self → 409 `self`; a fixture → 404
+    `recipient_unavailable`; unknown → 404; malformed → 404.
+  - **On the public event,** revoking was refused (409
+    `closed:not_invite_access`): the list is kept, dormant.
+  - **The link:**
+    - on the host's page: `http://127.0.0.1:3001/MFT_Events/events/<id>`,
+      with no doubled or unprefixed link;
+    - in the isolated render: the built URL equals it, with `/MFT_Events`
+      once. Both event `href`s in the HTML point to it, and the plain-text
+      part carries it once. The subject and body carry the event's title.
+- **V19.**
+  - **Before:** the recipient had no `Events_Users` row and no role row.
+  - **On the invite-only event:** share search did not offer them, and a
+    share by username was refused (409 `recipient_cannot_view`). No row was
+    created.
+  - **The switch:** `PATCH access=open` answered 200. The invite search then
+    answered 409 (not invite-only).
+  - **On the public event:** the share search offered the recipient by
+    username only (no id, no address). A share by username answered 503
+    `email_not_configured`.
+  - **Afterwards:** no mapping, role, invitation or registration row for
+    them. `Events_Users` and their People row are unchanged.
+  - **Audit:** both share rows have no subject.
+- **Audit:**
+  - **API rows:** 39 audited API requests, 39 rows (one per `X-Request-Id`),
+    each with the expected operation, outcome, status and reason. The actor
+    is 28187's row, or 28185's for the member's refusals. Requests refused
+    at identity have no actor, and 28187's rows carry their People name.
+  - **Subject:** 28185's row on the invitations and shares naming them; 28187
+    on self; the fixture on fixture refusals. Never the V19 recipient.
+  - **Page rows:** 8 page-view rows from the script's page requests.
+  - **Outside activity:** all 47 rows written since the before-snapshot fall
+    within the 8-second run, so there was none.
+- **Logs:**
+  - **Events:** `app.started`; four `auth.sign_in`; the three
+    `auth.session_rejected` reasons; `auth.sign_in_refused`
+    (`identity_unavailable`); three `mail.not_configured` (`no_api_url`);
+    three `api.service_failure` (`email_not_configured`).
+  - **Leaks:** none of the 23 identity values of the four people (usernames,
+    PersonIDs, emails, names, mapping ids), no Authorization header, cookie
+    or token.
+
+Database (DEV, Azure SQL `mdevssqlserver` / `AccessPoint`, confirmed before
+any write), before and after:
+- **Changed, as planned:** the events gained exactly the dedicated event; the
+  invitations gained exactly its one; the audit log gained 47 rows.
+- **Identical by checksum:** every other event and invitation.
+- **Unchanged:** People (2,677 rows), `Events_Users` (22), the role table
+  (0 → 1 → 0), registrations, co-hosts and migrations; the S5 and S6 events
+  with their invitations, registrations and co-hosts; the invitations of
+  `231c9cf9-…`; the three test identities; the V19 recipient's People row.
+- **Seen before the phase, not caused by it:** the S6 event's one employee
+  invitation (made 2026-11-29 from a manual session) and the 22nd
+  `Events_Users` row; left as they are.
+
+Cleanup:
+- **Role row:** removed in the script's `finally` by a guarded transaction
+  (exactly one row with the phase's `UpdatedBy`, the table then empty, or
+  roll back).
+- **Restoration checked:** a fresh sign-in of 28187 then carried `member`,
+  and creating an event was refused (403).
+- **Sessions:** the tokens issued while the role existed were held only in
+  the script's memory and never written; they ended with it.
+- **Servers:** the production server was stopped, `.next` rebuilt without a
+  base path, and `npm run dev` restarted on :3000 from this worktree.
+- **Scratch:** removed.
+
+Limits:
+- **Local only:** a local build with a simulated header. It says nothing
+  about IIS replacing the header, forwarding the prefix or the identity's
+  real format (V1–V5).
+- **Not tested:** the production database and migration 0005 there (V7–V10),
+  and email delivery (V21, open).
+
+Consequences: V18–V20 are verified for what a local production build on
+DEV can show, awaiting the owner's review. **M13 is not complete**: the
+organizational checklist (the Blocker rows) and the go-live gate remain.
+The single-login approach (M13-D-S7-8) and the deferred `$` limitation (V28)
+are unchanged.
+
+## 2026-11-30 — M13 V18–V20 accepted; DEV test data kept
+
+Context: the owner reviewed the V18–V20 results above and accepted them. The
+entry above stands as written.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-V-7 | **V18–V20 accepted as verified on DEV with a local production build**, with the result as it was: **85 of 86 checks passed**. The one failed assertion expected 404 for `DELETE /MFT_Events/api/session`; the route supports only GET and POST, so Next answers 405 and sets no cookie — a wrong test expectation, not a defect. No code change or rerun follows from it. | The owner's acceptance. The distinction stays: this is local production-build behaviour against DEV, not IIS (V1–V5), not the production database (V7–V10), and not email delivery (V21, open). Every organizational deployment and go-live requirement is unchanged. |
+| M13-D-V-8 | **No consolidated cleanup of M13's DEV test data now.** The S5, S6 and V18–V20 events, every mapping row, invitation and registration, and all audit rows stay; no inventory, reconciliation of counts or cleanup plan is to be made. V27 stays deferred and non-blocking; cleanup is not done. | The owner's decision: the data causes no problem, and the organization's production deployment uses a separate database. |
+
+Also, with the owner's authorization: the obsolete `.env.local` backup this
+session had copied into its scratchpad during an earlier phase was deleted
+— that one file only, checked first to be outside the repository, a regular
+file, and neither the active environment file nor any worktree's. The
+active `.env.local` is unchanged.

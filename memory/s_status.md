@@ -6,14 +6,21 @@ progresses — it is current state, not a changelog.
 ## Active milestone
 
 **M13, organizational users and sign-in — all eight local slices (S0–S7)
-done, accepted and committed locally. M13 is not complete. Nothing is
-pushed, there is no PR, and nothing is deployed.** Six states are kept apart:
+done, accepted and committed locally; the pre-PR DEV integration checks
+(V18–V20) passed on 2026-11-30 and are accepted. M13 is not complete. Nothing is pushed, there is no PR, and nothing is
+deployed.** Six states are kept apart:
 1. **S7 documentation:** accepted and committed locally on 2026-11-30,
    including the refinements for one SQL login and one environment file.
 2. **The eight local slices (S0–S7):** complete and committed locally.
-3. **The pre-PR DEV integration checks** (V18–V20 in the matrix below): not
-   started; they run only under their own approval, after S7 is committed and
-   before the M13 PR.
+3. **The pre-PR DEV integration checks** (V18–V20 in the matrix below):
+   run on 2026-11-30 under their own approval, against DEV, on a local
+   production build with `/MFT_Events` and simulated IIS identities — all
+   three verified for what a local build can show (85 of 86 checks passed;
+   the one failure was the test's wrong expectation of 404 for a DELETE the
+   persona route does not support, which answers 405 — not a defect), and
+   accepted by you on 2026-11-30 ([dec_log.md](dec_log.md), 2026-11-30,
+   "M13 V18–V20" and "M13 V18–V20 accepted"). Not evidence for IIS,
+   production or email delivery.
 4. **M13 as [TASKS.md](../TASKS.md) defines it:** not complete; its last
    criterion is running the deployment checklist in the organization's
    environment.
@@ -118,21 +125,21 @@ there.
 | V10 | Migration 0005 on production: 0005 the only pending migration, precondition, backup, apply, catalog check | Open; applied and verified on DEV only (2026-11-23) | Never run on SQL Server 2008 R2; the precondition's refusal path never exercised | `--status`, a backup id, exit 0, the catalog checks | Org (B3, B4, C1, C2) | DBA | Your approval for each of the backup and the run; window agreed | Blocker |
 | V11 | One environment file for build, start and the database scripts; nothing in PM2; the same base path at build and start; no `$` in values, checked by the operator in the populated file | Verified locally with dummy values (2026-11-30, S7); open on the host | PM2, the host's OS and Windows line endings untested; the `$` rule is a documented limitation (V28) that only the real values can satisfy | D1 manifest shows `/MFT_Events`; each process logs `app.started` and no `config.base_path_mismatch`; the operator's check that no value contains `$` | Org (D1, D2) | Ops | — | Blocker |
 | V12 | One session secret for every PM2 process; `NODE_ENV=production`; `kill_timeout` of at least 1.6 s; log paths and rotation | Open | The repository has no PM2 configuration | Ops's PM2 settings; sign-in survives requests served by different processes | Org (D2) | Ops | — | Blocker (secret, `NODE_ENV`); the rest go-live gate |
-| V13 | Personas and fixtures absent from a production build | Verified locally: S2, S5 and S6 production builds, and your own check on 2026-11-29 | Not yet seen in the organization | No switcher; `/MFT_Events/api/session` answers 404 | Org (E3) | Tester | — | Blocker |
+| V13 | Personas and fixtures absent from a production build | Verified locally: S2, S5 and S6 production builds, your own check on 2026-11-29, and the V20 run on 2026-11-30 (persona route 404 for GET and POST, a signed persona token refused, fixtures neither invitable nor shareable) | Not yet seen in the organization | No switcher; `/MFT_Events/api/session` answers 404 | Org (E3) | Tester | — | Blocker |
 | V14 | End to end in the organization: real sign-in, reload after the hour, a role granted and revoked by the permissions application, an inactive employee refused, an invitation to someone who never opened the board | Open | Needs the deployed board and real identities | E4 recorded | Org (E3, E4) | Testers, permissions team | Your approval for each role and test event | Go-live gate |
 | V15 | `X-Request-Id` through IIS; audit row and log line correlated | Open | Through IIS untested; correlation verified locally (M12) | E4 recorded | Org (E4) | Tester, Ops | — | Go-live gate |
 | V16 | Rollback position | Open: **no rollback candidate established** | The first deployment has no earlier compatible build; builds before M13 must never run in production | A validated candidate (A4), or "none — roll forward" recorded | Local + Org (A4) | Dev, you | — | Go-live gate |
 | V17 | `AllowEmails` — what it means | Open | A business question for People's owner (M13-D13); the board does not read it | A written answer, or your decision to carry it forward | — | People's owner, you | — | Go-live gate |
-| V18 | A successful invitation by username, and the locally verifiable part of a share by username, under `/MFT_Events` | Open | In S6 these routes were exercised only by a member's refusal; a success needs an employee outside the approved test data | The invitation recorded; the share passing every check up to the mail step | DEV (A5.1) | Dev | A separate approval with write limits, identities, roles and cleanup | Pre-PR |
-| V19 | A share to an eligible employee with no `Events_Users` row, creating no row | Open | Needs a public event (on an invite-only one, seeing it requires an invitation, which creates the row) | Share passes to the mail step; row count unchanged | DEV (A5.2) | Dev | Same | Pre-PR |
-| V20 | The production build driven over HTTP by an organizational test employee who manages an event | Open | No employee has a role or hosts anything; granting one was out of scope. The search ran in-process against DEV instead | The id and by-username routes and the search answered on a production build | DEV (A5.3) | Dev | Same; includes a role or hosted event for a test account | Pre-PR |
+| V18 | A successful invitation by username, and the locally verifiable part of a share by username, under `/MFT_Events` | **Verified on DEV, local production build (2026-11-30)**; accepted by you 2026-11-30 | — (email delivery stays V21) | Recorded: invite and share searches; invitation by username 201 on PersonID 28185's existing row, exactly one invitation, no new `Events_Users` row; duplicate (both routes), self, unknown, malformed, empty and fixture refused; revoke and re-invite by id; shares by username and by id 503 `email_not_configured` after the server logged `mail.not_configured` (`no_api_url`), which comes only after the email rendered; the link `http://127.0.0.1:3001/MFT_Events/events/<id>` on the host's page and in an isolated render of the real template, prefix once ([dec_log.md](dec_log.md), 2026-11-30, "M13 V18–V20") | DEV (A5.1) | Dev | Done under your approval of 2026-11-30 | Pre-PR |
+| V19 | A share to an eligible employee with no `Events_Users` row, creating no row | **Verified on DEV, local production build (2026-11-30)**; accepted by you 2026-11-30 | — | Recorded: the recipient, a People test record with no row, refused on the invite-only event (409 `recipient_cannot_view`); after the switch to public, offered by the share search by username only and shared to 503 `email_not_configured`; no `Events_Users`, role, invitation or registration row for them before, during or after; the audit rows carry no subject ([dec_log.md](dec_log.md), 2026-11-30, "M13 V18–V20") | DEV (A5.2) | Dev | Same | Pre-PR |
+| V20 | The production build driven over HTTP by an organizational test employee who manages an event | **Verified on DEV, local production build (2026-11-30)**; accepted by you 2026-11-30 | — (real IIS is V1–V5) | Recorded: PersonID 28187 with a temporary `organizer` role row (removed afterwards) signed in through `/MFT_Events/api/user`, created, edited and published the dedicated event and managed its invitations and shares; refused: a member (PersonID 28185) on nine management actions, 28187 on another organizer's event, a missing identity, a mismatched identity, a persona token, the persona route, unprefixed paths; audit actor and subject as expected; no identity in any log line ([dec_log.md](dec_log.md), 2026-11-30, "M13 V18–V20") | DEV (A5.3) | Dev | Same | Pre-PR |
 | V21 | A delivered share email | Open | No mail service locally, and it is reachable only inside the organization's network. A share by username to an invited test employee passed every check live (recipient resolved, able to see the event, link built, email rendered) and stopped at 503 `email_not_configured`, writing only its audit row — not evidence of delivery | One message received by a recipient you approve, with its audit row and `mail.*` log lines | Org (E6) | Tester, mail service owner | Your approval of the recipient | Open, not blocking: not a blocker for S7, the PR, merge, deployment or go-live (decision S7-4); required before claiming the email integration works |
 | V22 | Production People size, and the search's performance on it | Open | The search reads all of People by name; DEV numbers are below | A timing on production | Org (B3, E4) | Tester, DBA | — | Open, not blocking |
 | V23 | Whether production holds the five fixture rows | Open | Unknown; if it does, they are shown where they already appear, but nothing new can be started with them outside `next dev` (S5, D2) | Recorded in B3 | Org (B3) | DBA | — | Open, not blocking |
 | V24 | Three eligible People usernames outside the accepted pattern (two with Hebrew letters, one with a `#`; counted by `npm run db:check`), refused as not eligible | Open | A data question for People's owner (S3, C4); the pattern was not widened | An answer; the pattern unchanged until then | — | People's owner | — | Open, not blocking |
 | V25 | M12: an in-flight audit write flushed on a graceful stop; the D16 performance findings | Accepted risks | Accepted at M12's merge, not passed | — | — | — | — | Deferred |
 | V26 | HTTPS, and `Secure` cookies | Not started | Outside M13 | — | — | — | — | Deferred |
-| V27 | Cleaning up the S5 and S6 DEV test data | Kept for testing | Needs its own approval | — | DEV | Dev | Your approval | Deferred |
+| V27 | Cleaning up the S5, S6 and V18–V20 DEV test data | Kept by your decision of 2026-11-30: no consolidated cleanup, inventory or plan now; not done | Not causing a problem; production uses a separate database | — | DEV | Dev | Your approval, if ever wanted | Deferred, not blocking |
 | V28 | Consistent environment loading: Next.js and the database scripts reading `$` in a value the same way | Deferred improvement (decided 2026-11-30, not part of M13) | Next.js expands `$`, Node's `--env-file` does not; fixing it means changing how the scripts load the file. Not a deployment blocker **provided no value contains `$`** (V11); if the organization cannot supply such values, this must be addressed before they are used | A separately approved change, verified with a value containing `$` | Local | Dev | Your approval | Deferred |
 | V29 | Separate runtime and migration SQL logins | Deferred improvement (decided 2026-11-30) | One login for the application and migrations is the approved configuration (M13-D-S7-8); separate logins would keep schema-change rights away from the running board | — | Org | DBA, you | Your decision | Deferred |
 
@@ -154,9 +161,21 @@ Known limitations from M13 that are facts rather than checks:
   `5a40af0e-775a-4186-9085-2e0c16ed622a` ("M13 S6 test", organized by the
   Daniel persona), created for the S6 click-through: published, now
   invite-only, two fixture registrations (Priya `going`, Tom `rejected`), no
-  invitations; fixtures only. Also on DEV, not ours: an invitation of
+  invitations when S6 ended; fixtures only. Also on DEV, not ours: an invitation of
   28187's row to Daniel's event `231c9cf9-…`, added from a manual browser
-  session on 2026-11-25 (left as instructed).
+  session on 2026-11-25 (left as instructed). **Read on 2026-11-30, before
+  V18–V20 and not caused by it:** the S6 event has one invitation of an
+  employee (added from a manual session on 2026-11-29), and `Events_Users`
+  holds 22 rows (5 fixtures, 17 employees); both left as they are. **The
+  V18–V20 test event** `75808d44-b9b8-4c37-bd40-771c2aadda46` ("M13 V18–V20
+  test — keep (verification data)", organized by PersonID 28187's row),
+  created through the application on 2026-11-30: published, **public**
+  (`open`, switched from invite-only for V19), starting 2027-01-20, capacity
+  12, with one dormant invitation of PersonID 28185's row, no registrations
+  and no co-hosts. All of this DEV test data — events, mapping rows,
+  invitations, registrations and audit rows — is kept by your decision of
+  2026-11-30 (V27, deferred, not blocking). The V20 temporary `organizer` role row of 28187
+  was removed the same day by guarded SQL; the role table is empty again.
 - **The People search reads all of People by name** (no name index, and the
   trimmed name predicates could not use one; People is not ours to index).
   On DEV (2,677 rows, 1,823 active with a username), a prefix search takes
@@ -722,8 +741,11 @@ browser's session names, or are asked to pick one — see
 
 ## Blockers
 
-**None for M13's local work**: all eight slices are committed. The pre-PR DEV
-integration checks (V18–V20) need your approval to start.
+**None for M13's local work**: all eight slices are committed, and the
+pre-PR DEV integration checks (V18–V20) passed on 2026-11-30 and are
+accepted and committed. Next: the complete M13 review against the
+integration branch, justified fixes and the full final verification chain,
+then the M13 PR — each on your approval.
 Migration 0005 is applied to shared DEV; on DEV, code from before M13 assumes
 the display columns are never NULL, so the other developers are told before
 S3 inserts the first organizational row. The checks that only the
@@ -750,7 +772,9 @@ Verification requirements and their sources are in
 
 Last updated: 2026-11-30 — M13 S0–S6 committed locally on
 `yardenah/m13-organizational-auth`, and S7 (documentation) accepted and
-committed locally on 2026-11-30; the pre-PR DEV integration checks not started;
+committed locally on 2026-11-30; the pre-PR DEV integration checks (V18–V20)
+run, passed (85 of 86 checks, the miss a wrong test expectation) and accepted
+on 2026-11-30, committed locally; DEV test data kept by decision (V27);
 migration 0005 applied to shared DEV, not to production; nothing deployed.
 M12 merged (PR #56, `d439a79`); M11 complete (PRs #46 and #48–#53); C6
 (host participation) merged (PR #54).

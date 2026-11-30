@@ -283,6 +283,23 @@ Priya `going` (requested, approved, removed and restored) and Tom `rejected` —
 and no invitations (one to Tom was made and revoked). Fixtures only; no
 employee, mapping row or role was touched. Leave it until a cleanup is approved.
 Details: the 2026-11-25 and 2026-11-26 entries in [dec_log.md](dec_log.md).
+Read again on 2026-11-30: it now also has one invitation of an employee, made
+from a manual session on 2026-11-29 — not by any slice or check; leave it.
+
+**The V18–V20 test event** `75808d44-b9b8-4c37-bd40-771c2aadda46` ("M13
+V18–V20 test — keep (verification data)"), created through the application
+on 2026-11-30 by PersonID 28187 while that account held a temporary
+`organizer` role row (`UpdatedBy = 'M13-V20 temporary test role'`, removed
+the same day by guarded SQL — the role table is empty again, and 28187 signs
+in as a member). Its organizer is 28187's mapping row; it is published and
+public (`open`), starts 2027-01-20, capacity 12, with one dormant invitation
+of PersonID 28185's row from when it was invite-only, and no registrations or
+co-hosts. Because 28187 no longer has a role, the event can still be managed
+as its organizer (hosting is by event, not by role), but 28187 cannot create
+new events. Keep it: on 2026-11-30 the owner decided against a consolidated
+cleanup of M13's DEV test data for now — it causes no problem, and production
+uses a separate database — so all of the above stays (V27, deferred).
+Details: [dec_log.md](dec_log.md), 2026-11-30, "M13 V18–V20".
 
 **Why this matters for every task:** switching persona is how visibility and
 permission rules get verified. An invite-only event must vanish entirely for
