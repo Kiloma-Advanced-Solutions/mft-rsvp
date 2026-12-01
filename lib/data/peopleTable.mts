@@ -44,3 +44,45 @@ export function parsePeopleTable(raw: string | undefined): PeopleTable {
   }
   return { ok: true, quoted: parts.map((part) => `[${part}]`).join(".") };
 }
+
+/** `HAS_PERMS_BY_NAME` on the People name, one result per permission: 1, 0 or NULL. */
+export type PeoplePermissionResults = {
+  sel: number | null;
+  ins: number | null;
+  upd: number | null;
+  del: number | null;
+};
+
+/**
+ * What `db:check` may conclude about the login's People permissions (M13-D16,
+ * runbook B2). Pure, so every combination is checked without a database.
+ *
+ *   select_only  SELECT is exactly 1 and INSERT, UPDATE and DELETE exactly 0:
+ *                the only result that satisfies B2.
+ *   writes       SELECT is 1 and at least one write is exactly 1, the rest
+ *                known: confirmed write permission. Reported as information --
+ *                the DEV login is `db_owner` -- but a production blocker (B2).
+ *   unknown      anything else: a NULL ("the query failed", per Microsoft), or
+ *                a SELECT that is not 1 although the table has just been read,
+ *                which means the check did not evaluate the real object (Azure
+ *                SQL answers 0, not NULL, for a name it cannot resolve). Never
+ *                a pass: the effective permissions were not determined.
+ */
+export type PeoplePermissionVerdict =
+  | { kind: "select_only" }
+  | { kind: "writes"; writes: string[] }
+  | { kind: "unknown"; unknown: string[] };
+
+export function classifyPeoplePermissions(results: PeoplePermissionResults): PeoplePermissionVerdict {
+  const checks: Array<[string, number | null]> = [
+    ["SELECT", results.sel],
+    ["INSERT", results.ins],
+    ["UPDATE", results.upd],
+    ["DELETE", results.del],
+  ];
+  const unknown = checks.filter(([, value]) => value !== 0 && value !== 1).map(([name]) => name);
+  if (results.sel === 0) unknown.unshift("SELECT");
+  if (unknown.length > 0) return { kind: "unknown", unknown };
+  const writes = checks.slice(1).filter(([, value]) => value === 1).map(([name]) => name);
+  return writes.length === 0 ? { kind: "select_only" } : { kind: "writes", writes };
+}

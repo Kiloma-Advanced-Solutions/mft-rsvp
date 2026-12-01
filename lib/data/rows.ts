@@ -27,7 +27,7 @@
 
 import { isPlausibleRecipientEmail } from "../emails/recipientEmail.ts";
 import { USER_LABELS } from "../labels.ts";
-import { accentFor, directoryRole, initialsFor, personName } from "../userDisplay.ts";
+import { accentFor, directoryRole, employeeDisplayName, initialsFor } from "../userDisplay.ts";
 import type {
   AccentKey,
   EventAccess,
@@ -170,7 +170,8 @@ const ROLES: ReadonlySet<string> = new Set<UserRole>(["admin", "organizer", "mem
  *
  *   - a development fixture (no `UserName`): its stored name, email, title and
  *     role, as before;
- *   - an employee whose username exactly one People row carries: name and
+ *   - an employee whose username exactly one People row carries: name
+ *     (`employeeDisplayName`: the username when People's is blank) and
  *     email from People, no job title (M13-D14), role from `Events_UserRoles`
  *     by the sign-in rule (`directoryRole`) -- but only while that row is
  *     active: an inactive employee cannot sign in and has no elevated role,
@@ -215,7 +216,9 @@ export function toResolvedUser(row: UserReadRow): ResolvedUser {
   }
 
   const accent = accentFor(row.UserName);
-  const name = row.PeopleMatches === 1 ? personName(row.FirstName ?? "", row.LastName ?? "") : "";
+  // Unavailable means no People row, or more than one -- never a blank name,
+  // which is shown as the username instead (`employeeDisplayName`).
+  const name = row.PeopleMatches === 1 ? employeeDisplayName(row.FirstName ?? "", row.LastName ?? "", row.UserName) : "";
   if (name === "") {
     return {
       user: { id, name: USER_LABELS.unavailable, email: "", title: "", role: "member", initials: "?", accent },

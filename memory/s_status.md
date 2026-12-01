@@ -7,8 +7,8 @@ progresses — it is current state, not a changelog.
 
 **M13, organizational users and sign-in — all eight local slices (S0–S7)
 done, accepted and committed locally; the pre-PR DEV integration checks
-(V18–V20) passed on 2026-11-30 and are accepted. M13 is not complete. Nothing is pushed, there is no PR, and nothing is
-deployed.** Six states are kept apart:
+(V18–V20) passed on 2026-11-30 and are accepted. M13 is not complete. The branch is pushed as PR #57 (not merged), and
+nothing is deployed.** Six states are kept apart:
 1. **S7 documentation:** accepted and committed locally on 2026-11-30,
    including the refinements for one SQL login and one environment file.
 2. **The eight local slices (S0–S7):** complete and committed locally.
@@ -39,8 +39,13 @@ invariant (R1) and the collation wording (I3) documented; R5 accepted and I2
 reviewed, with no change. You accepted the corrections and their
 verification on 2026-12-01, after the organizer/member click-through on the
 development server passed ([dec_log.md](dec_log.md), 2026-12-01, "M13
-final-review corrections accepted"); they are committed locally with that
-record. Not pushed. The macOS offline build (V31) is not evidence for the
+final-review corrections accepted"). The branch is pushed and is
+[PR #57](https://github.com/Kiloma-Advanced-Solutions/mft-rsvp/pull/57).
+Its Copilot review's three findings are corrected, accepted by you and
+pushed to the PR on 2026-12-01 ([dec_log.md](dec_log.md), 2026-12-01, "PR
+#57 Copilot review"): `db:check` no longer passes unknown People permissions, the account
+indicator is announced on a phone, and a People name no longer decides
+eligibility. The macOS offline build (V31) is not evidence for the
 Windows deployment, which stays open (V32).
 
 The S5, S6 and S7 work is accepted; the integration and deployment checks
@@ -135,7 +140,7 @@ there.
 | V5 | The identity IIS sends: `DOMAIN\username` or bare, the `EVENTS_IIS_DOMAIN` value, and that the username is the person's `People.UserName` (compared without regard to case) | Open | S3's tests simulate the header | A real employee signs in under their People name | Org (A3, E3) | Ops, tester | — | Blocker |
 | V6 | What IIS and any proxy log: query strings, request bodies (the search text and by-username usernames travel in bodies), cookies, `Authorization` | Open | Outside the application; nothing here can promise a body is never logged | Ops's description of the logged fields; your written acceptance of anything sensitive | Org (E5) | Ops, you | — | Blocker |
 | V7 | Production SQL Server 2008 R2 target: version, driver, TLS and TDS connection | Open | Only Azure SQL DEV so far | `db:check` against the production target | Org (B1) | DBA | Your approval to connect | Blocker |
-| V8 | Grants of the board's **one SQL login** (M13-D-S7-8): SELECT only on People; the application's Events permissions; the runner's and migration 0005's permissions (B2); no `sysadmin`, `db_owner` or `db_ddladmin`. Separately, `INSERT` and `UPDATE` on `Events_UserRoles` for the permissions application's login | Open | The organization's existing login is not known to hold every B2 permission (ORG-11). The DEV login is `db_owner` and can write People (M13-D16), so DEV says nothing about production; the application never writes People, and `check:tsql` refuses a write through the interpolated People name | The DBA's record of the login's effective permissions against B2; `db:check` "People permissions" = SELECT only and "CREATE TABLE permission" OK, with `db_owner` and `db_ddladmin` false or explicitly accepted by you; E4 exercising the actions | Org (B2) | DBA | Your approval for any grant or revocation | Blocker |
+| V8 | Grants of the board's **one SQL login** (M13-D-S7-8): SELECT only on People; the application's Events permissions; the runner's and migration 0005's permissions (B2); no `sysadmin`, `db_owner` or `db_ddladmin`. Separately, `INSERT` and `UPDATE` on `Events_UserRoles` for the permissions application's login | Open | The organization's existing login is not known to hold every B2 permission (ORG-11). The DEV login is `db_owner` and can write People (M13-D16), so DEV says nothing about production; the application never writes People, and `check:tsql` refuses a write through the interpolated People name | The DBA's record of the login's effective permissions against B2; `db:check` "People permissions" = SELECT only (since the PR #57 review, only an explicit SELECT 1 with INSERT, UPDATE and DELETE 0; an unknown answer is a FAIL, and how 2008 R2 answers for People in another database is not yet seen) and "CREATE TABLE permission" OK, with `db_owner` and `db_ddladmin` false or explicitly accepted by you; E4 exercising the actions | Org (B2) | DBA | Your approval for any grant or revocation | Blocker |
 | V9 | Production People name, its six columns and `IsActive` as `bit`, and People's `UserName` collation equal to the Events database's | Open | A mismatch makes sign-in and the role match compare usernames by two collations, and stops index seeks on People for every user read (B3); a missing column or a non-`bit` `IsActive` is a `db:check` `FAIL` since the final review (R3) | `db:check` exits 0 with no `FAIL`; People lines OK, collations equal | Org (B1, B3) | DBA | Your approval to connect | Blocker |
 | V10 | Migration 0005 on production: 0005 the only pending migration, precondition, backup, apply, catalog check | Open; applied and verified on DEV only (2026-11-23) | Never run on SQL Server 2008 R2; the precondition's refusal path never exercised | `--status`, a backup id, exit 0, the catalog checks | Org (B3, B4, C1, C2) | DBA | Your approval for each of the backup and the run; window agreed | Blocker |
 | V11 | One environment file for build, start and the database scripts; nothing in PM2; the same base path at build and start; no `$` in values, checked by the operator in the populated file | Verified locally with dummy values (2026-11-30, S7); open on the host | PM2, the host's OS and Windows line endings untested; the `$` rule is a documented limitation (V28) that only the real values can satisfy | D1 manifest shows `/MFT_Events`; each process logs `app.started` and no `config.base_path_mismatch`; the operator's check that no value contains `$` | Org (D1, D2) | Ops | — | Blocker |

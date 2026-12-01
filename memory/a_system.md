@@ -208,8 +208,12 @@ never cached. In order, the first failing step deciding:
    row and `Events_Users` mapping row. The People name comes from
    `EVENTS_PEOPLE_TABLE` (default `dbo.People`), validated and bracket-quoted by
    [lib/data/peopleTable.mts](../lib/data/peopleTable.mts); the username is a
-   parameter. None, two, inactive, a People spelling a session cannot carry,
-   or an empty name: `/unauthorized?reason=not_eligible`, with nothing written;
+   parameter. None, two, inactive, or a People spelling a session cannot
+   carry: `/unauthorized?reason=not_eligible`, with nothing written. The name
+   never decides it (TASKS.md M13, M13-D4): the session carries
+   `employeeDisplayName()` ([lib/userDisplay.ts](../lib/userDisplay.ts)),
+   which shows a blank People name as the username and shortens one longer
+   than the token's 200 code units, between graphemes, with "…";
 6. the role: the role row's `organizer` or `admin`, otherwise `member`. Sign-in
    never writes a role;
 7. the mapping row: the existing one, or a new one with only `Id` and
@@ -271,8 +275,8 @@ People row for its username (by `PersonID`) and the count of such rows, and a
 | Row | Name, email | Title | Role | `standing` |
 | --- | --- | --- | --- | --- |
 | Development fixture (no `UserName`) | stored | stored | stored | `fixture` |
-| Employee, one active People row | People `FirstName LastName`, People email | none (M13-D14) | role row's `organizer`/`admin`, else `member` — sign-in's rule (`directoryRole`) | `active` |
-| Employee, one inactive People row | People name and email | none | `member` | `inactive` |
+| Employee, one active People row | People `FirstName LastName` by `employeeDisplayName()` (the username when both are blank; shortened past 200 code units), People email | none (M13-D14) | role row's `organizer`/`admin`, else `member` — sign-in's rule (`directoryRole`) | `active` |
+| Employee, one inactive People row | People name (the same rule) and email | none | `member` | `inactive` |
 | Employee, no People row, or more than one | the fixed label `USER_LABELS.unavailable` ("משתמש לא זמין"), no email | none | `member` | `unavailable` |
 
 Initials (first letter of the first and the last word of the name, Hebrew and
@@ -757,7 +761,9 @@ logic that lives in the route is turning that answer into a status code. See
   decorative illustration.
 - `layout/` — the app frame: `AppShell` (the navigation rail, or the top bar on a
   narrow screen), `RailLink`, `PersonaSwitcher` (development only) and
-  `CurrentUser` (its read-only replacement elsewhere); and, for pages with no
+  `CurrentUser` (its read-only replacement elsewhere, announced once at every
+  width from one `srOnly` line, "מחובר/ת בתור" with the name and role, while
+  the avatar and the visible text are `aria-hidden`); and, for pages with no
   session, `StandalonePage`, `NotFoundContent` and `PersonaPicker` (the
   development recovery on `/unauthorized`).
 

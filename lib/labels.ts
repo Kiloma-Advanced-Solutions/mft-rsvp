@@ -1345,6 +1345,13 @@ export function switchPersonaLabel(name: string): string {
   return `החלפת פרסונה, כרגע ${name}`;
 }
 
+/**
+ * "מחובר/ת בתור" — opens the signed-in account's accessible text outside
+ * development, followed by the name (in its own `dir="auto"` span) and the
+ * role: "מחובר/ת בתור מיה כהן, מארגן/ת".
+ */
+export const SIGNED_IN_AS_LABEL = "מחובר/ת בתור";
+
 /** "צופים עכשיו בתור מיה כהן" — the toast after a successful switch. */
 export function nowViewingAsLabel(name: string): string {
   return `צופים עכשיו בתור ${name}`;

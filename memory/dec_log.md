@@ -4189,3 +4189,37 @@ result and not evidence for Windows; the offline Windows deployment is open
 (V32); V1–V13 stay organizational deployment blockers and V14–V17 go-live
 requirements; V21 open and not blocking; V27–V29 deferred. M13 is not
 complete.
+
+## 2026-12-01 — PR #57 Copilot review: three findings corrected
+
+Context: GitHub Copilot reviewed PR #57 at `8082d4f` with three comments.
+Each was checked against the repository before anything changed; the owner
+approved the corrections below. Copilot's severities were not taken over.
+No migration, no identity-model change, and no other M13 decision reopened.
+
+| Id | Finding | Decision | Why |
+|---|---|---|---|
+| M13-D-PR57-1 | **People permissions** (Copilot: High; assessed Medium). `db:check` reported "SELECT only" unless a write permission came back exactly 1, so a NULL — and, as DEV showed, Azure SQL's 0 for a name it cannot resolve — passed as SELECT-only, while runbook B2 makes that line the gate. | **Only an explicit 1/0/0/0 is "SELECT only"** (`classifyPeoplePermissions`, `lib/data/peopleTable.mts`, pure and tested). A NULL, a value other than 0 or 1, or a SELECT that is not 1 for a table just read is a **FAIL** ("could not be determined"). Confirmed writes stay `info` — the DEV login is `db_owner` — and stay a production blocker in B2. Same query, same SQL Server 2008 R2 floor; the one SQL login model is unchanged. | Unknown is not evidence of SELECT-only. Microsoft documents NULL as "the query fails" and three-part names as accepted; how 2008 R2 answers for People in another database is not verified (V8). |
+| M13-D-PR57-2 | **Mobile account indicator** (Copilot: Medium; assessed Low). At 760 px and below the name and role were `display: none` and the avatar `aria-hidden`, so a production build exposed no signed-in account to assistive technology on a phone. | **One `srOnly` line**, "מחובר/ת בתור" + the name in a `dir="auto"` span + the localized role (`SIGNED_IN_AS_LABEL`), present at every width; the visible name and role are `aria-hidden`, so the account is announced once on desktop too. No visual change. | Reuses the existing global utility (`app/globals.css`). A label on a plain `div` is not reliably announced; `role="group"` would read the name twice on desktop; `role="img"` would announce an image. |
+| M13-D-PR57-3 | **Names deciding eligibility** (Copilot: Medium; assessed Medium, partly justified). Sign-in refused a blank or over-200 name (`name_unusable`), and the user read marked a blank-named employee unavailable — not invitable or shareable, shown as "משתמש לא זמין", and stripped of an elevated role in other people's rules — contrary to TASKS.md M13 and M13-D4. The over-length half cannot occur on DEV, whose `FirstName` and `LastName` are `nvarchar(50)`. | **The name is display only.** `employeeDisplayName()` (`lib/userDisplay.ts`), used by sign-in and `toResolvedUser`: first and last name trimmed and joined, one alone when the other is blank, the People username when both are blank; longer than `MAX_NAME_LENGTH` (200 UTF-16 code units, the measure the token checks and now imports from the same module) cut between grapheme clusters with "…", the whole at most 200 code units. `name_unusable` is gone; "unavailable" means no People row or more than one. The token's name check stays as a backstop. | Truncation keeps a real name recognisable; the username is used only when there is no name. Usernames already travel in search results. Active status, username validity and uniqueness, roles, visibility and the invitation and sharing rules are unchanged. |
+
+Verification (2026-12-01): `check:auth` 444/444 (28 more
+than before; new and changed cases cover the permission classifier apart from the table-name checks;
+the display-name policy at 200 against 201 code units, with Hebrew vowel
+marks, a surrogate pair and an emoji sequence, each accepted by a signed and
+verified token; sign-in, the user read, the search and invitation by username
+for a blank or over-long name). Ten of them fail against `8082d4f`'s
+`signIn.ts` and `rows.ts`. typecheck, lint, build, `check:tsql`,
+`check:logging` 222/222 and `check:redaction` 198/198 pass. `db:check` on DEV
+(`AccessPoint`): exit 0, 13 ok, 11 info, 0 FAIL — People permissions still
+`info`, because the DEV login is `db_owner`; the unknown case is shown by the
+classifier only, as DEV cannot produce it with a readable table. Chrome's own
+accessibility tree for `CurrentUser` in an isolated page (no database): the
+account announced once at 1280 and 375 px for a Hebrew and a Latin name; at
+`8082d4f`, nothing at 375 px; element boxes identical old and new at both
+widths. The organizer/member click-through on `next dev` passed, with a share
+search for one letter (five named results, nothing ticked or sent).
+Not verified: SQL Server 2008 R2's answer for People in another database
+(V8), and the indicator in a production build behind IIS (E3). The owner
+accepted the corrections and this verification on 2026-12-01; they are
+committed with this entry and pushed to PR #57. M13 is not complete.

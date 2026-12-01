@@ -38,6 +38,7 @@ import "server-only";
 import { errors, jwtVerify, SignJWT } from "jose";
 
 import type { UserRole } from "../types.ts";
+import { MAX_NAME_LENGTH } from "../userDisplay.ts";
 import { MIN_SECRET_BYTES } from "./config.ts";
 import { isUsername } from "./identity.ts";
 
@@ -51,9 +52,6 @@ export const SESSION_TTL_SECONDS = 3600;
 export const MAX_TOKEN_LENGTH = 4096;
 
 const ALGORITHM = "HS256";
-
-/** The longest display name a token may carry, matching `Events_Users.Name`. */
-const MAX_NAME_LENGTH = 200;
 
 const ROLES: ReadonlySet<string> = new Set<UserRole>(["member", "organizer", "admin"]);
 

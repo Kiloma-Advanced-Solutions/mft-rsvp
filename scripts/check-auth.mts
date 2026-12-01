@@ -1292,7 +1292,7 @@ const { fetchJson, RequestError } = await import("../lib/api.ts");
 /* -------------------------------------------- 13. organizational sign-in (S3) */
 
 const { createSignIn } = await import("../lib/auth/signIn.ts");
-const { parsePeopleTable } = await import("../lib/data/peopleTable.mts");
+const { classifyPeoplePermissions, parsePeopleTable } = await import("../lib/data/peopleTable.mts");
 const { MAX_SIGN_IN_ATTEMPTS, SIGN_IN_ATTEMPTS_COOKIE, signInAttemptsCookieOptions } = await import("../lib/auth/cookie.ts");
 import type { DirectoryEntry } from "../lib/data/people.ts";
 import type { SessionSubject } from "../lib/auth/token.ts";
@@ -1311,6 +1311,38 @@ import type { SessionSubject } from "../lib/auth/token.ts";
     refused.every((raw) => quoted(raw) === "people_table_invalid"),
     JSON.stringify(refused.filter((raw) => quoted(raw) !== "people_table_invalid")),
   );
+}
+
+// db:check's People permission verdict (runbook B2), apart from the table-name
+// and readability checks above: only an explicit 1/0/0/0 is "SELECT only".
+{
+  const verdict = (sel: number | null, ins: number | null, upd: number | null, del: number | null) =>
+    JSON.stringify(classifyPeoplePermissions({ sel, ins, upd, del }));
+  add("people permissions: 1/0/0/0 is SELECT only", verdict(1, 0, 0, 0) === '{"kind":"select_only"}');
+  add(
+    "people permissions: a write equal to 1 is a confirmed write, named",
+    verdict(1, 1, 0, 0) === '{"kind":"writes","writes":["INSERT"]}' &&
+      verdict(1, 0, 1, 0) === '{"kind":"writes","writes":["UPDATE"]}' &&
+      verdict(1, 0, 0, 1) === '{"kind":"writes","writes":["DELETE"]}' &&
+      verdict(1, 1, 1, 1) === '{"kind":"writes","writes":["INSERT","UPDATE","DELETE"]}',
+  );
+  const nulls = [verdict(null, 0, 0, 0), verdict(1, null, 0, 0), verdict(1, 0, null, 0), verdict(1, 0, 0, null)];
+  add(
+    "people permissions: any NULL is unknown, never SELECT only",
+    nulls.every((v) => JSON.parse(v).kind === "unknown") &&
+      nulls[1] === '{"kind":"unknown","unknown":["INSERT"]}' &&
+      verdict(null, null, null, null) === '{"kind":"unknown","unknown":["SELECT","INSERT","UPDATE","DELETE"]}',
+    JSON.stringify(nulls),
+  );
+  add(
+    "people permissions: SELECT 0 with no writes (Azure's answer for an unresolved name) is unknown",
+    verdict(0, 0, 0, 0) === '{"kind":"unknown","unknown":["SELECT"]}' && JSON.parse(verdict(0, 1, 0, 0)).kind === "unknown",
+  );
+  add(
+    "people permissions: a confirmed write beside an unknown one is still unknown",
+    verdict(1, 1, null, 0) === '{"kind":"unknown","unknown":["UPDATE"]}',
+  );
+  add("people permissions: a value other than 0 or 1 is unknown", JSON.parse(verdict(1, 2, 0, 0)).kind === "unknown");
 }
 
 const SIGN_IN_USER = "s3.member";
@@ -1471,8 +1503,29 @@ const NOT_ELIGIBLE = "/unauthorized?reason=not_eligible";
   add("sign-in: a People spelling a session cannot carry -> not_eligible", padded.location === NOT_ELIGIBLE && padded.issued.length === 0 && reasonOf(padded) === "auth.sign_in_refused:username_unsupported");
   const someoneElse = await signInCase({ people: [{ ...PERSON, userName: "other.person" }] });
   add("sign-in: a People row for a different username is never used", someoneElse.location === NOT_ELIGIBLE && someoneElse.issued.length === 0);
-  const nameless = await signInCase({ people: [{ ...PERSON, firstName: " ", lastName: "" }] });
-  add("sign-in: a People row with no name -> not_eligible", nameless.location === NOT_ELIGIBLE && nameless.issued.length === 0 && reasonOf(nameless) === "auth.sign_in_refused:name_unusable");
+  // The name is display only (Copilot review of PR #57, finding 3): it never refuses.
+  const nameless = await signInCase({ people: [{ ...PERSON, firstName: " ", lastName: "\t" }] });
+  add(
+    "sign-in: a People row with a blank name is signed in, named by the People username",
+    nameless.location === "/events" && nameless.issued.length === 1 && nameless.issued[0]?.name === "S3.Member" &&
+      reasonOf(nameless) === "auth.sign_in:first_sign_in",
+    JSON.stringify({ location: nameless.location, name: nameless.issued[0]?.name }),
+  );
+  const halfNamed = await signInCase({ people: [{ ...PERSON, firstName: "  ", lastName: " Employee " }] });
+  add("sign-in: a People row with only a last name is signed in under it", halfNamed.issued[0]?.name === "Employee");
+  const longNamed = await signInCase({ people: [{ ...PERSON, firstName: "א".repeat(150), lastName: "ב".repeat(150) }] });
+  const longName = longNamed.issued[0]?.name ?? "";
+  add(
+    "sign-in: an over-long People name is signed in, shortened to the token's limit with an ellipsis",
+    longNamed.location === "/events" && longName.length === 200 && longName.endsWith("…") && longName.startsWith("א".repeat(150)),
+    JSON.stringify({ location: longNamed.location, length: longName.length }),
+  );
+  add(
+    "sign-in: the shortened name is one a session token accepts",
+    longNamed.issued[0] !== undefined &&
+      (await verifySession(await signSession(longNamed.issued[0], SECRET, NOW), SECRET, { allowDevTokens: false, now: NOW })).ok === true,
+  );
+  add("sign-in: no name_unusable refusal is left in the code", !readFileSync(new URL("../lib/auth/signIn.ts", import.meta.url), "utf8").includes("name_unusable"));
 
   // 6–8. A first sign-in.
   const first = await signInCase({ returnTo: "/events/abc?view=host" });
@@ -1568,7 +1621,7 @@ const NOT_ELIGIBLE = "/unauthorized?reason=not_eligible";
 /* ------------------------------------- 14. People-backed user display (S4) */
 
 const { toResolvedUser } = await import("../lib/data/rows.ts");
-const { AVATAR_ACCENTS, directoryRole, personName } = await import("../lib/userDisplay.ts");
+const { AVATAR_ACCENTS, MAX_NAME_LENGTH, directoryRole, employeeDisplayName, personName } = await import("../lib/userDisplay.ts");
 const { USER_LABELS } = await import("../lib/labels.ts");
 const { isAddressable, canViewEvent: canView } = await import("../lib/permissions.ts");
 import type { UserReadRow } from "../lib/data/rows.ts";
@@ -1644,7 +1697,6 @@ const PROD_BUILD = { development: false };
   for (const [label, row] of [
     ["no People row", employeeRow(sid(6), { PeopleMatches: 0, FirstName: null, LastName: null, PeopleEmail: null, IsActive: null, DirectoryRole: "admin" })],
     ["two People rows (the first is not guessed)", employeeRow(sid(6), { PeopleMatches: 2, DirectoryRole: "admin" })],
-    ["a People row with no usable name", employeeRow(sid(6), { FirstName: "  ", LastName: "", DirectoryRole: "admin" })],
   ] as const) {
     const resolved = toResolvedUser(row);
     add(
@@ -1655,6 +1707,24 @@ const PROD_BUILD = { development: false };
       JSON.stringify(resolved),
     );
   }
+  const blankName = toResolvedUser(employeeRow(sid(6), { FirstName: "  ", LastName: "", DirectoryRole: "admin" }));
+  add(
+    "resolve: an active employee with a blank People name is active, shown as the username, keeps the directory role and email",
+    blankName.standing === "active" && blankName.user.name === "Synth.0006" && blankName.user.role === "admin" &&
+      blankName.user.email === "synthetic.employee@example.invalid" && blankName.hasEmail && blankName.user.initials === "S" &&
+      blankName.user.accent === accentFor("synth.0006") && isAddressable(blankName, PROD_BUILD),
+    JSON.stringify(blankName),
+  );
+  const blankInactive = toResolvedUser(employeeRow(sid(6), { FirstName: "", LastName: " ", IsActive: false, DirectoryRole: "admin" }));
+  add(
+    "resolve: an inactive employee with a blank name stays inactive, a member, not addressable",
+    blankInactive.standing === "inactive" && blankInactive.user.name === "Synth.0006" && blankInactive.user.role === "member" && !isAddressable(blankInactive, PROD_BUILD),
+  );
+  const longResolved = toResolvedUser(employeeRow(sid(6), { FirstName: "x".repeat(300), LastName: "y" }));
+  add(
+    "resolve: an over-long People name is shortened by the same rule sign-in uses",
+    longResolved.standing === "active" && longResolved.user.name === employeeDisplayName("x".repeat(300), "y", "Synth.0006") && longResolved.user.name.length === 200,
+  );
   add(
     "resolve: active employees are addressable everywhere; fixtures only on a development server (S5, D2); nobody else",
     isAddressable({ standing: "fixture" }, DEV_SERVER) && !isAddressable({ standing: "fixture" }, PROD_BUILD) &&
@@ -1672,6 +1742,55 @@ const PROD_BUILD = { development: false };
   const wrong = cases.filter(([name, expected]) => initialsFor(name) !== expected).map(([name]) => `${name}:${initialsFor(name)}`);
   add("display: initials are the first letters of the first and last name, Hebrew and English", wrong.length === 0, wrong.join());
   add("display: a People name is first and last name, trimmed", personName(" יעל ", " בן דוד ") === "יעל בן דוד" && personName("A", "") === "A");
+
+  // The employee display name (Copilot review of PR #57, finding 3): display only, never eligibility.
+  const display = (first: string, last: string, user = "Synth.User") => employeeDisplayName(first, last, user);
+  add(
+    "display name: first and last trimmed and joined; one alone when the other is blank",
+    display(" יעל ", " בן דוד ") === "יעל בן דוד" && display("Synthetic", "  ") === "Synthetic" && display("\t", "Employee ") === "Employee",
+  );
+  add(
+    "display name: both blank or whitespace (tab, no-break, ideographic space) -> the username, as People spells it",
+    display("", "") === "Synth.User" && display(" \t", "\u00a0\u3000") === "Synth.User" && display("", "", " Mixed.Case ") === "Mixed.Case",
+  );
+  add("display name: text is not normalized or re-cased", display("e\u0301mile", "DOE") === "e\u0301mile DOE");
+  const at = (n: number) => display("a".repeat(n - 2), "b");
+  add(
+    "display name: exactly MAX_NAME_LENGTH is kept whole; one more is cut to the limit with an ellipsis",
+    MAX_NAME_LENGTH === 200 && at(200) === `${"a".repeat(198)} b` && at(201).length === 200 && at(201) === `${"a".repeat(199)}…`,
+  );
+  add(
+    "display name: no space is left before the ellipsis",
+    display(`${"a".repeat(198)} ${"b".repeat(10)}`, "") === `${"a".repeat(198)}…`,
+  );
+  const graphemes = (text: string) => [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].map((part) => part.segment);
+  // Each unit below is one grapheme of several UTF-16 code units.
+  const units = [
+    ["Hebrew with vowel marks (shin, shin dot, qamats: 3 code units)", "\u05e9\u05c1\u05b8"],
+    ["a surrogate pair (2 code units)", "\u{1d49c}"],
+    ["an emoji ZWJ sequence (8 code units)", "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}"],
+  ] as const;
+  for (const [label, unit] of units) {
+    for (const lead of ["", "a"]) {
+      const result = display(lead + unit.repeat(150), "");
+      const kept = result.slice(0, -1);
+      add(
+        `display name: ${label}${lead ? ", offset by one" : ""} -- cut between graphemes, at most MAX_NAME_LENGTH code units with the ellipsis`,
+        result.length <= MAX_NAME_LENGTH && result.endsWith("…") && graphemes(kept).every((g, index) => (index === 0 && lead ? g === lead : g === unit)) &&
+          result.length > MAX_NAME_LENGTH - unit.length - 1,
+        JSON.stringify({ length: result.length }),
+      );
+    }
+  }
+  add(
+    "display name: a single grapheme longer than the limit falls back to the username",
+    display(`a${"\u0301".repeat(300)}`, "") === "Synth.User",
+  );
+  const tokenNames = [at(201), display("\u05e9\u05c1\u05b8".repeat(150), ""), display("\u{1f468}\u200d\u{1f469}\u200d\u{1f467}".repeat(40), ""), display("", "")];
+  const accepted = await Promise.all(
+    tokenNames.map(async (name) => (await verifySession(await signSession({ ...ORG, name }, SECRET, NOW), SECRET, PROD)).ok),
+  );
+  add("display name: every shortened or fallback name is one the session token accepts", accepted.every(Boolean), JSON.stringify(accepted));
   const ids = Array.from({ length: 600 }, (_, index) => sid(index));
   const accents = new Set(ids.map((id) => accentFor(id)));
   add(
@@ -1933,7 +2052,8 @@ const PROD_BUILD = { development: false };
   const signIn = read("lib/auth/signIn.ts");
   add(
     "sign-in: name and role use the shared rules the lists use",
-    signIn.includes("personName(person.firstName, person.lastName)") && signIn.includes("directoryRole(person.role)"),
+    signIn.includes("employeeDisplayName(person.firstName, person.lastName, person.userName)") && signIn.includes("directoryRole(person.role)") &&
+      read("lib/data/rows.ts").includes('employeeDisplayName(row.FirstName ?? "", row.LastName ?? "", row.UserName)'),
   );
 }
 
@@ -2193,6 +2313,15 @@ const PROD_BUILD = { development: false };
     ids(inviteRun) === "Emp.0012,Emp.0013",
     ids(inviteRun),
   );
+  // A blank People name decides nothing (Copilot review of PR #57, finding 3).
+  const blankRow = searchRow(40, { FirstName: " ", LastName: "" });
+  const blankInvite = await run({ rows: [blankRow] }, event(), "invite");
+  const blankShare = await run({ rows: [blankRow] }, event({ access: "open" }), "share");
+  add(
+    "search: an active employee with a blank People name is offered for both purposes, shown as the username",
+    ids(blankInvite) === "Emp.0040" && blankInvite.people[0]?.name === "Emp.0040" && ids(blankShare) === "Emp.0040",
+    JSON.stringify({ invite: blankInvite.people, share: blankShare.people }),
+  );
   const shareInvite = await run({ rows: mixed }, event({ invitedUserIds: [sid(808)] }), "share");
   add(
     "search, share on an invite-only event: only who can see it -- the invited and an admin -- never the host, never someone without an address",
@@ -2241,12 +2370,19 @@ const PROD_BUILD = { development: false };
     userName: "New.Person", firstName: "New", lastName: "Person", email: "new.person@example.invalid", isActive: true, role: null, mappingId: null, ...fields,
   });
   add(
-    "by username: exactly one active People row with an acceptable username that is the one asked for, and a usable name",
+    "by username: exactly one active People row with an acceptable username that is the one asked for",
     resolveEmployee([entry()], "new.person")?.person.standing === "active" && resolveEmployee([], "new.person") === null &&
       resolveEmployee([entry(), entry()], "new.person") === null && resolveEmployee([entry({ isActive: false })], "new.person") === null &&
-      resolveEmployee([entry({ userName: "New#Person" })], "new#person") === null && resolveEmployee([entry()], "other.person") === null &&
-      resolveEmployee([entry({ firstName: " ", lastName: "" })], "new.person") === null,
+      resolveEmployee([entry({ userName: "New#Person" })], "new#person") === null && resolveEmployee([entry()], "other.person") === null,
   );
+  const blankTarget = resolveEmployee([entry({ firstName: " ", lastName: "" })], "new.person");
+  add(
+    "by username: a blank People name does not decide eligibility -- the employee is resolved, shown as the username",
+    blankTarget?.person.standing === "active" && blankTarget.person.user.name === "New.Person" && blankTarget.userName === "New.Person",
+    JSON.stringify(blankTarget),
+  );
+  const blankInactiveTarget = resolveEmployee([entry({ firstName: " ", lastName: "", isActive: false })], "new.person");
+  add("by username: a blank-named inactive employee is still refused", blankInactiveTarget === null);
   const known = resolveEmployee([entry({ mappingId: sid(55), role: "organizer" })], "NEW.PERSON");
   add(
     "by username: the target keeps the People spelling, the user row, the role row's role and -- server-side only -- the address",

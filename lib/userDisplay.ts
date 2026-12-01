@@ -30,6 +30,47 @@ export function personName(firstName: string, lastName: string): string {
   return `${firstName.trim()} ${lastName.trim()}`.trim();
 }
 
+/**
+ * The longest display name a session token carries, in JavaScript string
+ * length (UTF-16 code units) -- the measure `lib/auth/token.ts` checks, which
+ * imports it from here. It matches `Events_Users.Name`, `nvarchar(200)`.
+ */
+export const MAX_NAME_LENGTH = 200;
+
+const ELLIPSIS = "…";
+
+/**
+ * An employee's display name (Copilot review of PR #57, finding 3). Display
+ * only: who may sign in, be invited or be shared with is decided elsewhere,
+ * by People's `IsActive`, the username and the event rules -- never by the
+ * name (TASKS.md M13, M13-D4).
+ *
+ *   - first and last name, each trimmed, joined by one space (`personName`);
+ *     one of them alone when the other is empty or whitespace;
+ *   - both empty or whitespace: the People username, as People spells it;
+ *   - longer than `MAX_NAME_LENGTH`: cut between grapheme clusters, so a
+ *     Hebrew letter keeps its vowel marks and no surrogate pair or emoji
+ *     sequence is split, then "…" -- and the whole result, ellipsis
+ *     included, is at most `MAX_NAME_LENGTH` code units, because a grapheme
+ *     can be several code units and the token counts code units.
+ *
+ * Text is otherwise kept as it is: no normalization, no change of case.
+ * Non-empty whenever `userName` is a username sign-in accepts; empty only for
+ * a blank name with a blank username, which no eligible employee has.
+ */
+export function employeeDisplayName(firstName: string, lastName: string, userName: string): string {
+  const name = personName(firstName, lastName) || userName.trim();
+  if (name.length <= MAX_NAME_LENGTH) return name;
+  let kept = "";
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(name)) {
+    if (kept.length + segment.length + ELLIPSIS.length > MAX_NAME_LENGTH) break;
+    kept += segment;
+  }
+  kept = kept.trimEnd();
+  // Only a single grapheme longer than the whole limit leaves nothing to show.
+  return kept === "" ? userName.trim().slice(0, MAX_NAME_LENGTH) : `${kept}${ELLIPSIS}`;
+}
+
 /** The role rows that mean something more than a member (M13-D3). */
 const ELEVATED_ROLES: ReadonlySet<string> = new Set<UserRole>(["organizer", "admin"]);
 

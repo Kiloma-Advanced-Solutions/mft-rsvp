@@ -446,10 +446,20 @@ deployment requirement.
 - **Evidence:** the DBA's record of the login's effective permissions against
   the table above, and these `npm run db:check` lines, read for this
   configuration:
-  - **"People permissions"** must read **"SELECT only"**. Any other result
-    ("this login can also INSERT, …") is reported by the script only as
-    information, but in production it is a **blocker**: People must stay
-    SELECT-only.
+  - **"People permissions"** must read **"SELECT only"**: SELECT explicitly
+    granted and INSERT, UPDATE and DELETE explicitly not. The two other
+    results stop the deployment too:
+    - **"this login can also INSERT, …"** — confirmed write permission. The
+      script reports it only as information, because the DEV login is
+      `db_owner`, but in production it is a **blocker**: People must stay
+      SELECT-only.
+    - **FAIL "could not be determined for …"** — SQL Server answered NULL for
+      a permission, or did not confirm SELECT on a table it has just read
+      (Azure SQL answers 0, not NULL, for a name it cannot resolve). Unknown
+      is never treated as SELECT-only: the DBA establishes the effective
+      permissions on People in its own database before B2 can pass. How
+      SQL Server 2008 R2 answers for a People table in another database is
+      not verified yet (V8).
   - **"CREATE TABLE permission"** must be **OK**: the one login has to create
     `Events_UserRoles` in C1. A FAIL means the migration will fail; stop at B2.
     OK is necessary, not sufficient: the line checks `CREATE TABLE` (or
@@ -835,7 +845,7 @@ cause; the log never carries the person's identity.
 | `npm ls --all` reports `missing` or `invalid`, or the build fails with "Failed to load SWC binary" | — | `node_modules` incomplete, or prepared on another operating system, architecture or Node.js version | A6 again on a matching computer (ORG-18); never `npm ci` inside the network |
 | `db:check` prints a `FAIL` line or exits non-zero | On the console | Whatever the line names (B1, B3) | Stop at B; the DBA, with Dev, resolves it |
 | Everyone sees `reason=identity_unavailable` | `auth.sign_in_refused` `identity_unavailable` | IIS sends no identity, or a format `EVENTS_IIS_DOMAIN` does not match | Compare ORG-7 with the setting |
-| Some people see `reason=not_eligible` | `auth.sign_in_refused` `unknown_user`, `ambiguous_user`, `inactive`, `username_unsupported` or `name_unusable` | Not in People, a duplicate username, inactive, a username outside the accepted pattern, or no usable name | A People data question for the People owner |
+| Some people see `reason=not_eligible` | `auth.sign_in_refused` `unknown_user`, `ambiguous_user`, `inactive` or `username_unsupported` | Not in People, a duplicate username, inactive, or a username outside the accepted pattern (a blank or over-long People name never refuses: it is shown as the username or shortened) | A People data question for the People owner |
 | `reason=session_not_stored` after a few redirects | `auth.sign_in_refused` `session_not_stored` | The browser never sends the cookie back: the cookie path does not match the path the browser sees (IIS changing the prefix), or cookies are blocked | D3; the prefix must reach the browser unchanged |
 | The sign-in loops until the browser gives up | — | The browser keeps no cookies at all (the loop guard cannot detect this) | Browser policy |
 | Every page and sign-in go to the server error page | `auth.misconfigured` (`secret_missing`, `secret_too_short`, `secret_low_variety`, `secret_placeholder` or `domain_invalid`) | `EVENTS_SESSION_SECRET` or `EVENTS_IIS_DOMAIN` missing or invalid | Fix it in `.env.local`, restart |

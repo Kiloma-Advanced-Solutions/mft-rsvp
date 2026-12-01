@@ -24,8 +24,9 @@
  *      not eligible.
  *   5. One directory read (M13-D7): the People rows for that username, with
  *      the role row and the mapping row. None, more than one (M13-D4),
- *      inactive, or a People username or name a session cannot carry: not
- *      eligible.
+ *      inactive, or a People username a session cannot carry: not eligible.
+ *      The name never decides it: `employeeDisplayName` shows a blank name
+ *      as the username and shortens an over-long one.
  *   6. The role: `Events_UserRoles` when it says `organizer` or `admin`,
  *      otherwise `member` (M13-D3). Sign-in reads roles; it never writes one.
  *   7. The mapping row: the existing one, or a new one (M13-D1).
@@ -46,7 +47,7 @@ import "server-only";
 import { ApiError } from "../api.ts";
 import { log } from "../log.ts";
 import type { UserRole } from "../types.ts";
-import { directoryRole, personName } from "../userDisplay.ts";
+import { directoryRole, employeeDisplayName } from "../userDisplay.ts";
 import { isDevelopment, requireSessionConfig } from "./config.ts";
 import { MAX_SIGN_IN_ATTEMPTS } from "./cookie.ts";
 import { isUsername, parseIisIdentity } from "./identity.ts";
@@ -73,9 +74,6 @@ export type SignInSources = {
   /** Read on every call; `process.env` by default. */
   env?: Environment;
 };
-
-/** The longest name a session carries (`lib/auth/token.ts`). */
-const MAX_NAME_LENGTH = 200;
 
 /** Refusals that are someone simply not being a board user, not a fault. */
 const ROUTINE = new Set(["development", "unknown_user", "inactive"]);
@@ -131,8 +129,9 @@ export function createSignIn(sources: SignInSources): (request: { returnTo?: str
     if (!isUsername(person.userName) || person.userName.toLowerCase() !== identity.username.toLowerCase()) {
       return refused("username_unsupported", NOT_ELIGIBLE);
     }
-    const name = personName(person.firstName, person.lastName);
-    if (name.length === 0 || name.length > MAX_NAME_LENGTH) return refused("name_unusable", NOT_ELIGIBLE);
+    // The name is display only (TASKS.md M13, M13-D4): a blank or over-long
+    // People name never refuses an eligible employee.
+    const name = employeeDisplayName(person.firstName, person.lastName, person.userName);
 
     const role: UserRole = directoryRole(person.role);
     const firstSignIn = person.mappingId === null;

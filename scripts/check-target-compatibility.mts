@@ -29,7 +29,7 @@ import { randomUUID } from "node:crypto";
 import sql from "mssql";
 import type { ConnectionPool } from "mssql";
 
-import { PEOPLE_TABLE_VAR, parsePeopleTable } from "../lib/data/peopleTable.mts";
+import { PEOPLE_TABLE_VAR, classifyPeoplePermissions, parsePeopleTable } from "../lib/data/peopleTable.mts";
 import { createRedactor } from "../lib/data/redact.mts";
 
 /**
@@ -400,14 +400,17 @@ async function run(): Promise<number> {
                     HAS_PERMS_BY_NAME(@name, N'OBJECT', N'UPDATE') AS upd,
                     HAS_PERMS_BY_NAME(@name, N'OBJECT', N'DELETE') AS del`,
           );
-        const p = perms.recordset[0];
-        const writes = [p.ins === 1 && "INSERT", p.upd === 1 && "UPDATE", p.del === 1 && "DELETE"].filter(Boolean);
+        // Only an explicit 1/0/0/0 is "SELECT only"; an unknown or
+        // contradictory answer is a FAIL, never a pass (runbook B2).
+        const verdict = classifyPeoplePermissions(perms.recordset[0]);
         record(
-          writes.length === 0 ? "ok" : "info",
+          verdict.kind === "select_only" ? "ok" : verdict.kind === "writes" ? "info" : "fail",
           "People permissions",
-          writes.length === 0
+          verdict.kind === "select_only"
             ? "SELECT only"
-            : `this login can also ${writes.join(", ")} -- the application never does; production should grant SELECT only (M13-D16)`,
+            : verdict.kind === "writes"
+              ? `this login can also ${verdict.writes.join(", ")} -- the application never does; production should grant SELECT only (M13-D16)`
+              : `could not be determined for ${verdict.unknown.join(", ")} -- the DBA confirms the effective permissions (B2)`,
         );
 
         // The facts below query `UserName` and `IsActive`; with a column
