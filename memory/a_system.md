@@ -33,22 +33,25 @@ Two constraints shape the design, both stated in `TASKS.md` §1:
 
 **Page render (the common path).** `app/layout.tsx` sets the document's
 language, direction and fonts — see "Language and direction" below — and wraps
-everything in `ToastProvider` and `AppShell`. `AppShell` is a Server Component
-that asks [lib/session.ts](../lib/session.ts) for the current user
-(`getCurrentUser()`) and the switcher's personas (`listPersonas()`), which read
-`db.users` in turn. Pages are Server Components too, and load what they show
+everything in `ToastProvider`. The board's pages sit in the route group
+`app/(board)/`, whose layout wraps them in `AppShell` (since M13 S2; a route
+group is not part of the URL). `AppShell` is a Server Component that asks
+[lib/session.ts](../lib/session.ts) for the current user (`getCurrentUser()`)
+and, on a development server, the switcher's personas (`listPersonas()`), which
+reads just the five fixtures through `db.users.getMany`. A render whose session is refused redirects instead —
+see "Sessions and sign-in" below. Pages are Server Components too, and load what they show
 through the shared server modules — `lib/session`, `lib/events` — which reach
 the persistence boundary in `lib/db`; what lies beneath that is "Data layer"
 below. No fetch, no API hop. Only leaves that need state or handlers become
 Client Components.
 
 ```
-app/layout.tsx → AppShell (server) → lib/session → lib/db
-               → page (server)     → lib/session, lib/events → lib/db
+proxy.ts → app/layout.tsx → app/(board)/layout.tsx → AppShell (server) → lib/session → lib/db
+                                                   → page (server)     → lib/session, lib/events → lib/db
 ```
 
-**Client mutation.** A Client Component calls `fetchJson` from `lib/api.ts`,
-which hits a route handler. The handler establishes identity itself via
+**Client mutation.** A Client Component calls `fetchJson` from `lib/api.ts` with
+an app path, which adds the base path (M13 S6) and hits a route handler. The handler establishes identity itself via
 `getCurrentUser()`, enforces the rules, writes through `lib/db`, and returns a
 plain object. The client then refreshes the server-rendered view.
 
@@ -74,20 +77,451 @@ Routes and composition. The default is a Server Component, with the client
 boundary pushed down to the leaf that needs it — [CLAUDE.md](../CLAUDE.md) states
 the rule. `/events` is the board, `/events/[id]` the detail screen — which is
 also where hosts manage and edit — and `/events/new` the one route that exists
-because there is nothing yet to edit in place. `/` has no page of its own: it
-redirects to `/events`. The frame's navigation is a rail at the inline start —
+because there is nothing yet to edit in place; all three live under
+`app/(board)/`. `/` has no page of its own: it redirects to `/events`.
+`/unauthorized` and `/server-error` (M13 S2) and the 404 for an address that
+matches no route sit outside the group: they render in `StandalonePage`, read
+no session, and so can never loop back into a session check. A board page's
+own `notFound()` renders `app/(board)/not-found.tsx`, inside the frame. The frame's navigation is a rail at the inline start —
 the board, and `/events/new` for whoever may create — which becomes a top bar
 with the brand and the persona on a narrow screen; see
 [dec_log.md](dec_log.md). Placement rules: [CLAUDE.md](../CLAUDE.md).
 
-### Identity boundary — `lib/session.ts`
+### Sessions and sign-in — `lib/session.ts` and `lib/auth/`
 
-`getCurrentUser()` is the **only** source of identity on the server, and it never
-returns null. A `userId` arriving in a request body is never trusted. There is no
-login — identity is a persona cookie, which is what makes the rules testable; the
-mechanics are in [u_environment.md](u_environment.md). See
-[lib/session.ts](../lib/session.ts); the permission rules that depend on it are in
-[TASKS.md](../TASKS.md) §4.
+`getCurrentUser()` is the **only** source of identity on the server. A `userId`
+arriving in a request body is never trusted. Since M13 S2 identity comes from
+a **signed session**, checked on every request; the permission rules that
+depend on it are in [TASKS.md](../TASKS.md) §4 and are unchanged. The approved
+decisions are M13-D1 to D9 in [dec_log.md](dec_log.md); how S2 implemented the
+session is the 2026-11-24 entry there, and how S3 implemented sign-in the
+2026-11-25 entry.
+
+**The token** ([lib/auth/token.ts](../lib/auth/token.ts)). A JWT signed with
+HS256 by `jose` (pinned) with `EVENTS_SESSION_SECRET`. Claims: `uid`
+(`Events_Users.Id`), `sub`, `name`, `role`, `iat`, `exp`, `aud`
+(`mft-events-board`), and `dev: true` on development persona tokens only, whose
+`sub` is `dev:<uid>` and so can never look like a username. Verification
+accepts HS256 only, checks the signature, audience and expiry, requires a
+lifetime of exactly 3600 seconds and the type and shape of every claim, and
+refuses extra claims. It never throws: it returns a reason code (`expired`,
+`bad_signature`, `malformed`, `dev_token`, …).
+
+**The cookie** ([lib/auth/cookie.ts](../lib/auth/cookie.ts)). `eb_session`:
+`HttpOnly`, `SameSite=Lax`, `Max-Age=3600` — the same hour as the token — and
+`Secure` only when `EVENTS_APP_BASE_URL` is `https`, which it is not yet. Its
+`Path` is the base path the board is served under — `/MFT_Events` in the
+organization, `/` without one (M13 S6, "Serving under a base path" below) —
+so it is never sent to another application on the same host. The unsigned `eb_persona` cookie it replaced is ignored, and deleted
+whenever a session is issued.
+
+**The secret** ([lib/auth/config.ts](../lib/auth/config.ts)). Required in every
+environment: at least 32 bytes, at least 10 distinct characters, no `<` or `>`.
+Missing or weak, every session check fails closed with a 500
+(`auth.misconfigured` in the log).
+
+**Each request** ([lib/auth/currentUser.ts](../lib/auth/currentUser.ts)), the
+first failing step deciding:
+
+1. read the cookie, then the configuration;
+2. **no cookie at all:** a refusal (`missing`), in every environment. There
+   is no default persona (M13 S3, C1, which replaced the development fallback
+   of S2);
+3. verify the token; a persona token outside development is `dev_token`;
+4. compare the IIS identity with `sub` ([lib/auth/identity.ts](../lib/auth/identity.ts)):
+   the `Authorization` header, `Bearer ` stripped, `EVENTS_IIS_DOMAIN\` required
+   when that is set and refused when it is not, the username pattern checked,
+   compared case-insensitively. Missing or malformed is `identity_unavailable`
+   — except on a development server, where a missing header is accepted;
+   someone else is `identity_mismatch`;
+5. a development token must name one of the five fixtures (`isPersonaId`);
+   anyone else is `not_persona`. Only the persona route issues one, for
+   nobody else — this states the rule where the token is used too.
+
+**The user is the token, and nothing else** (M13 S4, C1). Id, name and role
+come from the verified token; the initials and avatar accent are computed from
+its name and id by [lib/userDisplay.ts](../lib/userDisplay.ts), the same
+functions every list uses, so a person looks the same in the rail as in a list.
+Email and title are empty: nothing shows the signed-in person their own, and a
+route that needs someone's address reads it for that person. **No database
+read happens per request to decide or show who is signed in** — not
+`Events_Users` (S2's temporary primary-key read, M13-D-S2-2, is gone), not
+People. The session is a snapshot of the name and role sign-in found, for its
+one-hour life. Every failure is a refusal in every environment; nobody is ever
+resolved as somebody else.
+
+**What a refusal does.** Every refusal logs `auth.session_rejected` with the
+reason code and nothing else.
+- **In a route handler** it is a `401` `ApiError`, thrown before the handler
+  reads or writes anything; `withErrorHandling` answers it and audits it as
+  `denied` with the reason. Its `code` is `session_expired` (a new session
+  would fix it: `missing`, `expired`, `bad_signature`, `dev_token`,
+  `identity_mismatch`, `not_persona`, …) or `identity_unavailable` (it would
+  not). A `403` stays what it was: the person is known and not allowed.
+- **In a page or layout render** `getCurrentUser()` redirects instead
+  ([lib/auth/pageRefusal.ts](../lib/auth/pageRefusal.ts)): in production a
+  `session_expired` refusal goes to sign-in (`/api/user`), which comes back
+  signed in; under `next dev` to the persona choice
+  (`/unauthorized?reason=no_session` for no cookie, `?reason=session_expired`
+  for a refused one); `identity_unavailable` to
+  `/unauthorized?reason=identity_unavailable` everywhere, because signing in
+  could not fix it; a missing secret to `/server-error`. It tells the two cases apart from
+  the request context `withErrorHandling` enters. In a render the check runs
+  once per render (React `cache`), so `AppShell` and the page share one answer
+  and one log line, and the render's request id is noted first. The page's
+  audit row records `denied`, status 401 and the reason (or `error`, 500,
+  `session_misconfigured`). A full render whose layout refuses before the
+  page has started its audit row writes no page row; the log line still has
+  the request id. On a client-side navigation between board pages Next does
+  not re-render the shared layout, so the page's own `getCurrentUser()`
+  refuses and its row is written — which is why every board page must call
+  it itself (`check:auth` holds that).
+- **In the browser** `fetchJson` handles a `401 session_expired` itself: it
+  reloads the page once and its promise never settles, so no error is shown
+  and nothing is retried — the server refused before writing, and the person
+  repeats the action after the reload. Every other failure, `identity_unavailable`
+  and `403` included, is thrown as a `RequestError`, which now also carries
+  the response's `code`.
+
+**Organizational sign-in** ([lib/auth/signIn.ts](../lib/auth/signIn.ts),
+[app/api/user/route.ts](../app/api/user/route.ts), M13-D1–D4, D7). `GET
+/api/user?returnTo=…` always answers with a `303` redirect, never JSON, and is
+never cached. In order, the first failing step deciding:
+
+1. under `next dev`: the persona choice, without reading any identity (C3);
+2. the session secret, else `/server-error`;
+3. the loop guard: the `eb_signin` cookie counts sessions issued to this
+   browser, each within a minute of the previous one — the count expires a
+   minute after the last sign-in (`HttpOnly`, never `Secure`, and since M13 S6
+   the same `Path` as the session cookie); a fourth means the session cookie
+   is not coming back — a browser refusing it, or instances that do not share
+   the secret — and the person sees `/unauthorized?reason=session_not_stored`
+   instead of a redirect loop. A browser that keeps no cookies at all is not
+   caught: the count never comes back either, and the loop runs until the
+   browser's own redirect limit (true before S6 as well);
+4. the IIS identity, parsed as on every request. Missing or malformed:
+   `identity_unavailable`. A well-formed single word the username pattern does
+   not accept (a `#`, Hebrew letters) is `unsupported`: not eligible — the
+   pattern is not widened;
+5. **one directory read** ([lib/data/people.ts](../lib/data/people.ts)): the
+   People rows for the username (`TOP 2`), each with its `Events_UserRoles`
+   row and `Events_Users` mapping row. The People name comes from
+   `EVENTS_PEOPLE_TABLE` (default `dbo.People`), validated and bracket-quoted by
+   [lib/data/peopleTable.mts](../lib/data/peopleTable.mts); the username is a
+   parameter. None, two, inactive, or a People spelling a session cannot
+   carry: `/unauthorized?reason=not_eligible`, with nothing written. The name
+   never decides it (TASKS.md M13, M13-D4): the session carries
+   `employeeDisplayName()` ([lib/userDisplay.ts](../lib/userDisplay.ts)),
+   which shows a blank People name as the username and shortens one longer
+   than the token's 200 code units, between graphemes, with "…";
+6. the role: the role row's `organizer` or `admin`, otherwise `member`. Sign-in
+   never writes a role;
+7. the mapping row: the existing one, or a new one with only `Id` and
+   `UserName` (`db.users.ensureMapping`). Two first sign-ins racing each other
+   both insert; the filtered unique index lets one through and the other reads
+   the winner's row, so both get the same id;
+8. `issueSession` signs the token, **verifies it** with the same rules every
+   request applies, and only then sets the cookie; then the browser goes to
+   `returnTo` if it is a checked path inside the application
+   (`safeReturnPath`: no absolute or `//` URLs — checked again after dot
+   segments are normalized, so `/.//host` cannot become one — backslashes, control
+   characters, `/api` or the no-session pages), otherwise to `/events`.
+
+It logs `auth.sign_in` (`first_sign_in` / `repeat_sign_in`) or
+`auth.sign_in_refused` with a reason code only — never the username, name or
+header — and writes no audit row (M13-D7). What follows is audited as usual,
+with the employee's mapping id and People name as the actor. Nothing reads
+People to decide who is signed in: name and role travel in the token, so a
+change in People or in a role takes effect for the signed-in person at their
+next sign-in, within the hour. Showing *other* people does read People — see
+"Showing people" below.
+
+**The identity invariant: a username is never reused** (confirmed by the Owner
+on 2026-11-30, M13 final review R1). The board knows a person only by their
+People username: the `Events_Users` mapping row, its id and everything keyed
+by that id, and the `Events_UserRoles` row are found by username alone, and
+no People key is stored. That is correct only because the organization never
+gives a username that belonged to one employee to another, so:
+
+- a **mapping row** stays one person's for good, created once and never
+  updated or deleted;
+- a **role row** (`Events_UserRoles`, keyed by username) grants its role to
+  that one person, never to a successor;
+- **events hosted and co-hosted, invitations and registrations** stay with
+  the person they were made for, and an invite-only event stays hidden from
+  anyone else;
+- the **audit log**'s actor and subject ids name the same person for ever.
+
+If a username were given to a new employee, they would sign in to the old
+mapping row and inherit all of it — hosting, invite-only visibility,
+registrations, audit attribution and any role, admin included — with nothing
+in the board to notice: the duplicate-username refusal only sees two People
+rows that exist at the same time. **If the policy ever changes, the identity
+model is reassessed before any username is reused.** The design itself is
+M13-D1 ([dec_log.md](dec_log.md)); storing a People key such as `PersonID`
+was considered in the final review and not adopted, because the policy makes
+it unnecessary.
+
+**Showing people** (M13 S4; [lib/data/users.ts](../lib/data/users.ts),
+`toResolvedUser` in [lib/data/rows.ts](../lib/data/rows.ts)). Every user the
+board shows or reasons about — hosts, attendees, requesters, invitees, picker
+candidates, share recipients, the target of an invite, share or removal — is
+read by one statement shape: the `Events_Users` row, `OUTER APPLY` the first
+People row for its username (by `PersonID`) and the count of such rows, and a
+`LEFT JOIN` to `Events_UserRoles`. One pure function turns each row into a
+`ResolvedUser` — the `User` plus two server-only facts, `standing` and
+`hasEmail`:
+
+| Row | Name, email | Title | Role | `standing` |
+| --- | --- | --- | --- | --- |
+| Development fixture (no `UserName`) | stored | stored | stored | `fixture` |
+| Employee, one active People row | People `FirstName LastName` by `employeeDisplayName()` (the username when both are blank; shortened past 200 code units), People email | none (M13-D14) | role row's `organizer`/`admin`, else `member` — sign-in's rule (`directoryRole`) | `active` |
+| Employee, one inactive People row | People name (the same rule) and email | none | `member` | `inactive` |
+| Employee, no People row, or more than one | the fixed label `USER_LABELS.unavailable` ("משתמש לא זמין"), no email | none | `member` | `unavailable` |
+
+Initials (first letter of the first and the last word of the name, Hebrew and
+English alike; `?` when there is none) and the accent (a stable hash over
+the six accent tokens — of a fixture's user id, and of an employee's
+lower-cased People username, M13 S5 D3, which replaced S4's id-based key so an
+employee keeps one colour before and after their user row exists) are
+computed for everybody, fixtures included, and never stored. The role here is the effective role *other* people's permission
+checks use when they evaluate this person (M13-D-S4-4, Option A) — whether an
+employee admin can see an invite-only event, may be invited, or has a place a
+host can take back; it is never the signed-in person's own role, which comes
+only from their token. An inactive or unidentifiable employee holds no elevated
+role, so a missing or ambiguous directory row never grants anything and a host
+can still take back an inactive employee's place (M13-D14).
+
+Who is read, per screen — never per person, so never N+1:
+
+- **Board:** events and registrations, then one `db.users.getMany` of the
+  hosts of the visible events.
+- **Event page, not a host:** one `getMany` of the hosts and everyone
+  `going`. Nothing host-only is built.
+- **Event page and every API route that loads an event's detail, for a
+  host:** one `getMany` of the hosts, everyone with a registration and
+  everyone invited. Nothing reads the whole directory any more: S4's
+  full-list read for the pickers (`db.users.list()`, `pickers`) was removed
+  in S5, when the pickers moved to the People search below.
+- **Invite, share and removal routes:** `db.users.get` of the one target.
+- **Personas:** `getMany` of the five fixtures.
+
+`getMany` de-duplicates the ids, drops malformed ones, and binds at most 500
+per statement (`ID_BATCH`; SQL Server allows 2,100 parameters, and 2008 R2 has
+no `STRING_SPLIT` or JSON to pass a list); no ids, no statement. Lists strip
+the email address — they reach the browser, and screens never show one — and
+keep `hasEmail`; only `get`, which the share route sends with, keeps it.
+
+**New invitations and shares** go only to people `isAddressable()`
+([lib/permissions.ts](../lib/permissions.ts)): an active employee, or a
+fixture **on a development server only** (C3, C4; S5, D2 — the same
+`isDevelopment()` rule that confines signing in as a persona). The People
+search leaves everyone else out — and share candidates also need `hasEmail` —
+and every invite (`POST`) and share route, by id or by username, answers
+anyone else with the same `404` as nobody at all (reason `invitee_unavailable` /
+`recipient_unavailable` in the audit row), so the answer does not reveal
+whether someone left. Nothing already there is taken away: an inactive or
+unidentifiable employee stays on the invite list and in the attendee lists,
+keeps their registration, and a `going` one still counts; revoking their
+invitation stays open.
+
+**Finding people** (M13 S5; [lib/people.ts](../lib/people.ts),
+`searchDirectory` in [lib/data/people.ts](../lib/data/people.ts),
+[app/api/events/[id]/people/route.ts](../app/api/events/[id]/people/route.ts),
+[components/events/PeopleSearch.tsx](../components/events/PeopleSearch.tsx)).
+The invite and share dialogs hold no list. The host types the beginning of a
+name or username — one character is enough; after 250 ms the dialog sends
+`POST /api/events/[id]/people` with `{ q, purpose }` — a POST so the text is
+never in a URL (D1) — and shows at most five people. An empty or
+all-whitespace field asks nothing.
+
+- **The route** answers only a manager: 404 for an event the caller cannot
+  see, 403 if they cannot manage it, 400 (a fixed message, never the text)
+  unless `purpose` is `invite` or `share` and `q` is 1–50 characters after
+  trimming (control characters refused), 409
+  when inviting or sharing is closed. It reads and writes nothing else: no
+  audit row (C5), and the log names it by pattern.
+- **The candidates:** on a development server, the fixtures whose stored name,
+  or a word in it, **begins with** the text (D2); then one statement over
+  People — `TOP (501)` active rows with a username whose first name, last
+  name, `first last` (each part trimmed) or username **begins with** the
+  text: "dan" finds Daniel, "niel" does not, "daniel r" finds Daniel Ross
+  (`prefixPattern`: LIKE wildcards bracketed, one `%` after; the text a
+  parameter), in first name, last name, `PersonID` order, each with how many
+  People rows carry that username and its mapping and role rows. The
+  trimmed names are not index-friendly, so this still reads People in full
+  (27–124 ms on DEV, 2026-11-26). A one-letter search often reaches the
+  cap; that is what `incomplete` is for. (S5 shipped a two-character
+  contains search first; the follow-up replaced it, M13-D-S5-9.)
+- **The rules decide, in the application:** each candidate is resolved by
+  `toResolvedUser` (an employee with no user row yet has an empty id, which
+  no list or host can match) and kept only if `canOfferInvitation` (an
+  addressable person `getInvitationAvailability()` would let in) or
+  `canOfferShare` (addressable, with an address, not the caller, able to see
+  the event — already invited included) says so, plus sign-in's username
+  pattern. Walking stops at five. At most 500 People rows are walked (D4):
+  if the statement returned 501 and fewer than five were kept, the answer is
+  `incomplete`, and the dialog asks for more letters instead of saying nobody
+  matches; whoever was found is still shown.
+- **A result** is `{ userId | username, name, initials, accent }` — a fixture
+  by id, an employee by username (C1); never an address, title or standing.
+- **The dialog** keeps ticks across searches (shown above the results),
+  aborts the previous request on every keystroke and uses an answer only for
+  the text now in the field, and sends each ticked person to the route that
+  matches how they are identified (`personRequest`: a fixture's id in the
+  path, an employee's username in the body). The field's placeholder is
+  "שם או שם משתמש". Motion (M13-D-S5-10 to D-S5-13), all from existing
+  patterns and timing tokens and instant under reduced motion:
+  - **results** sit in an area at least five rows high, so typing never
+    moves the dialog; a long name or two-line note makes it slide taller
+    once, and it stays that tall until the dialog closes. Rows are keyed by
+    person: a newcomer fades in (120 ms, the menu's fade-and-rise), whoever
+    stays keeps their DOM node and does not animate, whoever leaves goes at
+    once. A note fades in when it appears or changes. Bottom padding in the
+    area and the ticked list holds a rising row, so it never flashes a
+    scrollbar;
+  - **loading**: the last answer stays as it was; only a text still
+    unanswered 400 ms after it changed dims it, or shows "מחפשים…" where there
+    was nothing. That clock is separate from the 250 ms request pause and
+    delays nothing; a new text, an emptied field (which also forgets the last
+    answer) or closing clears it;
+  - **ticked people** live in an area that is empty — no height — until
+    someone is ticked, then slides open, grows and shrinks with the ticks up
+    to about three and a half rows, and scrolls inside itself beyond that,
+    bringing the newest into view. No limit on how many. The slide is
+    `useHeightTransition` ([components/ui/useHeightTransition.ts](../components/ui/useHeightTransition.ts),
+    moved out of the event form unchanged) in its `automatic` mode, so a
+    batch trimming the ticks slides too;
+  - **keyboard**: ticking or unticking from the keyboard moves the focus
+    with the person to their row in the other list, or to the field.
+
+**Acting on an employee by username** (M13-D12):
+`POST /api/events/[id]/invitations/by-username` and
+`POST /api/events/[id]/share-emails/by-username`, each with the JSON body
+`{ "username": "…" }`, beside the id routes. The username is in the body,
+never the URL, so access logs that keep paths do not record whom a host acted
+on (M13-D-S5-14); whether IIS or a proxy logs bodies is a deployment check.
+The body is read after the 404 and 403 (`readUsernameBody` in
+[lib/people.ts](../lib/people.ts)): malformed JSON, `null`, no `username`, a
+non-string, or an empty or blank value is a 400 with fixed words that echo
+nothing; a string no username could be, or one People does not know, is the
+same 404 as any ineligible employee. Both read the employee with sign-in's own People read and rules
+(`resolveEmployee`: one active People row, an acceptable username that is the
+one asked for, a usable name) — anyone else is the same 404. Inviting
+(`createEmployeeInvitation`) runs the invitation rule **before** writing
+anything, creates the user row only if there is none (`ensureMapping`, whose
+unique index makes a race end with one row), then invites through the locked
+write every invitation uses; it writes no role and no registration. Sharing
+creates no row: both share routes run `shareEvent` in
+[lib/shareEmail.ts](../lib/shareEmail.ts), which reads the address from People
+for an employee. A by-username route records the person's user id as its
+audit subject (`noteAuditSubjectUser`), never the username; logs and audit
+name the route by pattern.
+
+`/unauthorized` shows a fixed text per reason (`no_session`,
+`session_expired`, `identity_unavailable`, `not_eligible`,
+`session_not_stored`); under `next dev`, for the first two, it offers the five
+personas (`PersonaPicker`), which issue a session through `/api/session`.
+
+**The proxy** ([proxy.ts](../proxy.ts)). A `GET` or `HEAD` page request that
+carries **no** `eb_session` cookie is redirected before any page code runs: to
+`/api/user?returnTo=<the page>` in production, to
+`/unauthorized?reason=no_session` under `next dev`. It checks only whether the
+cookie exists, never whether it is valid, never touches `/api`,
+`/unauthorized` or `/server-error`, and writes no audit row. It is a shortcut,
+not a security boundary: every check above runs in server code whether or not
+the proxy redirected.
+
+**Development and production.** Only `next dev` counts as development:
+`isDevelopment()` ([lib/auth/routes.ts](../lib/auth/routes.ts)) needs
+`NODE_ENV === "development"` at run time *and* a build that is not a
+production build. The second is `process.env.NODE_ENV` written literally,
+which Next replaces with the build's own mode in every bundle — `"production"`
+for `next build` — so a production build started with `NODE_ENV=development`
+(which `next start` keeps, with only a warning) still refuses personas,
+persona tokens and requests without an IIS identity (M13 final review I1,
+verified on a local production build). Anything else, unset included, is
+production.
+
+| | Development (`next dev`) | Any other build |
+| --- | --- | --- |
+| No cookie | Page: the persona choice. API: `401 session_expired` | Page: sign-in, then back. API: `401 session_expired` |
+| Invalid, tampered, expired or rejected cookie | Page: the persona choice. API: `401` | Page: sign-in. API: `401` |
+| Organizational sign-in (`/api/user`) | Not available; sends to the persona choice | Signs in whoever IIS authenticated, if People allows |
+| Persona switcher, `/api/session` | Rendered; issues persona sessions | Not rendered (`CurrentUser` shows who is signed in); the route answers 404 |
+| Persona (`dev: true`) token | Accepted | Refused (`dev_token`) |
+| Missing IIS header | Accepted on a request | Refused (`identity_unavailable`) |
+
+**The IIS trust boundary.** The identity comparison only means something if
+IIS replaces any `Authorization` header a browser sends with the identity it
+authenticated. That, the domain and username format IIS really sends, that
+Windows usernames match `People.UserName`, the production People name with a
+SELECT-only grant, and one secret shared by every PM2 instance are
+**deployment prerequisites**: none of them has been tested against a real IIS
+deployment. The local production-build tests simulate the header; they prove
+the application's logic, not the infrastructure. So does Next.js being
+reachable only through IIS: a server reachable directly would accept any
+identity in a header. How each is checked in the organization is
+[docs/deployment.md](../docs/deployment.md); whether it has been, the
+verification matrix in [s_status.md](s_status.md).
+
+**Deployment shape** (as the owner described it; none of it is configured in this
+repository). IIS, with Windows authentication, serves `/MFT_Events` and
+forwards to Next.js (`next start`) run by PM2; the application reads its
+settings from one `.env.local` in its directory, at build and at start
+([docs/deployment.md](../docs/deployment.md) "The environment file"), and the
+database scripts read the same file. The Events tables and People are in
+different databases on the same SQL Server instance in production, and in one
+database on DEV. One SQL login, in `EVENTS_DB_CONNECTION_STRING`, serves the
+application and the migrations alike (M13-D-S7-8); its required permissions
+are docs/deployment.md B2, and People stays SELECT-only to it.
+
+**Serving under a base path** (M13 S6, M13-D10 and its S6 correction in
+[dec_log.md](dec_log.md)). In the organization the board is
+`http://company/MFT_Events/events`; IIS forwards the prefix unchanged, and
+Next.js serves the app under it (`basePath`). Local development runs without
+one.
+
+- **The setting.** `NEXT_PUBLIC_EVENTS_BASE_PATH`: unset or empty, or a path
+  such as `/MFT_Events` — validated by `parseBasePath`
+  ([lib/basePath.ts](../lib/basePath.ts)) in `next.config.ts`, so a malformed
+  value fails the build. `next.config.ts` passes it to Next as `basePath`
+  and also through `env`, which inlines it into every bundle at build time,
+  empty included: Next leaves a `NEXT_PUBLIC_` variable that is *unset* at
+  build to be read at run time, in server code only, which would let a root
+  build follow whatever the server was later started with.
+- **Build and start must agree.** `next start` reads `next.config.ts` again,
+  so Next's routing follows the variable at start while the prefix the app
+  adds itself was frozen at build. A server started with a different value
+  cannot work, so `register()` in `instrumentation.ts` runs
+  [lib/basePathGuard.ts](../lib/basePathGuard.ts) first: it compares the
+  inlined build value with the variable read at start by a computed name
+  (which no build step can inline), and on a difference — or a malformed
+  start value — logs `config.base_path_mismatch` with a reason code (no
+  values) and ends the process with exit code 1. Each deployment path needs
+  its own build.
+- **App paths everywhere.** Code passes paths relative to the app
+  (`/events/…`, `/api/…`). Next adds the prefix to `<Link>`, the router and
+  `redirect()` in a page. It does **not** add it to a browser `fetch`, a
+  redirect a route handler or the proxy builds (`NextResponse.redirect`,
+  `redirect()` in a route handler, a raw `Location`), or a cookie path
+  (verified on Next 16.3.1). Those go through `withBasePath`, once each:
+  `fetchJson` ([lib/api.ts](../lib/api.ts)), the proxy's no-session redirect
+  ([proxy.ts](../proxy.ts)), the sign-in route's `Location`
+  ([app/api/user/route.ts](../app/api/user/route.ts)), `cookiePath` for both
+  cookies, and the shared link ([lib/shareLinks.ts](../lib/shareLinks.ts)).
+  `withBasePath` throws — never repairs — for anything that is not an app path
+  or that already carries the prefix. A page's refusal target stays an app
+  path, because `redirect()` in a page prefixes it.
+- **What the server sees.** The proxy's `nextUrl.pathname`, its matcher and a
+  route handler's `request.url` carry no prefix, so the proxy's rule, route
+  labels in the log and the audit route patterns are unchanged. A request
+  outside the prefix is a 404 that never reaches the proxy. The prefix is
+  case-sensitive (`/mft_events` is a 404).
+- **`returnTo`** is an app path. `safeReturnPath` refuses one that already
+  starts with the prefix and returns to the board instead, so sign-in can
+  never send the browser to a doubled prefix; every earlier rule (no other
+  host, no API, no no-session page) is unchanged.
 
 ### Data layer — `lib/db.ts` and `lib/data/`
 
@@ -222,6 +656,9 @@ request id.
   statement. It is an INSERT on the pool, never inside a business transaction.
 - `db.audit.record` joins the two.
 - `getCurrentUser()` records the actor in the request context (`noteActor`).
+  A refused session records no actor: an API row is `denied`, 401, with the
+  reason code; a refused page's row is the same (M13 S2) — see "Sessions and
+  sign-in".
 - **API actions (S4).** The 14 mutating handlers declare their operation where
   they are exported -- `withErrorHandling(handler, { audit: "event.publish" })`
   -- and `withErrorHandling` does the rest after the handler settles: it builds
@@ -242,7 +679,8 @@ request id.
   starts as `error`; the page states `success`, `notFound()` or `denied()`
   before it renders or 404s. The row is written after the response, one per
   render, none for a prefetch. Nothing else -- `AppShell`, the `/` redirect,
-  the not-found page -- writes a row.
+  the not-found page, `/unauthorized`, `/server-error`, the proxy's redirect
+  -- writes a row.
 
 The table is append-only by convention, enforced on application SQL by
 `check:tsql`. It has no foreign keys and is not cleared by `db:reset`.
@@ -282,10 +720,11 @@ runs. That is an accepted residual risk, recorded in
 
 ### API layer — `app/api/`
 
-Route handlers, not Server Actions, so the authorisation boundary is one obvious
-layer. Every handler is wrapped in `withErrorHandling`, reads bodies with
-`readJson`, throws `ApiError` for anything the caller got wrong, and returns a
-plain object on success. Client code always goes through `fetchJson`, which
+Route handlers — the default in [CLAUDE.md](../CLAUDE.md), and so far the
+only kind — so the authorisation boundary is one obvious layer. Every
+handler is wrapped in `withErrorHandling`, reads bodies with `readJson`,
+throws `ApiError` for anything the caller got wrong, and returns a plain
+object on success. Client code always goes through `fetchJson`, which
 unwraps the payload and throws the server's message — as a `RequestError`,
 an ordinary `Error` that also carries the HTTP status, for the caller that has
 to tell a stale page (4xx) from a failed service behind the route (5xx).
@@ -321,7 +760,12 @@ logic that lives in the route is turning that answer into a status code. See
   `EventMetaDetails`, `CapacityMeter`), and `EventBackdrop`, the board's
   decorative illustration.
 - `layout/` — the app frame: `AppShell` (the navigation rail, or the top bar on a
-  narrow screen), `RailLink` and `PersonaSwitcher`.
+  narrow screen), `RailLink`, `PersonaSwitcher` (development only) and
+  `CurrentUser` (its read-only replacement elsewhere, announced once at every
+  width from one `srOnly` line, "מחובר/ת בתור" with the name and role, while
+  the avatar and the visible text are `aria-hidden`); and, for pages with no
+  session, `StandalonePage`, `NotFoundContent` and `PersonaPicker` (the
+  development recovery on `/unauthorized`).
 
 `EventCard` renders only what it is passed — deriving counts, attendees and the
 viewer's own status is the caller's job. Check these three directories before
@@ -390,10 +834,14 @@ to the convention; it is part of it. Email is not part of this document at all:
 it is a separate rendering target that declares its own direction — see
 "Email" below.
 
-Rubik is the interface font, loaded through `next/font` with the Hebrew *and*
-Latin subsets and first in `--font-sans`, with only system faces behind it, so
-Latin inside a Hebrew sentence keeps the same face. Geist Mono is loaded for
-monospaced text alone.
+Rubik is the interface font, with Hebrew *and* Latin (and Latin Extended)
+coverage, first in `--font-sans`, with only system faces behind it, so Latin
+inside a Hebrew sentence keeps the same face. Geist Mono is loaded for
+monospaced text alone (`code`, `kbd`, `pre`). Both are committed in
+[app/fonts/](../app/fonts/README.md) — Google Fonts' own web subsets, with
+their OFL licences — and loaded by `next/font/local` in
+[app/fonts/fonts.ts](../app/fonts/fonts.ts), so a build needs no internet
+access (M13 final review R2; the organization's network has none).
 
 The seeded fixtures in [lib/seed.ts](../lib/seed.ts) are deliberately not
 translated — their titles, names and venues are still English. That is what
@@ -921,7 +1369,7 @@ beside their reason; a whole-form refusal from the server is a tinted notice
 above the actions. On a phone the segments stack and the primary action
 stretches beside Cancel, in source order. Switching the location type, or
 ticking and unticking "no limit", slides the height of the fields it shows
-(`useHeightTransition` in the form) rather than jumping: the fields are still
+(`useHeightTransition`, now shared in `components/ui/`, unchanged) rather than jumping: the fields are still
 swapped at once and the ones that no longer apply leave the DOM as before, and
 the inline height is only there while it slides. The "no limit" checkbox stays
 outside the sliding wrapper, so its focus ring is never clipped.
@@ -1240,13 +1688,14 @@ other access the list is **dormant**: kept exactly as it was, read-only, and
 counting again if the event goes back to `invite`.
 
 **Who sees it.** The detail loader builds `invitations` — who is on the list,
-each one's registration status (read, never written), what may be done about
-each, and the **candidates** who may be added — **only when
-`viewerCanManage`**, and leaves it `null` for everyone else, an invitee
-included. `null` rather than the queue's empty array, because an empty list is
-meaningful to a host. The candidates are worked out by the same rule the route
-runs, so the picker offers nobody the server would refuse — but they are a
-projection of the rule, not the authority; the route asks again.
+each one's registration status (read, never written) and what may be done
+about each — **only when `viewerCanManage`**, and leaves it `null` for
+everyone else, an invitee included. `null` rather than the queue's empty
+array, because an empty list is meaningful to a host. Who may be *added* is
+not built here since M13 S5: the picker asks the People search ("Finding
+people" above), which applies the same rule the route runs, so it offers
+nobody the server would refuse — but it is a projection of the rule, not the
+authority; the route asks again.
 
 **How the writes are made safe.** `db.events.invite` and
 `db.events.revokeInvitation` change one row, never the whole list — the list
@@ -1263,10 +1712,11 @@ error or a silent success.
 **Server and client.** `InvitationList` is a Server Component that derives
 nothing; it renders nothing at all on an event that is not invite-only and has
 no dormant rows. Its one client leaf, `InvitationActions`, holds the picker and
-the revoke buttons, and receives ids, names and job titles — never the event or
-anybody's email. The picker is a dialog in which a host ticks several people
-and invites them, but it sends **one per-person request at a time** through
-the same route, best effort: a refusal for one does not stop or undo the
+the revoke buttons; the revoke buttons receive ids and names, the picker only
+the event's id — never the event or anybody's email. The picker is a dialog in
+which a host searches, ticks several people and invites them, but it sends
+**one per-person request at a time** through the route that matches each
+person (by id for a fixture, by username for an employee), best effort: a refusal for one does not stop or undo the
 others, one toast sums up the batch, and the view refreshes once after the
 last. The dialog closes when every invitation went through, stays open with
 only the refused people still ticked when any did not, and cannot be
@@ -1287,9 +1737,12 @@ POST /api/events/[id]/share-emails/[userId]   email this person the link -> { se
 ```
 
 **The link.** `buildEventShareUrl()` in [lib/shareLinks.ts](../lib/shareLinks.ts)
-is the one place it is built: `<EVENTS_APP_BASE_URL>/events/<id>`. The origin is
-configuration, never the request's `Host` header, and only a bare `http`/`https`
-origin is accepted. When it is missing or unusable the function returns `null`,
+is the one place it is built: `<EVENTS_APP_BASE_URL><base path>/events/<id>` —
+`http://company/MFT_Events/events/<id>` in the organization (M13 S6). The origin
+is configuration, never the request's `Host` header, and only a bare
+`http`/`https` origin is accepted; the base path comes from the build alone, so
+a value with a path is still refused rather than becoming a second source of the
+prefix. When it is missing or unusable the function returns `null`,
 and the Share menu says sharing is unavailable — the rest of the page is
 unaffected, and nothing falls back to another origin. Because the link is the
 canonical URL, whoever opens it is answered by `canViewEvent()` as if they had
@@ -1298,8 +1751,8 @@ typed it: an invite-only event stays a 404 for anyone not on its list.
 **The rule.** `getSharingAvailability()` closes sharing on a draft, a cancelled
 event and one that has started, and nothing else; *who* may share is
 `canManageEvent()`. On the detail page, `shareState()` asks it on the server
-and hands the header's `ShareMenu` either the finished URL and the recipients
-while it is open, or the sentence naming the reason — or the "unavailable"
+and hands the header's `ShareMenu` either the finished URL while it is open,
+or the sentence naming the reason — or the "unavailable"
 note when the base URL is not configured — which the menu shows as a disabled
 item's note.
 
@@ -1309,21 +1762,25 @@ does not refresh the page. If the clipboard is refused — a denied permission,
 or an origin that is not a secure context — it says so and opens a dialog with
 the URL in a read-only field to copy by hand.
 
-**Who can be emailed.** The detail loader builds `shareRecipients` **only when
-`viewerCanManage`**, and leaves it `null` for everyone else: every user
-`canViewEvent()` admits, minus the viewer — on an invite-only event, its
-invitees, hosts and admins — and empty while sharing is closed. The picker
-receives ids, names and job titles, never an address. It is a projection of the
-rules, not the authority: the route asks again.
+**Who can be emailed.** Since M13 S5 the dialog finds recipients through the
+People search with `purpose: "share"`: people `canViewEvent()` admits, minus
+the caller, with a usable address — on an invite-only event its invitees,
+hosts and admins — and nobody while sharing is closed. A result carries a
+name, initials, an accent and an id or username, never an address. It is a
+projection of the rules, not the authority: the route asks again.
 
-**The route.** **No body**: the session says who is sending, the URL says which
-event and to whom, and the address, the names and the link are all read on the
-server. In the order the code runs them, it refuses with:
+**The routes.** Two since M13 S5 — by id, and by username for an employee —
+which differ only in how they find the recipient and both run `shareEvent()`
+([lib/shareEmail.ts](../lib/shareEmail.ts)). **No body**: the session says who
+is sending, the URL says which event and to whom, and the address, the names
+and the link are all read on the server (an employee's from People). In the
+order the code runs them, they refuse with:
 
 1. 404 — the event is missing or the caller may not see it (`getEventForViewer()`);
 2. 403 — the caller may not manage it;
 3. 409 — sharing is closed;
-4. 404 — the recipient is not a person in the product;
+4. 404 — the recipient is not a person in the product, or is one nobody may
+   start something new with (`isAddressable()`);
 5. 409 — the recipient is the caller, or cannot see the event;
 6. 503 — no usable `EVENTS_APP_BASE_URL`;
 7. 409 — the recipient's stored address is not plausible;
@@ -1333,10 +1790,11 @@ server. In the order the code runs them, it refuses with:
     error.
 
 Steps 7–10 happen inside `sendEventShareEmail()` and `sendMail()`, which return
-a result the route maps to a status. Every refusal before step 10 is decided
-without contacting the mail service. Each operational failure carries a short,
-fixed message; the mail service's status and response stay in the server log.
-The route's header comment lists the same statuses, but not in this order.
+a result `shareEvent()` maps to a status. Every refusal before step 10 is
+decided without contacting the mail service, and neither route writes
+anything. Each operational failure carries a short, fixed message; the mail
+service's status and response stay in the server log. The header comment of
+`lib/shareEmail.ts` lists the same statuses, but not in this order.
 
 **Sending.** People are picked, counted and emailed inside one dialog, opened
 from the Share menu. It sends **one request per recipient, in sequence**, best
@@ -1464,6 +1922,13 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | Concern | Lives in |
 | --- | --- |
 | Identity | [lib/session.ts](../lib/session.ts) — server only |
+| Session tokens, the cookie, the secret, the IIS identity check, sign-in, page refusals | [lib/auth/](../lib/auth/) — server only, except [lib/auth/routes.ts](../lib/auth/routes.ts) (paths, `returnTo` checks and the proxy's rule, no secrets) |
+| The People directory (read-only) and the employee mapping rows | [lib/data/people.ts](../lib/data/people.ts), [lib/data/peopleTable.mts](../lib/data/peopleTable.mts) and `insertUserMapping` in [lib/data/users.ts](../lib/data/users.ts) — server only |
+| Reading and showing users: the People-backed user read, batching, and the resolver | [lib/data/users.ts](../lib/data/users.ts) and `toResolvedUser` in [lib/data/rows.ts](../lib/data/rows.ts) — server only |
+| Initials, avatar accent, a People name and the role rule, shared by sign-in, the session and the lists | [lib/userDisplay.ts](../lib/userDisplay.ts) — pure |
+| Who may be offered as a new invitee or share recipient | `isAddressable`, `canOfferInvitation`, `canOfferShare` in [lib/permissions.ts](../lib/permissions.ts) |
+| The People search and acting on an employee by username | [lib/people.ts](../lib/people.ts) (server only), the search statement in [lib/data/people.ts](../lib/data/people.ts), the dialog part in [components/events/PeopleSearch.tsx](../components/events/PeopleSearch.tsx) |
+| Sending a share email, for both share routes | [lib/shareEmail.ts](../lib/shareEmail.ts) — server only |
 | Persistence boundary, ids and timestamps | [lib/db.ts](../lib/db.ts) — server only |
 | SQL and data access | [lib/data/](../lib/data/) — server only; connection string and pool in [lib/data/client.ts](../lib/data/client.ts) |
 | Soft deletion, the `DeletedAt IS NULL` read filter and the event-row lock (`lockEvent`) | [lib/data/events.ts](../lib/data/events.ts) |
@@ -1481,6 +1946,8 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | Removing and restoring an attendee | [app/api/events/\[id\]/registrations/\[registrationId\]/remove/route.ts](../app/api/events/[id]/registrations/[registrationId]/remove/route.ts) · [.../restore/route.ts](../app/api/events/[id]/registrations/[registrationId]/restore/route.ts) |
 | Inviting a person and revoking an invitation | [app/api/events/\[id\]/invitations/\[userId\]/route.ts](../app/api/events/[id]/invitations/[userId]/route.ts) · writes in [lib/data/events.ts](../lib/data/events.ts) |
 | An event's share link, and its origin | [lib/shareLinks.ts](../lib/shareLinks.ts) — server only |
+| The base path the board is served under, and adding it to a URL | [lib/basePath.ts](../lib/basePath.ts) (the setting, `withBasePath`, the cookie path; client-safe); the start-up check in [lib/basePathGuard.ts](../lib/basePathGuard.ts) |
+| Deploying in the organization: the steps, owners, checks, rollback and troubleshooting | [docs/deployment.md](../docs/deployment.md); the production values template [.env.deployment.example](../.env.deployment.example); what has been verified: the matrix in [s_status.md](s_status.md) |
 | Emailing a person an event's link | [app/api/events/\[id\]/share-emails/\[userId\]/route.ts](../app/api/events/[id]/share-emails/[userId]/route.ts) |
 | Email content, rendering and delivery | [lib/emails/](../lib/emails/) · [lib/services/](../lib/services/) — the latter server only |
 | Email templates, their Outlook constraints and the email palette | [emails/](../emails/) — the headers of [BaseEmail.tsx](../emails/BaseEmail/BaseEmail.tsx) and [BaseEmailStyles.ts](../emails/BaseEmail/BaseEmailStyles.ts) |
@@ -1493,6 +1960,7 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | Design tokens | [app/styles/tokens.css](../app/styles/tokens.css) |
 | Language, direction and fonts | [app/layout.tsx](../app/layout.tsx) — `lang`, `dir` and the font variables · font stack in [app/styles/tokens.css](../app/styles/tokens.css) |
 | UI kit barrel | [components/ui/index.ts](../components/ui/index.ts) |
+| Sliding a height when content swaps (the event form, the ticked people) | [components/ui/useHeightTransition.ts](../components/ui/useHeightTransition.ts) |
 | A choice in a form — segments, chips, a labelled group | [components/ui/SegmentedControl.tsx](../components/ui/SegmentedControl.tsx) · [components/ui/Chip.tsx](../components/ui/Chip.tsx) · `Field` with `group` in [components/ui/Field.tsx](../components/ui/Field.tsx) |
 | The viewer's own registration badge, and which statuses it leaves out | `ViewerRegistrationBadge` in [components/events/EventMeta.tsx](../components/events/EventMeta.tsx) |
 | The approval queue, and its decision buttons | [components/events/ApprovalQueue.tsx](../components/events/ApprovalQueue.tsx) · [components/events/RequestDecisionActions.tsx](../components/events/RequestDecisionActions.tsx) |

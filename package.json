@@ -12,6 +12,7 @@
     "email:preview": "npx react-email dev --port 3002",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
+    "check:auth": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-auth.mts",
     "check:tsql": "node scripts/check-tsql-compat.mts",
     "check:redaction": "node scripts/check-redaction.mts",
     "check:logging": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-logging.mts",
@@ -23,6 +24,7 @@
   "dependencies": {
     "@react-email/components": "^1.0.12",
     "@react-email/render": "^2.0.8",
+    "jose": "6.2.17",
     "mssql": "^12.7.1",
     "next": "16.3.1",
     "react": "19.2.8",

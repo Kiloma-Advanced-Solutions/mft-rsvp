@@ -1,89 +1,161 @@
 /**
  * Who is using the app right now. SERVER ONLY.
  *
- * There is no real authentication here and there should not be — the exercise
- * is about authorisation rules, not about login screens. You "sign in" by
- * picking a persona from the switcher at the top of the navigation rail — the
- * avatar in the top bar on a narrow screen — which writes a cookie.
+ * Since M13 a person is identified by a signed session token in the
+ * `eb_session` cookie, checked on every request against the identity IIS
+ * authenticated. The checks themselves live in `lib/auth/` and are described
+ * there; this module connects them to Next -- the request's cookies and
+ * headers -- and to the database, and is what pages, layouts and route
+ * handlers import.
  *
  * Treat `getCurrentUser()` as the trusted source of identity on the server.
  * Never let the client tell an API route who it is via the request body.
+ *
+ * A session starts in one of two places. In a production build, organizational
+ * sign-in at `/api/user` (`signIn` below) starts one for whoever IIS
+ * authenticated. Under `next dev`, where there is no IIS, the persona switcher
+ * asks `/api/session` for one of the five development fixtures; in any other
+ * build there are no personas.
  */
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { cache } from "react";
 
+import { ApiError } from "./api";
+import { requireSessionConfig, isDevelopment } from "./auth/config";
+import {
+  LEGACY_PERSONA_COOKIE,
+  SESSION_COOKIE,
+  SIGN_IN_ATTEMPTS_COOKIE,
+  sessionCookieOptions,
+  signInAttemptsCookieOptions,
+} from "./auth/cookie";
+import { createCurrentUserResolver } from "./auth/currentUser";
+import { pageRefusalFor } from "./auth/pageRefusal";
+import { isPersonaId, personaRank } from "./auth/personas";
+import { createSignIn } from "./auth/signIn";
+import { signSession, verifySession, type SessionSubject } from "./auth/token";
+import { PeopleConfigError } from "./data/people";
 import { db } from "./db";
-import { noteActor } from "./requestContext";
-import { DEFAULT_USER_ID, PERSONA_ORDER } from "./seed";
+import { API_ERRORS } from "./labels";
+import { log } from "./log";
+import { PERSONA_ORDER } from "./seed";
+import { inRouteHandler, notePageRefusal, noteRequestId } from "./requestContext";
+import { requestIdFrom } from "./requestId";
 import type { User } from "./types";
 
-export const SESSION_COOKIE = "eb_persona";
+const readAuthorization = async () => (await headers()).get("authorization");
+
+const resolveCurrentUser = createCurrentUserResolver({
+  readSessionCookie: async () => (await cookies()).get(SESSION_COOKIE)?.value,
+  readAuthorization,
+});
 
 /**
- * The signed-in persona. Falls back to the default when the cookie is missing
- * or points at a user who no longer exists, so this never returns null and
- * callers never have to handle a logged-out state.
+ * The same check for a page or layout render, run once per render: `AppShell`
+ * and the page both ask, and React's `cache` -- scoped to one server render --
+ * hands the second the first one's answer, refusal included. So a refused page
+ * logs its refusal once, and a valid one verifies its token once.
+ *
+ * A refusal becomes a redirect (`pageRefusalFor`): a page cannot answer with a
+ * JSON 401, and it must never render as anyone else instead. The render's
+ * request id is noted first, so the refusal's log line carries it even when
+ * the layout gets here before the page's audit helper has run.
+ */
+const resolveForRender = cache(async (): Promise<User> => {
+  noteRequestId(requestIdFrom((await headers()) as Headers));
+  try {
+    return await resolveCurrentUser();
+  } catch (error) {
+    const refusal = pageRefusalFor(error, { development: isDevelopment() });
+    if (refusal === null) throw error;
+    notePageRefusal({ status: refusal.status, reason: refusal.reason });
+    redirect(refusal.target);
+  }
+});
+
+/**
+ * The signed-in user. When there is no valid session for this person -- see
+ * `lib/auth/currentUser.ts` for every check -- a caller that gets a user back
+ * may act as them, and one that does not never runs on:
+ *
+ *   - in a route handler it throws the 401 `ApiError`, which
+ *     `withErrorHandling` answers before the handler has written anything;
+ *   - in a page or layout it redirects -- to sign-in in production, to the
+ *     persona choice under `next dev`, to `/unauthorized` when IIS sent no
+ *     usable identity, to `/server-error` when the server is misconfigured --
+ *     never rendering the page.
+ *
+ * There is no default person (M13 S3, C1): no cookie is no session, in every
+ * environment.
  *
  * It also tells the request context who it resolved (`noteActor`), so the
- * audit log can record the actor without a second lookup -- with `fallback`
- * true only when the default persona stood in. The first resolution in a
- * request wins. Nothing else about the answer changes.
+ * audit log can record the actor without a second lookup.
  */
-export async function getCurrentUser(): Promise<User> {
-  const cookieStore = await cookies();
-  const id = cookieStore.get(SESSION_COOKIE)?.value;
-
-  const user = id ? await db.users.get(id) : null;
-  if (user) {
-    noteActor(user, false);
-    return user;
-  }
-
-  const fallback = await db.users.get(DEFAULT_USER_ID);
-  if (!fallback) {
-    throw new Error(
-      `Seed data is missing the default persona "${DEFAULT_USER_ID}".`,
-    );
-  }
-  noteActor(fallback, true);
-  return fallback;
+export function getCurrentUser(): Promise<User> {
+  return inRouteHandler() ? resolveCurrentUser() : resolveForRender();
 }
 
 /**
- * The personas on offer, in the order the switcher should show them.
+ * The personas on offer, in the order the switcher should show them: the five
+ * development fixtures, and nobody else. Empty outside a development server,
+ * where there is no switching -- and nothing is read there.
  *
- * A separate question from `db.users.list()`, which stays a general-purpose read
- * with no opinion about presentation. Where a user row sits in a list is not a
- * fact about the row, so the order is `PERSONA_ORDER` in `lib/seed.ts` and lives
- * here rather than in the store: this module is what owns the persona idea, and
- * a switcher order is not something a database should be asked to remember.
- *
- * It orders the seeded personas and then appends anybody else, so a user who is
- * not a fixture is listed rather than hidden -- the switcher is how visibility
- * rules get checked, and a persona missing from it would be a rule nobody can
- * test. Callers are Server Components; `PersonaSwitcher` is handed the result
- * and renders it as given.
+ * Reads just the five (M13 S4), never the directory; the filter keeps it to
+ * fixtures even if an id were ever reused.
  */
 export async function listPersonas(): Promise<User[]> {
-  const users = await db.users.list();
-  const rank = new Map(PERSONA_ORDER.map((id, index) => [id, index]));
-  const rankOf = (user: User) => rank.get(user.id) ?? PERSONA_ORDER.length;
-
-  // `sort` is stable, so anyone off the list lands after the personas in
-  // whatever order the store gave -- deterministic without a second key.
-  return [...users].sort((a, b) => rankOf(a) - rankOf(b));
+  if (!isDevelopment()) return [];
+  const personas = await db.users.getMany(PERSONA_ORDER);
+  return personas
+    .filter(({ user, standing }) => standing === "fixture" && isPersonaId(user.id))
+    .map(({ user }) => user)
+    .sort((a, b) => personaRank(a.id) - personaRank(b.id));
 }
 
 /**
- * Switch persona. Cookies can only be written from a Route Handler or a Server
- * Function, so this cannot be called from a page or layout.
+ * Starts a session: signs a token for `subject`, verifies it straight away
+ * with the same rules every later request applies, and only then sets the
+ * cookie, replacing any session the browser had (M13-D7). A token this server
+ * would itself refuse -- a secret that changed under it, a subject the
+ * verifier rejects -- is a logged 500, never a cookie that sends the person
+ * round in a loop.
+ *
+ * Cookies can only be written from a Route Handler or a Server Function, so
+ * this cannot be called from a page or layout. Its callers: the development
+ * persona route and organizational sign-in.
  */
-export async function setCurrentUser(userId: string): Promise<void> {
+export async function issueSession(subject: SessionSubject): Promise<void> {
+  const { secret } = requireSessionConfig();
+  const token = await signSession(subject, secret);
+  const check = await verifySession(token, secret, { allowDevTokens: isDevelopment() });
+  if (!check.ok) {
+    log.error("auth.session_self_check_failed", { component: "auth", reason: check.reason });
+    throw new ApiError(500, API_ERRORS.internal, { code: "internal", reason: "session_self_check_failed" });
+  }
   const cookieStore = await cookies();
-  cookieStore.set(SESSION_COOKIE, userId, {
-    path: "/",
-    httpOnly: true,
-    sameSite: "lax",
-    maxAge: 60 * 60 * 24 * 30,
-  });
+  cookieStore.set(SESSION_COOKIE, token, sessionCookieOptions());
+  cookieStore.delete(LEGACY_PERSONA_COOKIE);
 }
+
+/**
+ * Organizational sign-in, bound to the request and the database. See
+ * `lib/auth/signIn.ts` for every step; `app/api/user/route.ts` is its only
+ * caller. Returns where to send the browser.
+ */
+export const signIn = createSignIn({
+  readAuthorization,
+  findPeople: (userName) => db.directory.find(userName),
+  ensureMapping: (userName) => db.users.ensureMapping(userName),
+  issueSession,
+  readAttempts: async () => {
+    const raw = (await cookies()).get(SIGN_IN_ATTEMPTS_COOKIE)?.value;
+    const count = raw === undefined ? 0 : Number.parseInt(raw, 10);
+    return Number.isInteger(count) && count > 0 ? count : 0;
+  },
+  writeAttempts: async (count) => {
+    (await cookies()).set(SIGN_IN_ATTEMPTS_COOKIE, String(count), signInAttemptsCookieOptions());
+  },
+  isDirectoryMisconfigured: (error) => error instanceof PeopleConfigError,
+});

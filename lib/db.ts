@@ -91,12 +91,15 @@ import {
   type SeatClaim,
   type SeatRestore,
 } from "./data/seats";
-import { getUser, listUsers } from "./data/users";
+import { findDirectoryEntries, searchDirectory, type DirectoryEntry } from "./data/people";
+import type { UserReadRow } from "./data/rows";
+import { findUserIdByUserName, getUser, getUsers, insertUserMapping, searchLocalUsers } from "./data/users";
 import type {
   EventRecord,
   EventStatus,
   Registration,
   RegistrationStatus,
+  ResolvedUser,
   User,
 } from "./types";
 
@@ -177,12 +180,58 @@ function now(): string {
 
 export const db = {
   users: {
-    async list(): Promise<User[]> {
-      return listUsers();
+    /**
+     * The development fixtures whose name, or a word in it, begins with `q`.
+     * The People search asks only on a development server (M13 S5, D2).
+     */
+    async searchLocal(q: string): Promise<ResolvedUser[]> {
+      return searchLocalUsers(q);
     },
 
-    async get(id: string): Promise<User | null> {
+    /** The people these ids name, each once; batched, and no query for none. */
+    async getMany(ids: Iterable<string>): Promise<ResolvedUser[]> {
+      return getUsers(ids);
+    },
+
+    async get(id: string): Promise<ResolvedUser | null> {
       return getUser(id);
+    },
+
+    /**
+     * The mapping row for an organizational username: the existing one, or a
+     * new one with a fresh id (M13-D1). Two first sign-ins racing each other
+     * both try to insert; the unique index lets one through, and the other
+     * reads the row the winner made, so both get the same id.
+     */
+    async ensureMapping(userName: string): Promise<string> {
+      const id = newId();
+      if (await insertUserMapping(id, userName)) return id;
+      const existing = await findUserIdByUserName(userName);
+      if (existing === null) {
+        throw new Error("The mapping row was refused as a duplicate but cannot be read.");
+      }
+      return existing;
+    },
+  },
+
+  /**
+   * The organization's People directory, read-only: one statement per
+   * organizational sign-in (M13-D2, D7), one per by-username action, and one
+   * per People search (S5). See `lib/data/people.ts`.
+   */
+  directory: {
+    async find(userName: string): Promise<DirectoryEntry[]> {
+      return findDirectoryEntries(userName);
+    },
+
+    /**
+     * Active People rows whose first name, last name, full name or username
+     * begins with `q` -- at most `SEARCH_CANDIDATE_CAP + 1`, in order, shaped
+     * for `toResolvedUser`. The People search (`lib/people.ts`) decides who
+     * of them may be offered.
+     */
+    async search(q: string): Promise<UserReadRow[]> {
+      return searchDirectory(q);
     },
   },
 

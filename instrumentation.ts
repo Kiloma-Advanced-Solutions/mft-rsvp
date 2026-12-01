@@ -4,6 +4,9 @@
  *   - `register()` logs `app.started` once each time a server process
  *     initialises -- once per process and per restart, so PM2 restarts and any
  *     second process each produce their own line, told apart by `pid`.
+ *     Before that it checks the base path (M13 S6): when the server is started
+ *     with a different `NEXT_PUBLIC_EVENTS_BASE_PATH` from the one the app was
+ *     built with, it logs `config.base_path_mismatch` and stops the process.
  *   - `onRequestError()` logs `next.request_error` for an error Next itself
  *     caught: a page or layout that threw while rendering, or anything that
  *     escaped a Route Handler. API handlers catch and log their own errors in
@@ -28,7 +31,15 @@ import type { Instrumentation } from "next";
 
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
-  const { log } = await import("./lib/log.ts");
+  const [{ log }, { stopOnBasePathMismatch }] = await Promise.all([
+    import("./lib/log.ts"),
+    import("./lib/basePathGuard.ts"),
+  ]);
+
+  // M13 S6: a server started with another base path than it was built with
+  // cannot work; the guard logs why and ends the process.
+  if (stopOnBasePathMismatch()) return;
+
   // Deliberately nothing about configuration: no versions, URLs or settings.
   log.info("app.started", { component: "app" });
 }

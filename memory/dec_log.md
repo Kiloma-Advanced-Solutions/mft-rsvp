@@ -3036,3 +3036,1222 @@ to fail with its fix removed; typecheck, lint, build, `check:tsql` and
 
 Consequences: none for responses, business results, audit rows or the
 accepted D16 findings and limitations.
+
+## 2026-11-22 — M13 decision register: organizational users and sign-in (approved, not yet implemented)
+
+Context: M13 replaces the demo personas with the organization's users and
+sign-in ([TASKS.md](../TASKS.md) §5 M13). Its plan was agreed over four
+planning rounds against the repository at `d439a79`, read-only inspection of
+the shared DEV database's catalog (no People row was read), and the
+organization's reference files for its sign-in flow (`getUser.ts`,
+`proxy.ts`, the `/api/user` route, `usersDAL.ts`, `session.ts`,
+`next.config.ts`), which are not in this repository. The M12 register had to
+be reconstructed afterwards because its plan was never written down here, so
+this one is recorded at approval. **This entry is the exception to "an entry
+is added after the decision is implemented", and it is marked as such: every
+row below is approved and none is implemented.** Each slice's own entry will
+record what was actually built and verified, and any departure from a row
+here is a new entry that references this one.
+
+Facts the decisions rest on, verified on DEV unless marked:
+
+- `Events_*` and `dbo.People` are in the same database on DEV. In production
+  they are in different databases on the same SQL Server instance (stated by
+  the user); the production database name is configured by the organization.
+- `People.UserName` is `nvarchar(50)`, nullable, with a non-unique index, so
+  the schema does not guarantee one row per username. `PersonID` is the key;
+  `FirstName`, `LastName` and `IsActive` are `NOT NULL`; `Email` is nullable;
+  there is no job-title column.
+- The organization links its own per-application permission tables to People
+  by `UserName`, without a foreign key.
+- Five foreign keys, the keys of `Events_EventCoHosts` and
+  `Events_EventInvites`, the `(EventId, UserId)` unique key on registrations,
+  and the append-only audit rows all depend on `Events_Users.Id`.
+- A three-part name for People (`[database].[dbo].[People]`) works on DEV
+  as well as the two-part one, and DEV's People and `Events_*` collations
+  match.
+- IIS preserves the `/MFT_Events` application prefix when it forwards a
+  request to Next.js, and sends the authenticated identity in the
+  `Authorization` header on every request, API calls included (both verified
+  by the user in the organization's environment). Next.js cannot be reached
+  except through IIS. The site is served over HTTP for now.
+
+| Id | Decision | Why | Status |
+|---|---|---|---|
+| M13-D1 | **`Events_Users` stays, as a minimal mapping** (the plan's "alternative B"): the UUID key and every foreign key are kept; a nullable `UserName` with a unique index over non-null values is added; the display columns become nullable, keeping their values for the fixtures and staying empty for employees; a row is created on demand, at an employee's first sign-in or first invitation. Nothing from People is copied, so nothing is synchronized. | Replacing the UUID with a People key ("C") needs destructive changes to keys and foreign keys, orphans the fixtures and the audit history, or requires writing to People. A full local copy ("A") duplicates personal data and needs a sync that can go stale. | Approved, not implemented (S1, S3, S4) |
+| M13-D2 | **People is reached through one configured name.** `dbo.People` on DEV; in production a configurable two- or three-part name. The setting is server-only, every part is validated against a strict identifier pattern and bracket-quoted, it is read in one module under `lib/data/`, and only that trusted value is ever placed in SQL text; every value stays a parameter. One connection, no synonym or view (both are refused by `check:tsql`). | Lets the same queries run in both environments by changing one setting, without a second connection and without any object in the organization's database. | Approved, not implemented (S3) |
+| M13-D3 | **`Events_UserRoles`**: `UserName` primary key, a text `Role` limited by a `CHECK` to `member`, `organizer` or `admin`, optional `UpdatedAt` and `UpdatedBy`. No row means `member`; a `member` row means the same. The external permissions application uses `INSERT` and `UPDATE`; `DELETE` is optional. No `IsActive` column, no foreign key, and not touched by `db:reset` or the seed. | A role can be granted before someone first opens the board, People stays the only authority on activity, and the organization's application needs no numeric role ids. | Approved, not implemented (S1, S3) |
+| M13-D4 | **Eligibility is `IsActive = 1` with a non-null `UserName`, nothing more.** No filter on `IsLegacyCopy` or `PersonType`. Sign-in refuses a username that matches more than one People row. | No authoritative definition exists for the other fields; the schema does not enforce one row per username. | Approved, not implemented (S3, S5) |
+| M13-D5 | **The organization's session pattern, hardened.** A cookie holding a JWT signed with HS256 by `jose` (a new, pinned dependency). The signing and verifying code lives in a `server-only` module and is never `"use server"`. Changes from the reference: claim types are validated, the secret must be at least 32 bytes, one setting drives both the token and the cookie lifetime, an `aud` claim, a secret and cookie name of the Events Board's own, and `log` instead of `console`. Fixed one-hour sessions. Claims: `uid` (`Events_Users.Id`), `sub` (the username), `name`, `role`, `iat`, `exp`, `aud`. | A `"use server"` export is a callable endpoint, so in the reference anyone could have a token signed for any user. Fewer claims mean less to go stale and less personal data in a token that is readable over HTTP. The claims let `getCurrentUser()` answer without a database query; staleness of role and activity up to an hour was accepted. | Approved, not implemented (S2) |
+| M13-D6 | **The IIS identity is compared with the token's `sub` on every request.** One server-side helper reads and normalizes the header (strip `Bearer `, trim, strip the configured domain prefix, check the username pattern, compare case-insensitively). In production a missing or malformed header is refused (a page goes to `/unauthorized`, an API answers `401 identity_unavailable`), and a header that names someone else is treated as an expired session. `proxy.ts` only assigns the request id and redirects a page request that has no session cookie; it is not an authorization boundary, and all verification is server code. | Over HTTP a cookie can be copied; the copy is useless to anyone who signs in to IIS as themselves. Rejecting a missing header keeps that boundary from silently disappearing if the infrastructure changes. | Approved, not implemented (S2, S3) |
+| M13-D7 | **Sessions start at a `/api/user` Route Handler**, as in the organization's flow: read the identity, one directory read (People with the role and the mapping row), create the mapping row if missing, sign the token and verify it straight away, set the cookie (`HttpOnly`, `SameSite=Lax`, path the application's base path, `Secure` only when the configured application URL is `https`), redirect to a checked path inside the application. Not audited, like the persona routes (M12 D13). | The redirect pattern is what the organization runs; a self-check of the new token stops a misconfigured secret from becoming a redirect loop; `Secure` following the configured URL makes HTTPS a configuration change. | Approved, not implemented (S2, S3) |
+| M13-D8 | **An expired session on an API call** is answered `401 session_expired`, before anything is written; `fetchJson` then reloads the page and the person repeats the action. APIs never redirect, and nothing is replayed. | A replay is only safe if every refusal is guaranteed to precede every write; a reload is simple and also refreshes a page that has been open for an hour. | Approved, not implemented (S2) |
+| M13-D9 | **Personas stay, for development only** (the plan's "option A"). Under `next dev` the switcher signs a token through the same code, carrying `dev: true`; a production build returns 404 from the persona route, renders no switcher, ignores the organization's `USER_NAME` fallback, and refuses any token carrying `dev: true`. Under `next dev` only, a missing IIS header is accepted. | Keeps one token, one verifier and one permission path, and the persona walkthrough [CLAUDE.md](../CLAUDE.md) asks for. | Approved, not implemented (S2) |
+| M13-D10 | **Hosting uses Next.js `basePath: "/MFT_Events"`**, from a build-time setting that is empty for local development, because IIS preserves the prefix. The `/events` route stays. Next.js adds the prefix to its own links, redirects and navigation; `fetchJson`, absolute URLs (built from the configured application URL, never from the request), the cookie path, share links and email links add it explicitly, in one place each, so nothing is prefixed twice. No `assetPrefix`-only setup and no change to IIS rewrite rules. | The reference application's `next.config.ts` uses `assetPrefix` alone, which suits a proxy that removes the prefix; IIS here keeps it, so `basePath` is the setting Next.js documents for a sub-path. `basePath` is fixed at build time, so each environment is built with its own value. | Approved, not implemented (S6) |
+| M13-D11 | **One People search endpoint with an explicit purpose**, `GET /api/events/[id]/people?q=…&purpose=invite\|share`, open only to someone who may manage the event, returning at most five `{ name, username or user id }` and never an email. `invite` leaves out whoever `getInvitationAvailability()` refuses — people already invited and people who already manage the event. `share` does **not** leave out people already invited; whoever the share action would refuse (yourself, someone who cannot see the event) is not offered. The final route shape is checked against the repository's conventions in S5. | A host must still be able to email someone they invited yesterday. Using the same `lib/permissions.ts` rules for the offer and for the action keeps the picker from offering what the server then refuses, and the server-side checks stay the authority. | Approved, not implemented (S5) |
+| M13-D12 | **Inviting and sharing accept an employee by username** as well as a known user by id. Inviting creates the mapping row if needed and runs the existing rules; sharing creates no row and keeps every existing check (not yourself, can see the event, plausible address; inactive recipients refused). An invitation grants no role. | Lets a host reach an employee who has never opened the board without storing anything for a one-off email. | Approved, not implemented (S5) |
+| M13-D13 | **`AllowEmails` is not read in M13.** The existing email rule has no consent concept, and the field's meaning is undocumented; it is an open business question to settle with People's owner before production. | Avoids inventing a rule — in either direction — from an undocumented field. | Approved; question open |
+| M13-D14 | **No job title for employees**; the fixtures keep theirs. **Inactive employees keep their registrations**, `going` ones still count, hosts remove them with the existing controls, and nothing cleans them up automatically. | People has no title column; deleting or ignoring history would change capacity and audit meaning. | Approved, not implemented (S4) |
+| M13-D15 | **Route Handlers remain the default**; Server Actions are allowed where a concrete need justifies one. M13 needs none. Token, session and data-access helpers are never Server Actions. | Every M13 endpoint either needs `withErrorHandling` (request id, logging, audit) or is a redirect, which the organization also writes as a Route Handler. See [CLAUDE.md](../CLAUDE.md) "API routes". | Approved; the convention change is made in S0 |
+| M13-D16 | **Database safety.** Migration 0005 is additive and is applied to shared DEV only with separate approval; test data on DEV is scoped and approved per slice; People and every organization-owned object stay untouched; the runtime login needs only `SELECT` on People. | DEV is shared with other developers and holds the organization's data. | Approved |
+
+Consequences: nothing changes in the application until S1. The slice plan,
+its approval boundaries and the checks that only the organization's
+environment can answer are in [s_status.md](s_status.md).
+
+## 2026-11-23 — M13 S1: migration 0005 applied to shared DEV (M13-D1, D3, D16)
+
+Context: S1 implemented `migrations/0005_add_user_name_and_user_roles.sql`
+(commit `c314a88`) as M13-D1 and M13-D3 describe. M13-D16 required a separate,
+explicit approval before applying it to the shared DEV database, after a
+read-only preflight and with the other developers notified.
+
+Decision: applied once, on 2026-11-23 at 07:52:32 UTC (history `AppliedAt`
+07:52:32.879), from `yardenah/m13-organizational-auth` at `c314a88`, with the
+migration file unchanged since that commit. The target was identified before
+anything ran: Azure SQL (engine edition 5), database `AccessPoint`, default
+collation `SQL_Latin1_General_CP1_CI_AS`. Immediately before: 0005 the only
+pending migration, no locks or DDL on `Events_*` objects, the migration's own
+precondition satisfied (all six display columns with their 0001 type, length
+and the database default collation), every fixture row already valid under
+the new constraints, and only the two expected CHECK constraints depending on
+the altered columns. The runner exited 0 after 16 batches. Nothing was seeded,
+reset or retried, and no test row was inserted.
+
+Verified afterwards with read-only catalog queries against a snapshot taken
+before: migrations 0001–0005 applied, none pending, 0005 recorded once.
+`Events_Users.UserName` is `nvarchar(50) NULL`; the six display columns are
+nullable with their original types, lengths and collation;
+`IX_Events_Users_UserName` is unique and filtered to non-null values; all six
+CHECK constraints (Role, Accent, UserName and LocalComplete on `Events_Users`,
+Role and UserName on `Events_UserRoles`) are enabled and trusted;
+`dbo.Events_UserRoles` has its clustered primary key on `UserName`, the
+approved four columns and zero rows. Unchanged: every row count, the fixture
+ids and values (compared by hash), the five foreign keys to `Events_Users`,
+the other `Events_*` constraints and indexes, People's catalog metadata (no
+People row was read) and every object outside the `Events_*` tables
+(compared by hash). Only `Events_UserRoles` was added as a table.
+
+Consequences: S1 is complete and marked Done on Monday.com; S2 has not
+started. Migration 0005 has **not** been applied to production. Success on
+Azure SQL does not prove it runs on SQL Server 2008 R2: before production the
+feature floor and the driver, TLS and TDS connection must be verified there,
+the precondition must pass on the production database, the Events database's
+default collation must be compared with People's (its case sensitivity decides
+whether usernames that differ only in case match), and the grants are needed
+(`SELECT` on People for the runtime login; `INSERT` and `UPDATE` on
+`Events_UserRoles` for the permissions application). Any extra index, view or
+user-created statistic on the six columns there would make the migration fail and roll
+back. On DEV, code from before M13 still assumes the display columns are never
+NULL, so the other developers are told before S3 inserts the first
+organizational row.
+
+## 2026-11-24 — M13 S2: signed sessions, the IIS identity check, page refusals and development-only personas (M13-D5, D6, D8, D9, D15)
+
+Context: S2 implements the session core of the M13 register (2026-11-22) in
+three approved steps — Foundation, Session, Pages & Client — on
+`yardenah/m13-organizational-auth` on top of `9eb2f15`. Before implementation
+the S2 plan review settled three gaps the register left open. They are
+recorded here as slice decisions, named `M13-D-S2-<n>` after M12's
+`D-S<slice>-<n>`, so they cannot be mistaken for register rows:
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S2-1 | **Development, no cookie: the default persona (Maya) stands in**, marked `actorFallback` in the audit row. A cookie that is present but invalid, tampered with, malformed, expired, for a missing user or for someone else is **never** replaced by Maya, in development either: an API answers 401, a page goes to `/unauthorized`. Production has no fallback. Temporary: revisited in S3. | Keeps `next dev` usable before S3 brings sign-in, without letting someone whose session failed silently become a different person — Maya is an organizer. |
+| M13-D-S2-2 | **One `Events_Users` primary-key read per authenticated request, until S4.** Identity and role come only from the verified token; the row supplies email, title, initials and accent, which today's `User` and its components need and the minimal token does not carry. A missing row refuses the session (`user_missing`); never People. | D5 hoped for no query per request, but making the token carry display fields would put more personal data in a cookie readable over HTTP. S4 reshapes `User` and removes the read. |
+| M13-D-S2-3 | **The `app/(board)` route group.** The board's pages and `AppShell` move into it; URLs are unchanged. `/unauthorized`, `/server-error` and the app-wide 404 render outside it, in `StandalonePage`, without a session. | A page that needs no session must not sit inside a frame that checks one, or a refused session would loop. |
+| M13-D-S2-4 | **How a refusal reaches a page and the browser** — the plan's "settled during implementation" items. `getCurrentUser()` throws the 401 inside a route handler and redirects in a render, telling the two apart from the request context `withErrorHandling` enters; in a render it runs once per render (React `cache`). Targets: `/unauthorized?reason=session_expired` or `?reason=identity_unavailable`, `/server-error` for a missing secret. Until S3 a missing session also goes to `/unauthorized` rather than to the not-yet-existing sign-in route (`MISSING_SESSION_TARGET`, one constant). A refused page's audit row is `denied`, 401, with the reason. `fetchJson` reloads once on `401 session_expired` and never settles; nothing is retried. `jose` 6.2.17, exact. | No caller has to remember a different function; a page never renders as anyone after a refusal; redirecting to a route that 404s until S3 would be a worse dead end than a page that explains; the audit row says what happened rather than `error`; a reload refreshes the page and replays nothing. |
+
+Decision, as implemented:
+
+- **Token and cookie (D5).** `lib/auth/token.ts` signs and verifies an HS256
+  JWT with `EVENTS_SESSION_SECRET` (`lib/auth/config.ts`: at least 32 bytes,
+  10 distinct characters, no `<` or `>`; fails closed with a 500 in every
+  environment). Claims `uid`, `sub`, `name`, `role`, `iat`, `exp`, `aud`
+  (`mft-events-board`), plus `dev: true` and `sub = dev:<uid>` on persona
+  tokens. Verification allows HS256 only, checks signature, audience and
+  expiry, requires exactly 3600 seconds and every claim's type and shape,
+  refuses extra claims and header parameters, and returns a reason code,
+  never a `jose` error. The cookie is `eb_session`: HttpOnly, SameSite=Lax,
+  `Path=/`, `Max-Age=3600`, `Secure` only when `EVENTS_APP_BASE_URL` is https.
+  The unsigned `eb_persona` cookie is ignored and deleted when a session is
+  issued.
+- **The IIS identity (D6).** `lib/auth/identity.ts` compares the
+  `Authorization` header with the token's `sub` on every request: `Bearer `
+  stripped, `EVENTS_IIS_DOMAIN` required as the prefix when set and refused
+  when not, the username pattern checked, case-insensitive. Missing or
+  malformed: `401 identity_unavailable` (a missing header is accepted under
+  `next dev` only); someone else: `401 session_expired`.
+- **Personas (D9).** Under `next dev` only: the switcher, `/api/session`
+  (fixtures only) and persona tokens. Any other build: no switcher
+  (`CurrentUser` shows who is signed in), the route answers 404, persona
+  tokens are refused.
+- **The proxy (D6).** In production, a GET or HEAD page request with no
+  `eb_session` cookie is redirected to `/unauthorized?reason=session_expired`.
+  It checks presence only, never validity, and never `/api`; it is not a
+  security boundary.
+- **Route Handlers only (D15).** No Server Action; no auth, token, session or
+  data module is `"use server"` (`check:auth` scans for it).
+
+Verified: `typecheck`, `lint`, `build`, `check:tsql`, `check:logging`
+(221/221), `check:redaction` (198/198) and `check:auth` (210/210, bare Node,
+synthetic secrets and identities; mutation checks showed the production
+no-fallback and persona-token rules are each caught). Live under `next dev`
+against shared DEV: all five personas through the switcher; persistence across
+reloads and client navigation; garbage, tampered, wrong-secret, expired and
+mismatched sessions refused with 401 on the API and a redirect on pages (and
+on client navigation), never Maya; the `/unauthorized` persona recovery;
+`fetchJson`'s single reload with no retry (the 401 simulated in the page's
+`fetch`, so nothing reached the server). On a **local** production build
+(`next start`) with hand-signed tokens and simulated headers: the proxy
+redirect, no switcher, the persona route 404, persona tokens refused, the
+identity header missing, mismatched and matching. Audit rows carried the right
+actor, `actorFallback` only on the no-cookie fallback, and `denied`/401 with
+the reason for every refusal. Each refused page logged one
+`auth.session_rejected` line, with its request id — which also closed the two
+logging observations from the Session walkthrough (a line without a request
+id when `AppShell` resolved before the page's audit helper, and a duplicate
+line from the layout and page each resolving). No `Events_*` table other than
+`Events_AuditLog` changed (row checksums compared before and after).
+
+Consequences: until S3 nobody can sign in to a production build. Not
+verified, and deployment prerequisites rather than tested facts: that IIS
+**replaces** any `Authorization` header a browser sends; the domain and
+username format IIS really sends, and `EVENTS_IIS_DOMAIN`'s production value;
+one `EVENTS_SESSION_SECRET` shared by every PM2 instance; `NODE_ENV=production`
+on the server. None of the local production-mode tests involved IIS. A
+full render whose layout refuses before the page has started its audit row
+writes no page row; the log line remains. A client-side navigation does not
+re-render the shared layout, so there each page's own `getCurrentUser()` is
+the check — every board page calls it, and `check:auth` holds that.
+
+## 2026-11-24 — A development session that runs out falls back to the default persona, accepted until S3 (M13-D-S2-5)
+
+Context: the S2 Pages & Client walkthrough found that under `next dev` a
+session that simply runs out ends as Maya. M13-D5 gives the token and the
+cookie the same one-hour lifetime, so the browser deletes the cookie at the
+moment the token expires; the next request carries no cookie at all, which the
+server cannot tell from a first visit, and M13-D-S2-1 lets a cookieless
+development request fall back to Maya. Keeping the cookie longer than the
+token would let the server see the expired token and refuse it.
+
+Decision (approved by the user, 2026-11-24): keep both lifetimes at one hour
+and accept the fallback after natural expiry as temporary development
+behaviour. The cookie's lifetime is **not** extended beyond the token's merely
+to tell an expired session from a missing one. M13-D5 is unchanged.
+
+What still holds: a cookie that is present but invalid, malformed, tampered
+with, expired or otherwise refused never falls back to Maya — it is a 401 on
+the API and `/unauthorized` on a page, in development too. Production has no
+fallback at all: a missing cookie is a redirect (pages) or a 401 (API).
+
+Consequences: **S3 follow-up** — when organizational sign-in is implemented,
+revisit the development no-cookie fallback (M13-D-S2-1) and with it this
+behaviour. Not implemented now. Tracked in [s_status.md](s_status.md).
+
+## 2026-11-25 — M13 S3: organizational sign-in, the read-only People directory, and no default persona (M13-D1–D4, D6, D7, D16)
+
+Context: S3 implements organizational sign-in on top of S2 (`fd2eed8`). The S3
+plan review settled four questions, recorded here as `M13-D-S3-<n>`, like the
+S2 slice decisions:
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S3-1 (C1) | **No default persona, in any environment.** No session cookie is no session: an API answers 401, a page goes to the persona choice under `next dev` and to sign-in in production. A refused cookie is the same. Development personas stay, chosen explicitly. Both lifetimes stay one hour. **Supersedes M13-D-S2-1 and M13-D-S2-5**: the development fallback is gone, and with it the expiry-to-Maya behaviour. | One rule everywhere — no cookie means nobody — and nobody is ever silently somebody else. |
+| M13-D-S3-2 (C2) | **Employees' display waits for S4.** Mapping rows keep every display column NULL (M13-D1). The only change is what prevents runtime failures: `toUser` turns NULL text columns into empty strings, because the invite and share pickers lower-case every candidate's name and title and the share route trims the address. No temporary display system; blank is acceptable until S4. | Avoids building a second display design S4 would replace. |
+| M13-D-S3-3 (C3) | **Organizational identity is never trusted under `next dev`.** `/api/user` sends a development request to the persona choice without reading the header, and there is no impersonation setting. Sign-in is tested with controlled dependencies (`check:auth`) and on a local production build bound to `127.0.0.1` with simulated headers. | Without IIS in front, anyone who can reach a server can put any name in a header; the dev server listens on the network. |
+| M13-D-S3-4 (C4) | **The username pattern is not widened.** A well-formed identity in characters the pattern refuses (`#`, Hebrew letters) is refused as `not_eligible`. DEV tests use People rows that are plainly test records; one temporary organizer role row is allowed for them, labelled, and is not removed without approval. | Keeps the per-request identity check as strict as S2 made it; touches no real employee's permissions. |
+
+Decision, as implemented:
+
+- **`GET /api/user`** (`app/api/user/route.ts`, logic in `lib/auth/signIn.ts`):
+  configuration, then a loop guard (`eb_signin`: a count of sessions issued
+  to this browser, each within a minute of the previous one; a fourth shows
+  `session_not_stored`), then
+  the IIS identity, then **one directory read** — `SELECT TOP 2` from the
+  configured People table, left-joined to `Events_UserRoles` and
+  `Events_Users` in this database's collation (`lib/data/people.ts`). None,
+  two, inactive, a People spelling or name a session cannot carry: not
+  eligible, nothing written. Role: the role row's `organizer` or `admin`,
+  otherwise `member`. The mapping row is the existing one or a new one (`Id`,
+  `UserName` only); a duplicate key from a racing first sign-in is answered by
+  reading the winner's row. The token is verified before the cookie is set
+  (`issueSession`, M13-D7). Always a `303`, never cached; `returnTo` only if it
+  is a checked path inside the application. Logged as `auth.sign_in` /
+  `auth.sign_in_refused` with reason codes; not audited (M13-D7).
+- **The People name** (M13-D2): `EVENTS_PEOPLE_TABLE`, default `dbo.People`,
+  two or three plain identifiers, bracket-quoted (`lib/data/peopleTable.mts`).
+- **Redirects**: production pages with no or a refused session go to
+  `/api/user` (the proxy keeps the page as `returnTo`); development pages to
+  `/unauthorized?reason=no_session` or `session_expired`;
+  `identity_unavailable` stays `/unauthorized`. New reasons `not_eligible` and
+  `session_not_stored`.
+- **Guards**: `check:tsql` now treats a template interpolation as a table name
+  it does not own, so a write through the interpolated People name is
+  refused; `db:check` probes People read-only (columns, permissions,
+  collation, duplicates, usernames outside the pattern).
+
+Verified on DEV, read-only first: People has 2,677 rows, 1,822 eligible under
+M13-D4, no duplicate usernames, the same case-insensitive collation as the
+Events tables, and **3 eligible usernames outside the pattern** (two with
+Hebrew letters, one with `#`) — a data question for People's owner. The DEV
+login can also INSERT, UPDATE and DELETE People; the application never does.
+
+Verified: `typecheck`, `lint`, `build`, `check:tsql` (and its self-test with
+interpolated targets), `check:logging`, `check:redaction`, `check:auth`
+(sign-in branches, roles, the race's single id, `returnTo`, the loop guard,
+log content; mutation checks showed a default `organizer`, a missing
+ambiguity check and trusting the header under `next dev` are each caught),
+`db:check`. On a local production build bound to `127.0.0.1`, against DEV,
+with simulated headers: no cookie to sign-in and back; missing, malformed,
+unknown, inactive and `#` identities refused with nothing written; three
+simultaneous first sign-ins producing one mapping row; member and organizer
+roles; repeat sign-in and letter case; mismatch, expiry and a persona token on
+a page going to sign-in; the API answering 401. Audit rows carried the
+employee's mapping id and People name as actor. Under `next dev`: no cookie to
+the persona choice, `/api/user` ignoring an identity header, personas, and the
+board and detail pages rendering with employee rows present.
+
+DEV rows written (M13-D16, C4): two `Events_Users` mapping rows, for People
+PersonID 28185 and 28187 (both plainly test records), and one
+`Events_UserRoles` row for 28187 (`organizer`, `UpdatedBy = 'M13-S3 temporary
+test role'`). People unchanged (row count, checksum of every row, latest
+`LastUpdate`); events, registrations, invitations and co-hosts unchanged.
+
+Review: an independent review of the S3 diff found one open redirect, fixed
+before completion — `safeReturnPath` checked the raw `returnTo` for `//` but
+returned the normalized path, so `/.//evil.example` and other dot-segment
+forms became `//evil.example`. The normalized result is now checked too, with
+eight such cases in `check:auth`. It also noted that People's collation in
+production decides whether letter case matters at sign-in (a deployment
+check, below).
+
+Consequences: none of this proves IIS. Still prerequisites: IIS replaces the
+browser's `Authorization` header; the username it sends is `People.UserName`
+(and, if People's production collation is case-sensitive, in the same case);
+the domain format; the production People name with a SELECT-only grant; one
+secret across PM2 instances. Employees display blank in lists until S4.
+`first_sign_in` is logged by every request that found no mapping row, so a
+race logs it more than once while creating one row.
+
+## 2026-11-25 — M13 S4: People-backed user display, batched user reads, and the signed-in user from the token alone (M13-D1, D3, D11, D12, D14, D-S2-2, D-S3-2)
+
+Context: S4 makes the board show employees as People knows them, on top of S3
+(`9cf2b2e`). The S4 plan review settled five questions, recorded here as
+`M13-D-S4-<n>`:
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S4-1 (C1) | **The signed-in user is the verified token and nothing else**, for employees and development personas alike: id, name and role from the token; initials and accent computed from its name and id by the functions every list uses; no email or title. **No per-request read** of `Events_Users` or People. A development token must name one of the five fixtures (`not_persona`), stated where the token is used now that no row read refuses other ids. The personas' avatar colours may change from their stored ones. The token stays a snapshot of identity and role at sign-in; no live role refresh, no lifetime change. **Completes M13-D-S2-2**, whose temporary primary-key read is removed, and with it `user_missing`. | M13-D5's goal of no query per request; one source of identity; the rail and the lists can never disagree. |
+| M13-D-S4-2 (C2) | **Employee initials and accent are computed, never stored**: initials from the first letter of the first and the last word of the name (first and last name for an employee; Hebrew and English); accent a stable hash of the application user id over the existing six accents. The same helpers (`lib/userDisplay.ts`) for everyone, fixtures included. Employees have no job title; fixtures keep theirs (M13-D14). | Nothing copied from People (M13-D1); a person looks the same everywhere. |
+| M13-D-S4-3 (C3) | **A mapping row whose username no People row carries, or more than one does, is never guessed**: the fixed label "משתמש לא זמין" (`USER_LABELS.unavailable`), no email, `member`, never offered as a new invitee or share recipient. Its history — registrations, invitations, hosting — stays and is shown under the label; nothing is deleted or rewritten. | M13-D4's no-guessing rule, applied to display; a missing directory row grants nothing. |
+| M13-D-S4-4 (C4, and Option A of the inactive-employee review) | **Inactive employees keep everything they have and start nothing new.** They are shown by People name wherever they appear, their registrations are kept and a `going` one still counts toward capacity (M13-D14), and nothing is cleaned up automatically. They are left out of the invite and share pickers, and the invite (`POST`) and share routes answer them with the same `404` as nobody at all; revoking their invitation stays open. The rule is `isAddressable()` in `lib/permissions.ts`, asked by both the pickers and the routes. **Option A (approved 2026-11-25): an inactive employee, and one whose People record is missing or ambiguous (M13-D-S4-3), has the effective role `member` whenever another person's permission check evaluates them** — whatever `Events_UserRoles` says. That role is never anyone's own: the signed-in person's role comes only from their token. It changes one outcome: an inactive *former admin* is no longer someone who "may manage" every event, so a host can take back their `going` place through the existing removal control, subject to every existing event rule (approval or invite-only, published, not started, not cancelled). An active admin's place stays protected (`manager`). A former organizer is unaffected — no rule about another person reads `organizer` — and hosts stay protected by hosting, not by role. | M13-D12 refuses inactive recipients; S4 is the first time employees reach these lists with real addresses, and the same 404 does not reveal that someone left. Option A: a manager's place is not removable because a manager leaves by withdrawing (2026-09-30); an inactive employee cannot sign in, so cannot withdraw, and if a former admin kept the role nobody — no host, no other admin — could ever free the seat, contradicting TASKS.md M13 and M13-D14 ("hosts can remove them with the existing controls"). TASKS.md also gives inactive employees no access, so they hold no elevated standing either. Before S4 every employee's role read as empty, so this keeps that for inactive employees while fixing it for active ones. Trade-off: the signed-in person's role is a one-hour snapshot, so someone made inactive mid-session can still act as an admin until their session ends, while other people's checks already treat them as a `member`; a host could remove their place in that window. Accepted: it grants nobody anything new, and status changes take effect at the next session (TASKS.md M13). |
+| M13-D-S4-5 (C5) | **Minimal Events-owned DEV test data for the live check**, created through the application, not by SQL: one draft, invite-only event organized by PersonID 28187's mapping row, and one invitation of PersonID 28185's mapping row. Left in place; cleanup needs explicit approval. The S3 temporary role row is untouched. | No employee hosted or was invited to anything, so the host and invite lists could not otherwise show one. |
+
+What S4 decided without a separate question, all within the approved scope:
+
+- **Other employees' roles come from `Events_UserRoles`** by sign-in's rule
+  (`directoryRole`, now shared by sign-in and the resolver). Before S4 an
+  employee's role read as the NULL `Events_Users.Role` wherever the board
+  reasons about someone else, so an employee admin was offered as an
+  invitee, could not be emailed an invite-only event they may see, and had a
+  removable place. The S4 status row's "and the role table" is this.
+- **The signed-in person's own role is never this effective role**: it comes
+  only from their token, as before.
+- **Lists carry no email address.** The host's pickers now carry every
+  employee who has signed in, and they reach the browser; nothing on a screen
+  shows an address. `hasEmail` is kept server-side; only `db.users.get`, used
+  by the routes that act on one person, keeps the address. Fixtures' stored
+  addresses no longer reach the browser either.
+- **Share recipients also need a usable address**, so a host is not offered
+  someone the send would refuse.
+- **The full-directory read stays for the host's pickers** until S5's search
+  (M13-D11); every other screen reads only the people it shows.
+
+Verified: `typecheck`, `lint`, `build`, `check:tsql`, `check:logging`,
+`check:redaction`, `check:auth` (the resolver for fixtures, active, inactive,
+missing, ambiguous and nameless rows, NULL and blank email, every role value;
+Hebrew and English initials; the accent's stability and spread; de-duplication,
+malformed ids, an empty set reading nothing, 1,200 ids in three statements;
+the statement's shape; the board and detail loaders against a controlled store
+— which ids are read, never the directory for a non-host, who is a candidate,
+recipient or removable; the routes' refusals; the token-only user and the
+persona rule), `db:check`, `git diff --check`. Twelve deliberate breakages
+(an inactive or unidentifiable employee keeping a role, the role table ignored,
+an ambiguous row guessed, batches over the limit, no de-duplication, pickers
+ignoring addressability or addresses, the board reading the directory, the
+accent palette, the persona rule, the rail's accent, the invite route's
+refusal) were each caught, and the code restored. The user read run read-only
+against DEV: 7 rows, both employees resolved with their People names, the
+organizer's role from the role table, no address in a list. Under `next dev`:
+Daniel (organizer) and Tom (member) — board, detail, the invite picker listing
+the two employees by name, the same avatar colour in the rail and the lists,
+an invite-only event a 404 for Tom, no address in any page. On a local
+production build bound to `127.0.0.1` with simulated IIS headers: both
+employees signed in with their existing mapping rows and roles, the rail
+showing the People name and computed initials, the draft created and the
+invitation added through the API, the host's page showing both employees by
+name with no address or username anywhere in it, the draft a 404 for the
+invitee, sharing a draft refused, the persona route a 404.
+
+DEV rows written: one `Events_Events` row,
+`e8bb1eb6-08e2-4f44-acba-dde60cd714cb` ("M13 S4 test — draft, do not
+publish", draft, invite-only), one `Events_EventInvites` row (that event,
+PersonID 28185's mapping row), and the nine audit rows those requests wrote.
+People unchanged (row count and checksum of every row); `Events_Users`,
+`Events_UserRoles`, registrations and co-hosts unchanged.
+
+Review: an independent review of the S4 diff found no correctness or
+authorization defect. It found that every API route which loads the event's
+detail (edit, publish, cancel, approve, reject, restore, remove, invite) read
+the whole directory, joined to People, for a host only to discard the picker
+lists. Fixed: `getEventDetailForViewer` takes `pickers`, which only the event
+page passes; without it a host's load reads just the hosts and the people
+with registrations, and the invite and share lists are `null` (no route reads
+them). `check:auth` holds both paths and that only the page asks; making
+`pickers` the default is caught. It also asked whether the People joins can
+use People's username index: on DEV the compiled plan shows index seeks on
+`IX_People_UserName` for both; production depends on People's collation and
+column type (below). Noted and left as known limitations: an unreadable or
+misconfigured People table now fails every page, not only sign-in, as a
+generic 500; employees have an empty title, so the pickers' title search
+never matches them.
+
+Inactive-employee review (before the commit): traced an active admin, an
+inactive former admin, an inactive former organizer, an inactive member, and
+a missing or ambiguous People record through the resolver, the permission
+rules and the invite, share and removal routes. Option A was approved as
+recorded in M13-D-S4-4. `check:auth` now also holds that a `going` attendee
+with no People row, or two — each with an admin role row — is listed under
+the label, counted, and removable by a host, that the existing event rules
+(draft, cancelled, started, open access) still close removal for them, and
+that an active admin's place stays closed as `manager` while an inactive
+former admin's is open. Letting an unresolved or inactive record keep its
+role row's role is caught.
+
+Consequences: the host's event page reads the whole directory, joined to
+People, until S5 — fine on DEV, growing with every employee who signs in. Every user read joins People by username in this
+database's collation, so in production a People collation that differs would
+keep those joins from using People's username index (a deployment check in
+[s_status.md](s_status.md)). A change in People shows in lists at the next
+page load, but in the signed-in person's own rail only at their next sign-in.
+
+## 2026-11-25 — M13 DEV test-data cleanup: the S3 temporary role and the S4 test event (M13-D16)
+
+Context: the S3 and S4 live checks left a temporary `organizer` role row for
+PersonID 28187 (`UpdatedBy = 'M13-S3 temporary test role'`) and the S4 draft
+event `e8bb1eb6-08e2-4f44-acba-dde60cd714cb` with its one invitation. The user
+approved removing exactly those three records and restoring the original
+role state.
+
+Decision: one guarded transaction, run outside the repository, in the manner
+of the 2026-10 host-held registration cleanup. Before it: the database was
+confirmed to be DEV (the Azure SQL DEV server, `AccessPoint`, not the
+SQL Server 2008 R2 production server); the snapshots recorded during S3 showed
+the role table was empty before S3, so restoring it meant removing the row,
+not changing it; the role table's checksum was unchanged since S3 inserted the
+row; nothing referenced the event but its one invitation (no registrations,
+no co-hosts); and every row was backed up. Inside it, under the event-row
+lock, every condition was checked again; exactly one invitation, one event and
+one role row were deleted, and any other count would have rolled back. The
+application's own event delete was not used: it is a soft delete, which would
+have left the rows and written another audit row.
+
+Verified afterwards: the role table is empty; `Events_Events` has its exact
+pre-S4 checksum; People, `Events_Users`, registrations and co-hosts are
+unchanged; the event's eight audit rows remain (the audit log has no foreign
+keys and is never cleaned). An invitation of 28187's row to Daniel's event
+`231c9cf9-…`, added by the Sara Klein persona from a manual browser session,
+was found and left untouched, as outside the approved scope.
+
+---
+
+## 2026-11-26 — M13 S5: the People search, inviting and sharing by username, and no whole-directory read (M13-D4, D11, D12; supersedes parts of M13-D11, M13-D-S4-2 and M13-D-S4-4)
+
+Context: S5 replaces the invite and share pickers' full lists with a People
+search, on top of S4 (`fd00391`). The plan review settled C1–C6 and a
+follow-up settled D1–D4; one condition of C6 was revised before
+implementation. Recorded here as `M13-D-S5-<n>`. Where a row changes an
+earlier accepted decision, it says so; the earlier rows stand as the record of
+what was decided then.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S5-1 (C1) | **Employees are identified by People username, development fixtures by user id**, with explicit routes beside the id routes: `POST /api/events/[id]/invitations/by-username/[username]` and `POST /api/events/[id]/share-emails/by-username/[username]`. The id routes keep working for anyone with a user row; revoking stays the id route's `DELETE`. | An employee who has never opened the board has no id to send; two explicit routes avoid guessing whether a segment is an id or a username. |
+| M13-D-S5-2 (D1) | **The search is an unaudited POST**, `POST /api/events/[id]/people` with `{ q, purpose }`. **This changes the route shape of M13-D11** (`GET …/people?q=…&purpose=…`); everything else in D11 stands. Read-only, manager-only, no audit row (C5), the text never in a URL, a log or an error. | IIS and other access logs keep query strings; part of somebody's name should not end up there. |
+| M13-D-S5-3 (C2, D2) | **Fixtures are searched, invited and shared with only on a development server**, by the existing `isDevelopment()` rule that already confines signing in as one. `isAddressable()` now takes the environment, so every route enforces it, the id routes included, not only the search. Existing fixture invitations, registrations and history are untouched. **This changes M13-D-S4-4's `isAddressable()`**, which accepted a fixture everywhere. | A production build must never start something new with a demo person, whatever rows its database holds. No new flag or mechanism. |
+| M13-D-S5-4 (C3) | **Contains matching** on first name, last name, `first last` and username; 2–50 characters, case-insensitive (People's collation), LIKE wildcards escaped, the text a parameter; at most five results. Username prefix matching was measured and rejected: alone it is the cheapest, but beside a name search the statement reads People in full either way. | People has no name index, so every name search reads the table; contains finds someone from part of a name at no extra cost, and one rule is easier to predict. |
+| M13-D-S5-5 (C4, D3) | **An employee's avatar accent is keyed by their lower-cased People username everywhere** — search results, lists, and the signed-in person's rail (from the token's `sub`); fixtures stay keyed by user id. **This changes M13-D-S4-2**, which keyed every accent by user id; an already-mapped employee's colour may change once. | An employee found before they have a user row, then invited, listed and signed in, keeps one colour. No column, no migration. |
+| M13-D-S5-6 (C5) | **No audit row for a search**; no search text in any log or response; non-sensitive reason codes only. Invitations and shares stay audited as before; the by-username routes declare the same operations and record the person's user id as the audit subject (`noteAuditSubjectUser`), never the username. | A search changes nothing; the names a host types are not an audit fact. |
+| M13-D-S5-7 (D4) | **A 500-candidate cap with an honest `incomplete`.** The People statement returns `TOP (501)` in a fixed order; the application walks at most 500, keeps whoever the existing rules accept, stops at five, and answers `incomplete: true` when the 501st row existed and fewer than five were found — keeping whoever was found. The dialog then asks for more letters; a cut-off search is never shown as "nobody matches". | A fixed 25-row window could answer "nobody" while an eligible person matched further down (share on an invite-only event made that the common case). The rules stay in `lib/permissions.ts`, nothing moves into SQL, and memory stays bounded. |
+| M13-D-S5-8 (C6, revised) | **Live verification may create at most one further permanent `Events_Users` row**, for a People record that is plainly a test record, only through the invitation under test — never by SQL — with no role, no People change and no email to anyone. Temporary events and invitations are reported, not cleaned up without approval. | Proves the never-opened-the-board invitation against the real database, which fakes cannot. |
+
+What S5 decided within that scope:
+
+- **Search eligibility reuses the action rules**: `canOfferInvitation` (an
+  addressable person `getInvitationAvailability()` would let in) and
+  `canOfferShare` (addressable, a usable address, not the caller,
+  `canViewEvent()`), plus sign-in's username pattern; an employee with no
+  user row yet is resolved with an empty id, which no list or host can match.
+- **Acting by username uses sign-in's People read and rules**
+  (`resolveEmployee`); `createEmployeeInvitation` checks the invitation rule
+  before creating anything, creates the user row only if missing, and invites
+  through the existing locked write. Built from injected steps, like
+  `createSignIn`, so `check:auth` drives the whole flow with fakes.
+- **Both share routes run one `shareEvent()`** (`lib/shareEmail.ts`), so the
+  refusal order and the address checks exist once; `check:logging` now also
+  checks that helper's commit note.
+- **Nothing reads the whole directory**: `db.users.list()`, S4's `pickers`
+  option, `EventInvitations.candidates` and
+  `EventDetailContext.shareRecipients` are gone; a host's page reads the
+  hosts, everyone registered and everyone invited in one batched read.
+- **Sign-in's People read also returns the address**, used only by the share
+  route that names its recipient by username; it never leaves the server.
+
+Verified: `typecheck`, `lint`, `build`, `check:tsql`, `check:logging` (the
+audit matrix with both new routes, twenty handlers, the share helper's commit
+note), `check:redaction`, `check:auth` (350 checks: query and purpose
+validation, wildcard escaping, the statement's shape and parameters; an
+eligible person behind 30 ineligible matches; exactly 500 matches with none
+eligible as a definite answer; 501 matches as `incomplete`; partial results
+kept; five found as complete; the invite and share eligibility matrix
+including an unmapped employee admin, the already invited, an unacceptable
+username, a duplicated username, the caller and no address; fixtures only in
+development; result fields; one accent before and after the user row and in
+the rail; `resolveEmployee`; the invitation flow by username with fakes —
+rules before the row, one row then reuse, refusals writing nothing, two at
+once ending with one row, a refusal under the lock; no user-row writer
+reachable from search or share; no role writer anywhere; route labels and the
+audit subject without the username), `db:check`, `git diff --check`. Fifteen
+deliberate breakages (truncation ignored, a 25-row window, the 501st row read,
+`incomplete` despite five, six results, fixtures in a production search or
+addressable in production, share ignoring addresses or offering the caller,
+unacceptable usernames offered, a row always created, no rule before the row,
+the accent by id, unescaped wildcards, no audit subject) were each caught.
+
+Live, against DEV: under `next dev` as the Daniel persona, a draft test event
+was created; the invite search for part of a name found PersonID 28188 (a
+plainly test People record, active, unique valid username, no user row, no
+role) by username and without an address; searching created no row; inviting
+by username created exactly one `Events_Users` row (username only), the
+invitation named it, no role and no registration came with it; inviting again
+was refused with no second row; revoking and inviting again reused the row;
+the host's page showed the invitee by People name with the accent the search
+had shown, and no address. On a production build bound to `127.0.0.1` with a
+simulated IIS header, 28188's first sign-in reused that row as a member, with
+the same accent in the rail. A search wrote no audit row; the by-username
+routes' rows named the route by pattern and the new user as subject. Search
+timings on DEV (best of three): 22–159 ms; the largest 2-character search
+matched 245 rows. Not exercised live: sharing by username with someone who
+can see the event — DEV had no published invite-only event still to come,
+and such a share sends a real email; the route was reached only up to its
+closed-sharing refusal.
+
+Review: an independent review of the whole S5 diff found no authorization
+bypass and no address leak. Fixed before completion: a JSON `null` or string
+body to the search was a 500, now the same 400 as a bad field; the full-name
+match now trims each name part, so padded People columns still match; a search
+whose every result is already ticked now says so instead of showing an empty
+panel; order assertions in `check:auth` now fail when either anchor is
+missing. Found while verifying and fixed: a by-username invitation refused
+before the write recorded no audit subject even when the employee had a user
+row; it now does, as the id route does. Noted and left: the two-at-once test
+proves the flow against a fake `ensureMapping`, not the database's duplicate
+handling (S3's live race showed that); the id routes do not re-check the
+username pattern of an existing user row (only hand-made data could break
+it); the development fixtures search is not capped (five rows); a refusal
+under the lock after a user row was created keeps the row (M13-D1).
+
+DEV rows written: one `Events_Users` row for PersonID 28188
+(`41c531ef-c8bd-415e-9297-9fe6a5bb5d9f`, permanent, as approved); the draft
+event `dc87fab9-0f9e-400d-94fa-f22601b45b89` ("M13 S5 test — draft, do not
+publish") and its one invitation of that row (temporary, awaiting a cleanup
+decision); and the audit rows of those requests. People unchanged (row count
+and checksum); no role row written.
+
+## 2026-11-26 — M13 S5 follow-up: one-character prefix search and a steady search dialog (supersedes M13-D-S5-4)
+
+Context: after reviewing S5 in the browser, the owner asked for searching from
+one character, prefix matching instead of contains, and a dialog that does not
+change height as results change. Still uncommitted, in the same working tree
+as S5. Recorded as `M13-D-S5-<n>`, continuing the S5 numbering.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S5-9 | **A one-character prefix search, superseding M13-D-S5-4's two-character contains search.** `q` is 1–50 characters after trimming; empty or all-whitespace is never sent and is a 400. An employee matches when their first name, last name, `first last` (each part trimmed) or username **begins with** the text — "dan" finds Daniel, "niel" does not, "daniel r" finds Daniel Ross; a fixture when its name, or a word in it, does. Still case-insensitive, a parameter, LIKE wildcards bracketed (`prefixPattern`), `TOP (501)` in the same order, the same rules in the application, five results, the same `incomplete`. | People are looked up by how their name starts; middle-of-word matches were noise. One character is useful because the cap and `incomplete` already make a broad search honest rather than misleading. |
+| M13-D-S5-10 | **The results area keeps the height of five rows** (`min-height` from the avatar and spacing tokens, not shrinkable), and the last results stay, dimmed and `aria-busy`, until the next answer arrives. The event form's height animation (`useHeightTransition`) was considered and not used. | A slide on every keystroke would keep the dialog moving while the host types; a fixed area does not move at all. Only ticking someone, which the host does, makes the dialog grow. |
+
+Kept as decided: the 250 ms pause, aborting the previous request, using an
+answer only for the current text, ticks kept across searches, the 500-row
+cap, fixtures only under `next dev`, a mapping row kept after a refusal
+under the lock (M13-D1).
+
+Verification (2026-11-26). Search on DEV, read-only, best of three: 27–124 ms.
+One Latin letter ("a") returned 501 rows, so the search was cut off. As a
+share search on the invite-only test event, it answered one person with
+`incomplete: true`, never "nobody matches". As an invite search it found
+five. The largest one-letter Hebrew search matched 488 rows; a mid-word
+search matched nothing (the contains search had matched two); typed `%`,
+`_` and `[` matched nothing.
+
+Under `next dev` as an organizer persona:
+- empty, whitespace and 51-character searches were refused with the fixed
+  400, and one and fifty characters were accepted;
+- the prefix, full-name and username searches found the test employee, and
+  the middle of the name did not;
+- a fixture was found by the start of its last name;
+- a search wrote no audit row.
+
+Sharing by username to the invited test employee, PersonID 28188, passed
+every check: the recipient was resolved on the server and could see the
+event, the link was built and the email rendered. It stopped at 503
+`email_not_configured` because no mail service is configured locally. No
+email was sent. It created no user row, invitation, registration or role.
+Its audit row is `share.email`, 503, with that user's id as subject and the
+route as a pattern. The id route answered the same. `EVENTS_APP_BASE_URL`
+was added to the worktree's `.env.local` so the share link could be built.
+
+On a local production build on `127.0.0.1` with a simulated IIS identity
+(a People test record):
+- the persona route was 404;
+- a correctly signed development persona token was sent to sign-in on a
+  page and got 401 on the API;
+- the id invite and share routes refused a fixture's id;
+- historical fixture rows were unchanged.
+
+In-process against DEV, the real search with `NODE_ENV=production` never
+asked the fixture table and returned only employees, while under
+`development` it offered a fixture. `isAddressable`, `canOfferInvitation`
+and `canOfferShare` refused a fixture outside development.
+
+Dialogs, in the browser:
+- both dialogs kept the same height and button position through empty,
+  searching, 0, 2, 3 and 5 results, "nobody matches" and "too many matches";
+- the same held at mobile width in the dark theme;
+- no horizontal scroll and no console errors.
+
+Not verified:
+- a delivered email;
+- a share by username to an employee with no user row who can see the
+  event, which needs a public event;
+- the production routes driven by an employee who manages an event, since
+  none exists without a role grant.
+
+Review:
+- **The id routes do not check the username format of a user row.** This
+  creates no inconsistency in eligibility or authorization: the only writers
+  of a user row with a username are sign-in and the by-username invitation,
+  and both require the pattern, so only hand-made data could reach the id
+  routes with a non-conforming username. Who may act is decided by the
+  caller's own checks, which are the same on both routes. Left as is.
+- **The username is in the by-username URL path, as decided under C1.** The
+  application log names the route by pattern, but `next dev`'s request line
+  prints the full path, and IIS logs will too.
+- **People changed outside this work.** Its checksum changed between the S5
+  report and this follow-up: one People row, not a test record and with no
+  mapping, has a `LastUpdate` earlier than this work's first read. The board
+  never writes People. People was unchanged during this run's tests.
+
+DEV rows written by this follow-up: audit rows only. No user, invitation,
+registration, role or People change. The test event stays as the owner left
+it, published, with four invitations.
+
+## 2026-11-29 — M13 S5 refinement: result and selection motion, delayed loading feedback, usernames in request bodies (supersedes the route shape of M13-D-S5-1)
+
+Context: after a second browser review the owner asked for smoother search
+dialogs and approved a proposal with decisions. Still uncommitted, in the same
+working tree as S5. The numbering continues from M13-D-S5-10.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S5-11 | **The placeholder goes back to "שם או שם משתמש"**, S5's wording. The follow-up's "תחילת שם או שם משתמש" is withdrawn. The prefix search (M13-D-S5-9) is unchanged. | Owner's preference; copy only. |
+| M13-D-S5-12 | **Rows and notes fade in; nothing else animates on an answer.** Rows are keyed by person, so whoever stays between answers keeps their DOM node. A newcomer plays a 120 ms fade-and-rise when it mounts; it follows the same pattern as the menu's `drop`, with `--transition-fast`. A row that leaves goes at once. A note, keyed by its words, fades in when it appears or changes. The results area keeps its five-row minimum. When a long name or a two-line note needs more, it slides taller once and stays that tall until the dialog closes. Bottom padding in the results area and the ticked list holds a rising row, so it never overflows a scroll box. | Answers change on every keystroke; animating only what is new avoids a flickering list. The padding fixes a scrollbar flash that measurement found: a rising row overflowed the scroll box by 4 px, which shows on systems with visible scrollbars. |
+| M13-D-S5-13 | **Loading feedback after 400 ms.** The last answer stays as it was while a new one is pending. Only a text still unanswered 400 ms after it changed dims it, or shows "מחפשים…" where nothing was shown. The 400 ms clock is separate from the 250 ms request pause and delays nothing. A new text, an emptied field or closing the dialog clears it. Emptying the field also forgets the last answer, so it cannot flash back. | DEV answers arrive in roughly 250 + 100 ms, so a quick search goes straight to its results with no dim-and-brighten pulse. |
+| M13-D-S5-13a | **Ticked people: option B, a sliding area that takes no space until used.** It is empty, and has no height, until someone is ticked. It then slides open, grows and shrinks with the ticks, up to about three and a half rows, and scrolls inside itself beyond that, bringing the newest person into view. There is no limit on how many are ticked. **The recommended alternative — a reserved, fixed-height area that would keep the dialog still — was not selected**: it cost about 140 px of empty space when the dialog opens. The approved hint "האנשים שתבחרו יופיעו כאן" is **not shown**: in option B the area is never visible while empty, which is the condition under which the hint was approved. A person ticked or unticked from the keyboard keeps the focus: it moves to their row in the other list, or back to the field. | The owner preferred a compact dialog to a perfectly still one. The focus rule fixes a keyboard problem found in review: the ticked checkbox unmounted and the focus was lost. |
+| M13-D-S5-13b | **`useHeightTransition` moved to `components/ui/useHeightTransition.ts`**, its slide code unchanged. It gains an opt-in `automatic` mode, in which an observer keeps the drawn height so that changes from anywhere slide, a batch trimming the ticks included. The event form calls it exactly as before, measured and not automatic. | One implementation for both uses. Re-verified in the browser: the location type and "no limit" still slide and leave no inline height behind. |
+| M13-D-S5-14 | **The username moves from the URL path into the JSON body**: `POST /api/events/[id]/invitations/by-username` and `POST /api/events/[id]/share-emails/by-username` with `{ "username": "…" }`. **This supersedes the route shape of M13-D-S5-1** (`…/by-username/[username]`); keeping employees and fixtures on separate routes stands. The old routes are removed: nothing outside the uncommitted S5 used them. The body is read after the 404 and 403, by `readUsernameBody`, and the share route reads it through `shareEvent`'s new `read` step. Malformed JSON, `null`, a missing, wrong-type, empty or blank `username` is a 400 with fixed words that echo nothing. A string no username could be, or one People does not know, is the 404 it always was. Audit, refusal order, locking, user-row behavior and the id routes are unchanged. | Request lines and access logs keep paths, so a path with a username records whom a host acted on outside the audit log. Moving it to the body takes it out of URL-based logs; it does not promise that no body is ever logged — IIS and proxy body logging stay a deployment check. |
+
+Verification (2026-11-29).
+
+**Browser, under `next dev`.** The pane was hidden, so frame timing could not
+be watched. Instead, MutationObserver records, `getAnimations()` and layout
+reads after each change were used.
+- When an answer changed:
+  - rows that stayed kept the same DOM node and played no animation;
+  - only new rows and notes played the entrance;
+  - fast searches never set the dim.
+- A response delayed in the page (1.2 s) showed "מחפשים…" or dimmed the previous
+  rows about 400 ms after the text changed, and cleared on the answer.
+- Ticking:
+  - the area slid open (a running height transition);
+  - it grew to 3.5 rows, then stopped growing and scrolled, with the newest
+    person in view;
+  - on desktop the dialog went from 441 px to at most 602 px;
+  - unticking slid it back to 0;
+  - twelve rapid ticks and unticks left a consistent state with no errors.
+- A long three-line name at phone width slid the results area taller once,
+  and it stayed that height.
+- A two-line "too many matches" note fitted within the reserved height.
+- Keyboard focus followed the person both ways.
+- Under the reduced-motion rule, every entrance and slide took 0.01 ms.
+- The event form's format switch and "no limit" toggle slid as before.
+
+**The real share dialog** sent `POST …/share-emails/by-username` with only
+`{ username }` in its body. It showed the server's "mail not configured"
+failure inside the dialog and kept the person ticked.
+
+**API, live on DEV as an organizer persona:**
+- no session: 401;
+- bad bodies (malformed, `null`, `{}`, a number, empty, blank, an array): 400,
+  for both routes;
+- a malformed or unknown username: 404, not echoed;
+- a missing event: 404 before the body is read;
+- an event they cannot manage: 403 before the body is read;
+- inviting the already-invited test employee: 409, with an audit row whose
+  subject is their user id and whose route is the pattern;
+- sharing to them: every check passed, then 503 `email_not_configured` — no
+  email was sent;
+- the id routes unchanged;
+- the old path: 404;
+- no user row, invitation, registration or role written, and People
+  unchanged;
+- `next dev`'s request lines carried no real username. The only one shown
+  was a deliberately fake one, in the 404 check of the old path.
+
+**Production build on 127.0.0.1** with a simulated IIS identity: the earlier
+isolation checks passed again, and the body routes answer a member 404 or
+403. Full chain: typecheck, lint, build, `check:tsql`, `check:logging`
+222/222, `check:redaction` 198/198, `check:auth` 369/369, `db:check`,
+`git diff --check`.
+
+**Breakage pass: 18 of 18 caught.** Two were first missed because their test
+anchors were too loose; the tests were tightened and both are now caught.
+
+**Not verified:** smoothness by eye, because the pane was hidden; a delivered
+email; real IIS logging.
+
+**DEV:** this refinement wrote only audit rows. Since the last report the
+owner invited two more employees (not test records) to the test event by
+hand, creating their two user rows: 13 rows in `Events_Users` and six
+invitations on the event.
+
+## 2026-11-29 — M13 S5 accepted in the browser and committed locally
+
+The owner reviewed S5 by hand under `next dev` and accepted it: the
+one-character prefix search, the placeholder "שם או שם משתמש", the result
+transitions, the 400 ms loading feedback, the sliding and bounded area for
+ticked people, and the search experience as a whole. That closes "smoothness
+by eye", which the refinement entry left unverified. It covers what the owner
+tried, nothing more.
+
+The owner also confirmed the difference between the two searches as intended
+(no change):
+- the invite search offers anyone who may be invited;
+- the share search offers only people who can already see the event;
+- on an invite-only event, that means only people already invited. An
+  uninvited employee was absent from the share search and appeared once
+  invited.
+
+Committed as one local commit on `yardenah/m13-organizational-auth`, not
+pushed. Still open, as integration and deployment checks rather than S5 work:
+- a delivered email;
+- a successful share to an eligible employee with no user row;
+- the production build driven over HTTP by an employee who manages an event;
+- real IIS and its logging;
+- production People's schema, collation, indexes and performance.
+
+The DEV test event, its invitations and the mapping rows stay until a cleanup
+is approved separately.
+
+## 2026-11-29 — M13 S6: serving the board under `/MFT_Events` (M13-D10, D7)
+
+Context: S6 implements M13-D10 — Next.js `basePath` from a build-time
+setting, empty for local development, `/MFT_Events` in the organization, where
+IIS forwards the prefix unchanged — and the cookie path of M13-D7. The plan
+and its decisions (S6-D1 to D5) were approved by the owner on 2026-11-29.
+Framework behaviour was checked on the installed Next 16.3.1 with a
+throwaway app and then on this app's own builds; the docs alone did not say.
+
+Decisions, as implemented:
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S6-1 (D1) | **One setting, `NEXT_PUBLIC_EVENTS_BASE_PATH`**: unset or empty, or `/segment…` (letters, digits, `_`, `-`; no trailing slash), validated by `parseBasePath` in `lib/basePath.ts`; `next.config.ts` gives it to Next as `basePath` **and** through `env`, so it is inlined into every bundle at build time, empty included. `EVENTS_APP_BASE_URL` stays a bare origin. | One source of the prefix. The `env` entry is needed because Next inlines a `NEXT_PUBLIC_` variable only when it is *set* at build: an unset one stays a run-time lookup in server code, so a root build started with `/MFT_Events` would have half-followed it (found when the start-up guard first failed to fire). |
+| M13-D-S6-2 | **App paths everywhere; the prefix is added once, by `withBasePath`, only where Next does not add it**: `fetchJson`, the proxy's no-session redirect, the sign-in route's `Location`, both cookie paths, the shared link. `withBasePath` throws — never repairs — for anything but an app path, or one that already carries the prefix. Page refusals stay app paths. | Next prefixes `<Link>`, the router and `redirect()` in a page; it does not prefix a browser `fetch`, `NextResponse.redirect` or `redirect()` in a route handler or the proxy, a raw `Location`, or a cookie path (all verified). Prefixing anything Next handles would double it. |
+| M13-D-S6-3 | **Correction to M13-D10.** D10 said Next adds the prefix to "its own … redirects", and listed `fetchJson`, absolute URLs, the cookie path and share and email links as the explicit places. Two more redirects need it explicitly: the proxy's (`NextResponse.redirect(new URL(target, request.url))` dropped the prefix) and the sign-in route's raw `Location`. Both now use `withBasePath`. D10 is otherwise unchanged and stands. | Within TASKS' rule that redirects carry the prefix exactly once; found by testing, not assumed. |
+| M13-D-S6-4 (D2) | **Both cookies use the base path as `Path`** (`/` without one): `eb_session` as D7 said, and `eb_signin` too — a change from S3's deliberate `Path=/` for the loop guard. Other attributes unchanged; `eb_signin` is still never `Secure`. | Keeps every board cookie off other applications on `http://company`. Both paths come from the one setting that also decides where Next serves the app, kept equal at build and start by the guard (S6-5), so a browser gets both cookies on a board request or neither. Verified over HTTP under both configurations: with the session cookie dropped each time and `eb_signin` kept, the fourth sign-in goes to `/unauthorized?reason=session_not_stored` (prefixed). What no cookie-based guard can catch, before or after: a browser that keeps no cookies, or an external path that differs from the one Next serves (IIS rewriting the prefix — contrary to the recorded fact that it preserves it). |
+| M13-D-S6-5 (D3) | **A start-up guard.** `register()` in `instrumentation.ts` first runs `lib/basePathGuard.ts`: the inlined build value against the variable read at start by a computed name (which no build step can inline). A difference, or a malformed start value, logs `config.base_path_mismatch` with a reason code (`differs`, `invalid_at_start`; no values) and exits with code 1. A malformed value at start is also refused by `next.config.ts` itself. | `next start` reads `next.config.ts` again, so Next's routing follows the start value while the app's own prefix was frozen at build; a mismatch otherwise serves a board whose every link 404s. Kept in its own Node-only module, imported after the runtime check, so the Edge compile of `instrumentation.ts` never sees `process.exit`. |
+| M13-D-S6-6 (refinement A) | **`returnTo` that already carries the prefix returns to the board**: `safeReturnPath` refuses it at the input boundary, after every existing rule. No second normalization mechanism; `withBasePath` itself refuses a prefixed path. | An already-prefixed value must never become `/MFT_Events/MFT_Events/…`. The proxy builds `returnTo` from Next's pathname, which carries no prefix. |
+
+Verified on 2026-11-29, locally:
+- **`check:auth` 414/414**, with a new section 16 (setting, helper, cookies,
+  `returnTo`, `fetchJson`, the real `proxy.ts`, sign-in targets, page
+  refusals, the shared link, the guard, three light source checks), each with
+  no prefix and with `/MFT_Events`. **Breakage pass: 19 of 19 caught**
+  (missing and doubled prefixes at every boundary, both cookie paths, the
+  `returnTo` refusal, the helper's refusals, the setting's validation, the
+  guard, `next.config.ts`, a native `fetch`, a hardcoded prefix).
+- **Start-up guard, real builds on 127.0.0.1:3001:** root build started unset
+  or empty — starts; root build started with `/MFT_Events` — mismatch, exit 1;
+  prefixed build started unset, empty or `/Other` — mismatch, exit 1; prefixed
+  build started with `/MFT_Events` — starts; a malformed start value — refused
+  by `next.config.ts`, exit 1. Next prints "Ready" a few milliseconds before
+  the guard ends the process.
+- **Production build with `/MFT_Events`, simulated IIS identity (two People
+  test accounts):** entry `/MFT_Events` → `/MFT_Events/events`; no cookie →
+  `/MFT_Events/api/user?returnTo=…` → back to the page; cookies
+  `Path=/MFT_Events`; refusals (`identity_unavailable`, `not_eligible`, a
+  forged cookie, another identity) prefixed once; hostile and prefixed
+  `returnTo` → `/MFT_Events/events`; unprefixed `/`, `/events`, `/api/…`,
+  `/favicon.ico`, `/mft_events/…` and `/MFT_EVENTS/…` 404; `/MFT_Events/api/session` 404; all
+  page assets, the favicon and the fonts 200 under the prefix; every internal
+  link on the board prefixed; a member refused 404 by the people, invite and
+  share routes; log lines with no username and no prefix; audit rows with
+  route patterns only. The root build gave the same results without the
+  prefix (`Path=/`).
+- **Browser, `next dev` with the prefix, fixture personas, the S6 test event
+  only:** persona choice and switching; board, filters, sections, detail and
+  Back; create, edit, publish; request, approve, reject, remove, restore;
+  switching to invite-only; the S5 people search, invite and revoke a fixture;
+  copy link (`http://localhost:3000/MFT_Events/events/<id>`); the email dialog
+  stopping at 503 `email_not_configured` (nothing sent); not-found and error
+  pages. Every request the app made was under `/MFT_Events` (Next's own dev
+  overlay fetched one font from the root, under `next dev` only). The browser
+  pane was hidden: checked through the page, its requests and screenshots,
+  not watched.
+
+Not verified, still open: real IIS (that it forwards exactly `/MFT_Events`,
+in that case, and leaves relative `Location` headers alone); the by-username
+invite and share routes succeeding under the prefix (a member's refusal went
+through them; a success needs an employee, outside the approved test data); a
+delivered email; every check listed under S5.
+
+DEV data: one test event, `5a40af0e-775a-4186-9085-2e0c16ed622a` ("M13 S6
+test"), with two fixture registrations and no invitation left; audit rows. No
+People row, mapping row or role was written.
+
+Consequences: in the organization, build and start with
+`NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events` (S7's deployment checklist); a new
+path needs a new build. S6 is implemented and verified locally, not
+committed, awaiting the owner's acceptance.
+
+## 2026-11-29 — M13 S6 accepted and committed locally
+
+The owner tested S6 by hand and accepted it:
+- under `next dev` with `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events`: navigation,
+  event actions, the People search, invitations and share links;
+- a local production build made and started with the same value, opened in
+  the owner's own browser with no simulated identity and no session. It
+  refused with `/MFT_Events/unauthorized?reason=identity_unavailable`, showed
+  no persona picker or persona switcher, and `/MFT_Events/api/session`
+  answered 404. That confirms the development personas stay out of a
+  production build under the prefix.
+
+This covers what the owner tried, nothing more. Committed as one local commit
+on `yardenah/m13-organizational-auth`, not pushed. Still open, as integration
+and deployment checks rather than S6 work: real IIS forwarding exactly
+`/MFT_Events` and leaving relative `Location` headers alone; a by-username
+invite and share succeeding under the prefix; building and starting with the
+same value in the organization (S7's checklist); every check listed under S5.
+The S5 and S6 DEV test events stay until a cleanup is approved separately.
+
+## 2026-11-30 — M13 S7: the deployment runbook, the production environment file and one verification matrix (M13-D6, D10, D13, D16)
+
+Context: S7 is the documentation slice of M13 — the architecture and
+environment documentation and the deployment checklist. The owner approved
+its plan with seven decisions and two refinements (migration safety, rollback
+compatibility). Planning found the deployment knowledge in five places, two of
+them overlapping lists in `s_status.md`, with no order, owner or blocker
+classification, and the M13 paragraph of `TASKS.md` still saying "not yet
+implemented". No application code changes in S7.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S7-1 | **`docs/deployment.md` is the one deployment runbook**: A local preparation, B database pre-flight, C migration 0005, D application deployment, E post-deployment verification, a go-live gate, F rollback and troubleshooting. Each step names its purpose, prerequisites, owner, approvals, procedure, expected result, evidence and failure symptoms; everything the organization has to supply is a numbered field (ORG-1 to ORG-17), never a guess. | Deployment procedure is stable operational knowledge, not current state, and the Memory Bank has no home for it; `docs/` already holds the SQL Server contract. |
+| M13-D-S7-2 | **One verification matrix in `s_status.md`** (V1–V27) replaces both lists: status, why it is open, the evidence that closes it, where, who, the approval needed, and its class (Blocker, Pre-PR, Go-live gate, Open not blocking, Deferred). The runbook says how; only the matrix says whether. | Two lists of open checks had already started to say different things. |
+| M13-D-S7-3 | **`TASKS.md` M13**: the status paragraph corrected and pointed at the matrix and the runbook; the requirements and the "Done when" criteria unchanged, including running the checklist in the organization's environment. | The paragraph was out of date; the requirements are not S7's to change. |
+| M13-D-S7-4 | **Email delivery blocks nothing** — not S7, the PR, merge, deployment or go-live. The organization's mail service is reachable only inside its network. The board may go live with the mail settings empty; sharing by email then answers the existing 503 "not configured", unchanged. Delivery stays open (V21) until one message reaches a recipient the owner approves; reaching the 503 is never evidence of it. `AllowEmails` (M13-D13) stays a separate open question (V17). | The owner's decision; no code, flag or behaviour changes. |
+| M13-D-S7-5 | **The remaining locally achievable checks run in their own approved phase after S7 is committed and before the M13 PR** (V18–V20): a successful by-username invitation and the verifiable part of a by-username share under the prefix; a share to an employee with no mapping row, creating none; a production build driven by a test employee who manages an event. Each needs write limits, identities, roles and cleanup rules approved first. None ran in S7. | The owner's decision; they need DEV writes S7 is not authorized to make. |
+| M13-D-S7-6 | **The production settings live in one `.env.local` in the application directory, created from the committed template `.env.deployment.example`**, which pre-fills only `NODE_ENV=production` and `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events`. `.gitignore` gains one exception for the template; every other `.env*` file stays ignored. `.env.example` stays authoritative for what each variable means. | `.env.local` is the only file both Next.js and the database scripts read (below). `NODE_ENV=production` in it makes `db:seed` and `db:reset` refuse against that database. The name keeps the production template distinct from the development one. |
+| M13-D-S7-7 | **S7 is documentation and deployment preparation only**: no application code, scripts, automation, PM2 or IIS configuration, dependency or schema change. | The owner's scope. |
+
+Verified on 2026-11-30, in a throwaway copy of the repository at `4f1fa94`
+with dummy values only and no database (nothing in the organization):
+- Next 16.3.1 loads, in order, the process environment, `.env.production.local`,
+  `.env.local`, `.env.production`, `.env` (its documentation, and a build in
+  which `.env.production.local` won over `.env.local`).
+- A build with the base path only in `.env.local` produced `basePath:
+  "/MFT_Events"`, printed no warning for `NODE_ENV` in the file, and left the
+  secret and connection string out of the output.
+- Started with the file present, the server ran and served
+  `/MFT_Events/unauthorized`. With the file removed, or the variable set empty
+  or to another path in the shell, it logged `config.base_path_mismatch` and
+  exited 1. So the S6 guard also catches a PM2 or shell value overriding the
+  file.
+- `npm run db:check` and `migrate --status` read `.env.local` and nothing
+  else; `db:reset` refused because the file set `NODE_ENV=production`.
+- Node's `--env-file` lets the process environment win and a later file
+  override an earlier one; the migration can take the migration login's
+  connection string from a second file this way.
+- **A `$` in a value is read differently**: Next.js expands it, in quotes too
+  (`Password=p$1` became `Password=p`); Node's `--env-file` does not, and
+  `\$` fixes one reader while breaking the other. Recorded as a rule — no `$`
+  in any value — in the runbook, the template and `.env.example`. Making both
+  readers agree would need a change to the scripts' loading. That change is
+  not made, and is left for a separate decision.
+
+Migration and rollback, as documented: 0005 runs in one transaction with its
+history row. It holds a schema-modification lock on `Events_Users` until it
+commits, so it runs in a window with the application stopped, after a backup.
+Once committed there is no down-migration: reversing it is a new reviewed
+migration or a DBA restore, which loses later data. Rolling back the
+application is a different operation. A build from before M13 must never run in
+the organization: it has no organizational sign-in, so anyone could pick any
+persona, and it assumes the display columns are filled. An M13 build before S6
+cannot serve under the prefix. **No rollback candidate is established**; until
+one is validated, recovery is roll-forward.
+
+Not verified: everything in the organization — IIS, PM2 on the host, the
+production database and People, migration 0005 on SQL Server 2008 R2, the mail
+service. The matrix lists each, unchanged in substance from S5 and S6, plus the
+rollback position (V16).
+
+Consequences: S7 is implemented and verified locally, not committed, awaiting
+the owner's acceptance. M13 is not complete, nothing is deployed, and the
+pre-PR DEV checks have not started.
+
+## 2026-11-30 — M13 S7 follow-up: one SQL login, one environment file, and the `$` limitation accepted (M13-D16)
+
+Context: reviewing the S7 report, the owner clarified the organization's
+setup: there is one SQL login, to be used both by the running application and
+for database migrations. The S7 entry above stands as written; this entry
+refines it and, where they differ, supersedes it. Documentation only — no
+application code, script, environment-loading, permission or database change.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S7-8 | **One SQL login, one populated `.env.local`, one `EVENTS_DB_CONNECTION_STRING`** for the application and every database script, migration 0005 included, run with the standard commands (`npm run db:check`, `npm run db:migrate -- --status`, `npm run db:migrate`). This replaces the S7 draft's separate migration login, its second environment file and the multi-file `node --env-file` migration command, which were never adopted. `docs/deployment.md` B2 lists what the one login needs (the application's Events permissions and SELECT only on People; the runner's `SELECT` and `INSERT` on `Events_SchemaMigrations`; migration 0005's `ALTER` on `Events_Users`, `CREATE TABLE` and `ALTER` on schema `dbo`) and what it must not have (any write on People, `UPDATE` or `DELETE` on the audit log, `sysadmin`, `db_owner`, `db_ddladmin`). That the existing login has them is not assumed: V8, an open organizational check. Under this configuration `db:check`'s "CREATE TABLE permission" must be OK (S7 had said it should fail for a runtime login), and its "People permissions" must read "SELECT only". | The owner's operational decision; it matches the organization's existing setup and keeps deployment simple. **The security trade-off remains**: if the migration permissions stay granted, the running board holds schema-change rights it never uses. The DBA and owner may grant them for the migration window only; separate logins are a deferred improvement (V29), not a requirement. |
+| M13-D-S7-9 | **The `$` inconsistency stays a documented limitation.** Next.js expands `$` in environment values and the database scripts do not, so a passing `db:check` or migration does not prove the application received the same connection string. The rule — no `$` in any value, checked by the operator in the populated file — is stated in `.env.example`, `.env.deployment.example`, `docs/deployment.md` and `s_status.md`. Consistent loading is a deferred improvement (V28), not part of M13. It is not an unconditional deployment blocker: it blocks only a value that cannot be supplied without `$`, which must not be used until the limitation is addressed. | The owner's decision. A fix changes how the scripts load the file, which is code and outside M13. |
+
+Also: the explanation of `EVENTS_IIS_DOMAIN` was checked against
+`lib/auth/config.ts` and `lib/auth/identity.ts` and made explicit — the
+value is the domain alone, without the backslash (a fictional `EXAMPLE` for
+`EXAMPLE\jdoe`), compared without regard to case; empty means IIS forwards a
+bare username; a value with a backslash is refused as `domain_invalid`; an
+email-style identity is never accepted.
+
+The verification matrix gains V28 and V29 (both Deferred); V8 and V11 are
+reworded for the one login and the operator's `$` check; no row was removed
+or closed. Every other S7 decision is unchanged: email blocks nothing and its
+delivery stays open (V21), `AllowEmails` stays separately open (V17), V18–V20
+are still a separate pre-PR phase, the migration-safety and rollback
+requirements stand, and M13 is not complete.
+
+## 2026-11-30 — M13 S7 accepted and committed locally
+
+Context: the owner reviewed S7 and its follow-up (one SQL login, one
+environment file, the `$` limitation) and accepted them, subject to one
+correction, then authorized one local commit. The entries above stand as
+written.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-S7-10 | **The `$` check in `docs/deployment.md` ("Populating it", step 6) is a guarded `awk` one-liner, not `grep`.** It refuses a missing, unreadable or non-regular `.env.local` (`ERROR`, exit 2) rather than passing it; skips blank lines and comments, indented ones included; counts every other line; and prints only `OK: <n> setting lines, none contains $` (exit 0) or `FAIL: <k> of <n> setting lines contain $ (values not shown)` (exit 1) — never a line or a value. A `$` quoted, single-quoted or escaped as `\$` fails, as does one after an inline `#`. The S7 follow-up's `grep -n '^[^#].*\$' .env.local` is withdrawn: it printed matching lines — values and secrets — to the terminal, and did not skip indented comments. | The owner's correction. Documentation only: no validation script, dependency or environment-loading change; consistent loading stays deferred (V28). |
+| M13-D-S7-11 | **S7 accepted and committed** as one local commit on top of `4f1fa94`, titled "docs(auth): document M13 S7 deployment runbook and environment template": the runbook, the production template, the `.gitignore` exception for it, the verification matrix and the Memory Bank, `TASKS.md`, `README.md` and `.env.example` updates. All S7 decisions above are approved as recorded, including M13-D-S7-8 (one SQL login, its trade-off; separate logins deferred, V29) and M13-D-S7-9 (the `$` limitation, deferred, V28). | The owner's acceptance. |
+
+The check was tested on 2026-11-30 with dummy files only, never the real
+`.env.local`, identically under macOS `sh`, `bash` and `zsh` with BSD `awk`.
+Results:
+- **OK:** values without `$`; comments and indented comments containing `$`;
+  blank lines; CRLF line endings; an unchanged copy of the template
+  (13 setting lines); an empty file (0 setting lines, which other steps
+  catch).
+- **FAIL:** a `$` plain, double-quoted, single-quoted, escaped as `\$`, after
+  an inline comment, on an indented setting line, on a CRLF line, or on a last
+  line with no newline.
+- **ERROR:** a missing file, an unreadable file and a directory.
+
+No output contained a value. The deployment host's shell is still ORG-1.
+
+Consequences: all eight local slices of M13 (S0–S7) are complete and
+committed locally. **M13 itself is not complete**: the pre-PR DEV integration
+checks (V18–V20) have not started and need their own approval, and running
+the deployment checklist in the organization's environment — every Blocker
+row of the matrix — is still open. Nothing is pushed, there is no PR, and
+nothing is deployed.
+
+## 2026-11-30 — M13 V18–V20: the pre-PR DEV integration checks
+
+Context: with S7 committed (`1402c87`), the owner approved running V18–V20
+in one session, with exact limits: one temporary `organizer` role row for
+PersonID 28187, removed afterwards by guarded SQL; one new event created
+through the application by 28187, with one invitation of PersonID 28185's
+existing row; switching that event to public for V19; no other events,
+mapping rows, registrations, co-hosts or roles; no People, schema, migration
+or environment-file change; no email. Application code was not changed.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-V-1 | **Where and how**: a local production build with `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events` at build and start, `next start -H 127.0.0.1 -p 3001`, against DEV, driven over HTTP by a scratch script with simulated IIS `Authorization` headers (bare usernames). Process-level overrides only: `EVENTS_APP_BASE_URL=http://127.0.0.1:3001`, the four mail variables and `EVENTS_IIS_DOMAIN` set empty. | The closest local stand-in for the organization's shape; process values win over `.env.local` (Next fills only keys whose process value is undefined), so mail could not be configured whatever the file held. |
+| M13-D-V-2 | **No email could be sent**, checked three ways before any share: `.env.local` declares only the connection string, the session secret and the application URL (key names read, no values printed), no other env file exists, and the shell had none of the variables; the mail variables were forced empty for the server; the server logged `mail.not_configured` (`no_api_url`) for each 503. | The owner required the effective configuration to be verified, not assumed. |
+| M13-D-V-3 | **The V19 recipient is a People test record**, not a real employee: the only active, uniquely named, unmapped person with a plausible address whose first name begins with the same Hebrew "test" stem as PersonID 28185, 28187 and 28188, with no employee number. Its identity is not recorded anywhere. | The owner's order of preference; a test record was found, so the authorization to use a real employee was not used. |
+| M13-D-V-4 | **The link and the email are evidenced in three layers**: the host's detail page from the running production build carries `http://127.0.0.1:3001/MFT_Events/events/<id>` (the same `buildEventShareUrl` the share route calls); the server's `mail.not_configured` line, which `sendMail` writes only after `sendEventShareEmail` has rendered the email (a render failure answers 500 before it); and an isolated render of the real helpers (`buildEventShareUrl`, `toEventShareEmailContent`, the `EventShareEmail` template, `buildEventShareEmailText`), bundled from the repository with the same two settings and placeholder names. | A 503 alone does not show the link or the email. No mail mock, no code change, no send. |
+| M13-D-V-5 | **Invitation management through the id routes** — revoking 28185's invitation and inviting them again — was part of V18, so the event ends with one invitation of 28185, made twice. | The id routes are in V20's scope; revoking works only while the event is invite-only, so before V19. |
+| M13-D-V-6 | **The dedicated event is kept** as test data (the owner's decision); cleanup of all M13 test data is decided separately (V27). | — |
+
+Results — 86 checks, 85 passed; the one failure was the test's own
+expectation (below). Statuses are what the production build answered.
+- **V20.**
+  - **Before the role:** 28187 signed in as a member, and creating an
+    event was refused (403).
+  - **With the role:** sign-in through `/MFT_Events/api/user` answered 303
+    to `/MFT_Events/events`. The cookie path is `/MFT_Events`. The token
+    carries role `organizer` and 28187's mapping id, and is not a
+    development token.
+  - **Management:** the board rendered (200). 28187 created the event: 201,
+    a draft, invite-only, organized by 28187's row. The host saw the draft
+    page, and share search on the draft was closed (409). An edit was
+    accepted (200, capacity 12), then publishing (200); publishing again was
+    refused (409 `already_published`).
+  - **Member PersonID 28185 (no role), invited and able to see the event:**
+    refused with 403 on create, edit, publish, cancel, delete, invite,
+    revoke, share and search. The event's fingerprint was unchanged.
+  - **28187 on another organizer's existing public event:** page 200 with no
+    host tools. The People search was refused (403), and so was an edit
+    (403), whose empty title could not have been written even past the
+    check. That event was unchanged.
+  - **Identity:**
+    - no identity header → 401 `identity_unavailable` (API), and
+      `/MFT_Events/unauthorized?reason=identity_unavailable` (page and
+      sign-in, no session);
+    - 28187's cookie with 28185's header → 401 `session_expired`, audited as
+      `identity_mismatch`;
+    - a correctly signed development persona token → the page goes to
+      `/MFT_Events/api/user`, the API answers 401 (`dev_token`).
+  - **Personas and paths:** `/MFT_Events/api/session` answered 404 to GET and
+    POST, with no cookie. Six unprefixed paths answered 404.
+  - **The one failure:** DELETE on `/MFT_Events/api/session` answered 405, not
+    the test's expected 404. The route has only GET and POST in every build,
+    so Next refuses other methods, and no cookie is set. This is a test
+    expectation, not a defect.
+- **V18.**
+  - **Searches:** the invite search found 28185 by username (no id, no
+    address) and did not offer the organizer. Share search did not offer
+    28185 before the invitation; after it, it did.
+  - **Invitation:** by username → 201 on 28185's existing row. Exactly one
+    invitation row; `Events_Users` unchanged.
+  - **Refused:**
+    - a duplicate → 409 (by username and by id);
+    - self → 409 `closed:manager`;
+    - an unknown username (absent from People) → 404 `invitee_unavailable`;
+    - a malformed username → 404;
+    - an empty username → 400 `invalid_username`;
+    - bad JSON → 400 `invalid_json`;
+    - a development fixture by id → 404 `invitee_unavailable`.
+
+    The invite search returned no fixture.
+  - **Revoke and re-invite** by id: 200, then 201; again exactly one
+    invitation.
+  - **Shares to 28185**, by username and by id: each 503
+    `email_not_configured`.
+  - **Shares refused:** self → 409 `self`; a fixture → 404
+    `recipient_unavailable`; unknown → 404; malformed → 404.
+  - **On the public event,** revoking was refused (409
+    `closed:not_invite_access`): the list is kept, dormant.
+  - **The link:**
+    - on the host's page: `http://127.0.0.1:3001/MFT_Events/events/<id>`,
+      with no doubled or unprefixed link;
+    - in the isolated render: the built URL equals it, with `/MFT_Events`
+      once. Both event `href`s in the HTML point to it, and the plain-text
+      part carries it once. The subject and body carry the event's title.
+- **V19.**
+  - **Before:** the recipient had no `Events_Users` row and no role row.
+  - **On the invite-only event:** share search did not offer them, and a
+    share by username was refused (409 `recipient_cannot_view`). No row was
+    created.
+  - **The switch:** `PATCH access=open` answered 200. The invite search then
+    answered 409 (not invite-only).
+  - **On the public event:** the share search offered the recipient by
+    username only (no id, no address). A share by username answered 503
+    `email_not_configured`.
+  - **Afterwards:** no mapping, role, invitation or registration row for
+    them. `Events_Users` and their People row are unchanged.
+  - **Audit:** both share rows have no subject.
+- **Audit:**
+  - **API rows:** 39 audited API requests, 39 rows (one per `X-Request-Id`),
+    each with the expected operation, outcome, status and reason. The actor
+    is 28187's row, or 28185's for the member's refusals. Requests refused
+    at identity have no actor, and 28187's rows carry their People name.
+  - **Subject:** 28185's row on the invitations and shares naming them; 28187
+    on self; the fixture on fixture refusals. Never the V19 recipient.
+  - **Page rows:** 8 page-view rows from the script's page requests.
+  - **Outside activity:** all 47 rows written since the before-snapshot fall
+    within the 8-second run, so there was none.
+- **Logs:**
+  - **Events:** `app.started`; four `auth.sign_in`; the three
+    `auth.session_rejected` reasons; `auth.sign_in_refused`
+    (`identity_unavailable`); three `mail.not_configured` (`no_api_url`);
+    three `api.service_failure` (`email_not_configured`).
+  - **Leaks:** none of the 23 identity values of the four people (usernames,
+    PersonIDs, emails, names, mapping ids), no Authorization header, cookie
+    or token.
+
+Database (DEV, Azure SQL `mdevssqlserver` / `AccessPoint`, confirmed before
+any write), before and after:
+- **Changed, as planned:** the events gained exactly the dedicated event; the
+  invitations gained exactly its one; the audit log gained 47 rows.
+- **Identical by checksum:** every other event and invitation.
+- **Unchanged:** People (2,677 rows), `Events_Users` (22), the role table
+  (0 → 1 → 0), registrations, co-hosts and migrations; the S5 and S6 events
+  with their invitations, registrations and co-hosts; the invitations of
+  `231c9cf9-…`; the three test identities; the V19 recipient's People row.
+- **Seen before the phase, not caused by it:** the S6 event's one employee
+  invitation (made 2026-11-29 from a manual session) and the 22nd
+  `Events_Users` row; left as they are.
+
+Cleanup:
+- **Role row:** removed in the script's `finally` by a guarded transaction
+  (exactly one row with the phase's `UpdatedBy`, the table then empty, or
+  roll back).
+- **Restoration checked:** a fresh sign-in of 28187 then carried `member`,
+  and creating an event was refused (403).
+- **Sessions:** the tokens issued while the role existed were held only in
+  the script's memory and never written; they ended with it.
+- **Servers:** the production server was stopped, `.next` rebuilt without a
+  base path, and `npm run dev` restarted on :3000 from this worktree.
+- **Scratch:** removed.
+
+Limits:
+- **Local only:** a local build with a simulated header. It says nothing
+  about IIS replacing the header, forwarding the prefix or the identity's
+  real format (V1–V5).
+- **Not tested:** the production database and migration 0005 there (V7–V10),
+  and email delivery (V21, open).
+
+Consequences: V18–V20 are verified for what a local production build on
+DEV can show, awaiting the owner's review. **M13 is not complete**: the
+organizational checklist (the Blocker rows) and the go-live gate remain.
+The single-login approach (M13-D-S7-8) and the deferred `$` limitation (V28)
+are unchanged.
+
+## 2026-11-30 — M13 V18–V20 accepted; DEV test data kept
+
+Context: the owner reviewed the V18–V20 results above and accepted them. The
+entry above stands as written.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-V-7 | **V18–V20 accepted as verified on DEV with a local production build**, with the result as it was: **85 of 86 checks passed**. The one failed assertion expected 404 for `DELETE /MFT_Events/api/session`; the route supports only GET and POST, so Next answers 405 and sets no cookie — a wrong test expectation, not a defect. No code change or rerun follows from it. | The owner's acceptance. The distinction stays: this is local production-build behaviour against DEV, not IIS (V1–V5), not the production database (V7–V10), and not email delivery (V21, open). Every organizational deployment and go-live requirement is unchanged. |
+| M13-D-V-8 | **No consolidated cleanup of M13's DEV test data now.** The S5, S6 and V18–V20 events, every mapping row, invitation and registration, and all audit rows stay; no inventory, reconciliation of counts or cleanup plan is to be made. V27 stays deferred and non-blocking; cleanup is not done. | The owner's decision: the data causes no problem, and the organization's production deployment uses a separate database. |
+
+Also, with the owner's authorization: the obsolete `.env.local` backup this
+session had copied into its scratchpad during an earlier phase was deleted
+— that one file only, checked first to be outside the repository, a regular
+file, and neither the active environment file nor any worktree's. The
+active `.env.local` is unchanged.
+
+## 2026-11-30 — M13 final review: findings and their dispositions
+
+Context: a read-only review of the whole M13 diff (`d439a79..2ac807f`)
+found no Critical or High issue: two Medium, four Low and three
+informational findings. The owner decided each one; the corrections below
+were made under that approval and are uncommitted until the owner approves
+them. M13 is not complete.
+
+| Id | Finding | Decision | Why |
+|---|---|---|---|
+| M13-D-R-1 | **R1.** The mapping and role rows are found by `UserName` alone, so a username given to a new employee would carry the old one's events, invitations, registrations, audit attribution and any role. | **Documentation only.** The owner confirmed (2026-11-30) that the organization never reassigns a username to another employee. The identity model is unchanged: no `PersonID` key, no migration. The invariant and what depends on it are in [a_system.md](a_system.md) "Sessions and sign-in"; the runbook's security notes point there. If the policy ever changes, the identity model is reassessed before any username is reused. | The confirmed policy makes the username a permanent identifier, which is what M13-D1 assumed without saying so. The confirmation is the owner's; no confirmation from the People owner or the permissions team is claimed. |
+| M13-D-R-2 | **R2.** The organization's network has no internet access and the host runs Windows (confirmed by the owner). `next/font/google` downloads fonts during `next build`, which therefore failed offline (reproduced: "Failed to fetch Rubik from Google Fonts"); the runbook ran `npm ci` on the host. | **Local fonts, telemetry off, and a prepare-outside workflow.** Rubik and Geist Mono are committed in `app/fonts/` — Google Fonts' own web subsets, byte-identical to what the build downloaded, with their OFL licences — and loaded by `next/font/local`, one call per subset with its `unicode-range` and one family name. Kept: Hebrew, Latin and Latin Extended for Rubik; Latin and Latin Extended for Geist Mono; Cyrillic, Arabic, Vietnamese and symbol subsets dropped. `NEXT_TELEMETRY_DISABLED=1` is pre-filled in `.env.deployment.example`. The runbook's A6 installs dependencies with `npm ci` on a connected Windows computer of the host's Node.js version and CPU architecture, carries the project with `node_modules` in, checks it with `npm ls --all` and builds offline (D1). | The owner's approved approach. `npm ci` installs only the current platform's binaries (`@next/swc`, `sharp`, `esbuild`, `unrs-resolver`), so `node_modules` cannot come from macOS. No internal registry, Docker or standalone output was needed: nothing found makes the approach infeasible. The fallback-metric faces Next generates for local fonts differ slightly from Google's (they apply only until a font has loaded); the glyphs are identical. |
+| M13-D-R-3 | **R3.** `db:check` checked four People columns; the code also reads `Email` and orders by `PersonID`, and treats only a `bit` `IsActive` as active. | **Six required columns and an `IsActive` type check.** A missing column is a `FAIL` naming it, and the data checks that would only repeat it as a SQL error are skipped; an `IsActive` that is not `bit` is a `FAIL`. Both make the script exit 1. Read-only and 2008-safe: one `SELECT TOP 0 <column>` per required column, so it needs SELECT on those columns only (a `SELECT *` would fail falsely under column-level grants), and an unknown column (error 207) is told apart from any other error, which stays a `FAIL`. | The driver returns `bit` as a boolean and every integer or character type as a number or string, which the board reads as inactive — everyone would be refused at sign-in (shown on DEV with constant-only queries). |
+| M13-D-R-4 | **R4.** The runbook did not say that a `FAIL` from `db:check` stops the deployment. | **B1 states it:** exit 0 and no `FAIL` line, or stop. `ok`, `info` and `skip` lines keep their meaning; an `info` that the runbook calls a blocker (B3's collation) still is one. | — |
+| M13-D-R-5 | **R5.** Another application's cookie named `eb_session` with `Path=/` on the same host would be read instead of the board's (`/MFT_Events`), sending the person round to `session_not_stored`. | **Accepted; no change.** The cookie names `eb_session` and `eb_signin`, and how cookies are read, stay as they are. | The owner judged an accidental collision unlikely enough in this deployment. It is possible, not impossible. It affects availability only: a planted token of someone else's is still refused, because the IIS identity must match the token's subject. |
+| M13-D-R-6 | **R6.** After a partly failed batch, the people just invited were offered again from the answer on screen for as long as the refreshed search took. | **Fixed in the picker.** `InvitePicker` keeps the keys its batches reached while the dialog is open (cleared on closing) and `PeopleSearch` leaves them out only of an answer asked before the latest refresh; an answer asked since is shown as the server gave it. | The smallest change that keeps the server's answer authoritative: a later revocation (made with the dialog closed) is never hidden. The server's duplicate refusal is unchanged. |
+| M13-D-R-7 | **I1.** `isDevelopment()` read only the run-time `NODE_ENV`, and `next start` keeps `NODE_ENV=development` with a warning: a production build started that way opened the persona route (401 instead of 404), accepted requests without an IIS identity and sent pages to the persona choice (reproduced). | **Hardened.** `isDevelopment()` also requires the build's own mode: `process.env.NODE_ENV`, which Next inlines as the build's mode in every bundle (`define-env.js`), must not be `"production"`. Two `check:auth` cases. | The approved condition: not the same misconfigured value as the only source of truth. Re-run on a production build: with `NODE_ENV=development` it answers 404 and signs in through `/api/user`, as in production. `next dev` is unchanged. |
+| M13-D-R-8 | **I2.** The id routes do not re-check the username pattern on a mapping row. | **Reviewed; no change.** | No code path creates a row that would fail it. |
+| M13-D-R-9 | **I3.** B3 said a collation mismatch makes "the joins fail". | **Corrected.** The joins name `COLLATE DATABASE_DEFAULT`, so they work, but the lookup in People and the match to the board's rows then follow different collations, and an index on `People.UserName` cannot be used for the converted comparison. The mismatch stays a blocker. | — |
+
+## 2026-12-01 — M13 final-review corrections accepted
+
+Context: the corrections recorded in "M13 final review" (2026-11-30). The
+automated chain had passed twice on the final tree (typecheck, lint, build,
+`check:tsql`, `check:logging` 222/222, `check:redaction` 198/198,
+`check:auth` 416/416), `db:check` on DEV gave 13 ok, 11 info and 0 `FAIL`,
+the isolated macOS offline build passed, and 437 of 437 documentation links
+resolved. None of it was repeated.
+
+| Id | Decision | Why |
+|---|---|---|
+| M13-D-R-10 | **The final-review corrections are accepted** as dispositioned in M13-D-R-1 to D-R-9. Also accepted: `NEXT_TELEMETRY_DISABLED=1` in the deployment template; the five local font files and their licences, kept verbatim (including the official OFL text's trailing whitespace, which `git diff --check` reports); the dropped font subsets and the system fallback for those characters; the slightly different temporary fallback-face sizing; keeping Geist Mono. | The owner's acceptance. |
+| M13-D-R-11 | **The CLAUDE.md click-through passed**, on the development server (`next dev`, no base path) against DEV (`AccessPoint`, confirmed before starting), with the existing personas and data. Organizer (Maya Cohen): chosen from the persona page; board of 43 events with "new event"; an event they host with edit, share and more actions (not used). Member (Priya Nair), switched through the persona menu: the same event with registration only (not used); `?edit=1` rendered read-only; `/events/new` answered 404; board of 38 events without "new event". Hebrew, `lang="he"`, `dir="rtl"`; Rubik's Hebrew and Latin faces loaded from `/_next/static/media/`, every request to the board's own host; no console error but the expected 404, no server error. | Under the owner's authorization, its only writes were six page-audit rows: `board.view` ×2, `event.view` ×3 (success, 200) and `event.create_form.view` ×1 (denied, 404). The persona switches wrote none. Nothing else was created or changed, and the audit rows stay. |
+
+What stays as it was: V18–V20 accepted at 85 of 86; V31 is a macOS sandbox
+result and not evidence for Windows; the offline Windows deployment is open
+(V32); V1–V13 stay organizational deployment blockers and V14–V17 go-live
+requirements; V21 open and not blocking; V27–V29 deferred. M13 is not
+complete.
+
+## 2026-12-01 — PR #57 Copilot review: three findings corrected
+
+Context: GitHub Copilot reviewed PR #57 at `8082d4f` with three comments.
+Each was checked against the repository before anything changed; the owner
+approved the corrections below. Copilot's severities were not taken over.
+No migration, no identity-model change, and no other M13 decision reopened.
+
+| Id | Finding | Decision | Why |
+|---|---|---|---|
+| M13-D-PR57-1 | **People permissions** (Copilot: High; assessed Medium). `db:check` reported "SELECT only" unless a write permission came back exactly 1, so a NULL — and, as DEV showed, Azure SQL's 0 for a name it cannot resolve — passed as SELECT-only, while runbook B2 makes that line the gate. | **Only an explicit 1/0/0/0 is "SELECT only"** (`classifyPeoplePermissions`, `lib/data/peopleTable.mts`, pure and tested). A NULL, a value other than 0 or 1, or a SELECT that is not 1 for a table just read is a **FAIL** ("could not be determined"). Confirmed writes stay `info` — the DEV login is `db_owner` — and stay a production blocker in B2. Same query, same SQL Server 2008 R2 floor; the one SQL login model is unchanged. | Unknown is not evidence of SELECT-only. Microsoft documents NULL as "the query fails" and three-part names as accepted; how 2008 R2 answers for People in another database is not verified (V8). |
+| M13-D-PR57-2 | **Mobile account indicator** (Copilot: Medium; assessed Low). At 760 px and below the name and role were `display: none` and the avatar `aria-hidden`, so a production build exposed no signed-in account to assistive technology on a phone. | **One `srOnly` line**, "מחובר/ת בתור" + the name in a `dir="auto"` span + the localized role (`SIGNED_IN_AS_LABEL`), present at every width; the visible name and role are `aria-hidden`, so the account is announced once on desktop too. No visual change. | Reuses the existing global utility (`app/globals.css`). A label on a plain `div` is not reliably announced; `role="group"` would read the name twice on desktop; `role="img"` would announce an image. |
+| M13-D-PR57-3 | **Names deciding eligibility** (Copilot: Medium; assessed Medium, partly justified). Sign-in refused a blank or over-200 name (`name_unusable`), and the user read marked a blank-named employee unavailable — not invitable or shareable, shown as "משתמש לא זמין", and stripped of an elevated role in other people's rules — contrary to TASKS.md M13 and M13-D4. The over-length half cannot occur on DEV, whose `FirstName` and `LastName` are `nvarchar(50)`. | **The name is display only.** `employeeDisplayName()` (`lib/userDisplay.ts`), used by sign-in and `toResolvedUser`: first and last name trimmed and joined, one alone when the other is blank, the People username when both are blank; longer than `MAX_NAME_LENGTH` (200 UTF-16 code units, the measure the token checks and now imports from the same module) cut between grapheme clusters with "…", the whole at most 200 code units. `name_unusable` is gone; "unavailable" means no People row or more than one. The token's name check stays as a backstop. | Truncation keeps a real name recognisable; the username is used only when there is no name. Usernames already travel in search results. Active status, username validity and uniqueness, roles, visibility and the invitation and sharing rules are unchanged. |
+
+Verification (2026-12-01): `check:auth` 444/444 (28 more
+than before; new and changed cases cover the permission classifier apart from the table-name checks;
+the display-name policy at 200 against 201 code units, with Hebrew vowel
+marks, a surrogate pair and an emoji sequence, each accepted by a signed and
+verified token; sign-in, the user read, the search and invitation by username
+for a blank or over-long name). Ten of them fail against `8082d4f`'s
+`signIn.ts` and `rows.ts`. typecheck, lint, build, `check:tsql`,
+`check:logging` 222/222 and `check:redaction` 198/198 pass. `db:check` on DEV
+(`AccessPoint`): exit 0, 13 ok, 11 info, 0 FAIL — People permissions still
+`info`, because the DEV login is `db_owner`; the unknown case is shown by the
+classifier only, as DEV cannot produce it with a readable table. Chrome's own
+accessibility tree for `CurrentUser` in an isolated page (no database): the
+account announced once at 1280 and 375 px for a Hebrew and a Latin name; at
+`8082d4f`, nothing at 375 px; element boxes identical old and new at both
+widths. The organizer/member click-through on `next dev` passed, with a share
+search for one letter (five named results, nothing ticked or sent).
+Not verified: SQL Server 2008 R2's answer for People in another database
+(V8), and the indicator in a production build behind IIS (E3). The owner
+accepted the corrections and this verification on 2026-12-01; they are
+committed with this entry and pushed to PR #57. M13 is not complete.
+
+## 2026-12-01 — PR #57 Copilot review, second round: stale-result contrast and NULL People names
+
+Context: Copilot re-reviewed PR #57 at `32987f8` and raised two findings.
+Both were checked against the repository before anything changed; the owner
+approved the corrections below. No migration, no identity, eligibility,
+authorization or token change, and no earlier decision reopened.
+
+| Id | Finding | Decision | Why |
+|---|---|---|---|
+| M13-D-PR57-4 | **Stale search results fell below AA contrast** (Copilot: unrated; assessed Medium). A search unanswered after 400 ms set `opacity: 0.55` on the whole results block, whose rows stay enabled: names 3.77:1 and the note 2.22:1 in the light theme, the note 3.22:1 in the dark — Copilot's figures, reproduced. No opacity can work, because the light note is only 5.27:1 at full strength. | **The stale cue is the muted text colour**, `color: var(--color-text-muted)` with a colour transition, in place of the opacity (`PeopleSearch.module.css`). Names go from `--color-text` to the muted grey; the note, already that grey, and the avatars and checkboxes keep their own colours. CSS only. | A visible stale cue is kept — the dimming was the only visual one while results are on screen; `aria-busy` remains for assistive technology — and every text passes 4.5:1. Debounce, the 400 ms threshold, retained results, animations, selection, focus and the reserved height are untouched. The "searching" note alternative was not taken. |
+| M13-D-PR57-5 | **A NULL People name would crash sign-in** (Copilot: unrated; assessed Low–Medium, latent). `DirectoryRow` and `DirectoryEntry` typed `FirstName` and `LastName` as `string`, and sign-in passed them to `employeeDisplayName()`, whose `.trim()` throws on NULL; `/api/user` then sends the person to `/server-error`. The user read and the search were safe (`?? ""` in `rows.ts`). DEV's columns are `NOT NULL`; the organization's People schema is not verified on this point. | **NULL is handled in `employeeDisplayName()` alone**: it accepts `string \| null \| undefined` for each component and treats a missing one as empty, then applies the unchanged policy. `DirectoryRow` and `DirectoryEntry` name fields are `string \| null`, so the type says what an organizational schema may hold; `rows.ts` drops its own `?? ""`. `personName()` is unchanged. | One place normalizes, so no caller can forget to. The policy (trim and join, the remaining name, the username fallback, grapheme-safe cutting within 200 UTF-16 code units) and its independence from eligibility are unchanged. |
+
+Verification (2026-12-01): `check:auth` 452/452. The new cases
+are the helper with NULL, undefined, empty and whitespace components (also
+beside an over-long one), sign-in with NULL first, last and both names and
+NULL beside whitespace, the user read, the search for both purposes and
+invitation by username with NULL names, zero or two People matches still
+unavailable, and a source check of the stale rule. Against `32987f8` the
+helper cases stop the run with the reported `TypeError` in `personName`;
+without them, the NULL sign-in case, the shared-helper source check and the
+stale-rule check fail. Headless Chrome on an isolated page with a stubbed
+search that answers after 6 s (no database), both colour schemes: stale
+names 5.27:1 light and 7.56:1 dark, the note 5.27:1 and 7.56:1, avatars and
+checkboxes at full opacity and unchanged, the colour animating over about
+120 ms, element boxes identical fresh and stale; the previous stylesheet
+measured 3.77, 2.22, 5.25 and 3.22. typecheck, lint, build, `check:tsql`,
+`check:logging` 222/222 and `check:redaction` 198/198 pass; `db:check` on DEV
+(`AccessPoint`): exit 0, 13 ok, 11 info, 0 FAIL. Not verified: the
+organization's People name columns (V9). The owner accepted both corrections
+and this verification on 2026-12-01; they are committed with this entry and
+pushed to PR #57. M13 is not complete.

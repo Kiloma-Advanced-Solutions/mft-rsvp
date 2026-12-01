@@ -53,6 +53,11 @@ type AuditNote = {
   /** The event a request created; every other event id comes from the URL. */
   eventId: string | undefined;
   /**
+   * The user a request acted on, when the URL names them by username rather
+   * than by id (M13 S5). Never the username: only a user id is recorded.
+   */
+  subjectUserId: string | undefined;
+  /**
    * The handler's business write has committed (or, for a share email, the
    * email went out). A failure after this point is `post_commit_error`.
    */
@@ -61,17 +66,29 @@ type AuditNote = {
   recorded: boolean;
 };
 
+/**
+ * A page whose session check refused (M13 S2): the page redirected instead of
+ * rendering, and its audit row records why. Set by `getCurrentUser()` in a
+ * render; never in a route handler, which answers the refusal itself.
+ */
+type PageRefusalNote = {
+  status: 401 | 500;
+  reason: string;
+};
+
 type RequestContext = {
   requestId: string | undefined;
   actor: ActorNote | undefined;
   audit: AuditNote;
+  pageRefusal: PageRefusalNote | undefined;
 };
 
 function emptyContext(requestId?: string): RequestContext {
   return {
     requestId,
     actor: undefined,
-    audit: { eventId: undefined, committed: false, recorded: false },
+    audit: { eventId: undefined, subjectUserId: undefined, committed: false, recorded: false },
+    pageRefusal: undefined,
   };
 }
 
@@ -90,6 +107,30 @@ export function runWithRequestContext<T>(requestId: string, work: () => T): T {
 
 export function currentRequestContext(): RequestContext {
   return handlerContext.getStore() ?? renderContext();
+}
+
+/**
+ * True inside a route handler wrapped in `withErrorHandling`; false in a page
+ * render. How `getCurrentUser()` knows whether to throw a 401 for the
+ * wrapper or redirect the page.
+ */
+export function inRouteHandler(): boolean {
+  return handlerContext.getStore() !== undefined;
+}
+
+/**
+ * Gives a render's context its request id, if it has none yet. A handler's
+ * context is entered with one; a render's starts empty, and the page's audit
+ * helper used to be the only thing that filled it -- so a line the layout
+ * logged before the page started went out without an id.
+ */
+export function noteRequestId(requestId: string): void {
+  currentRequestContext().requestId ??= requestId;
+}
+
+/** Records that this page render was refused a session; see `PageRefusalNote`. */
+export function notePageRefusal(refusal: PageRefusalNote): void {
+  currentRequestContext().pageRefusal ??= refusal;
 }
 
 /**
@@ -126,6 +167,15 @@ export function noteActor(
  */
 export function noteAuditEventId(eventId: string): void {
   currentRequestContext().audit.eventId = eventId;
+}
+
+/**
+ * Records the user id a by-username route acted on, for its audit row's
+ * subject -- the id route gets it from its URL. Only once the person has one:
+ * a share with someone who has no user row records no subject.
+ */
+export function noteAuditSubjectUser(userId: string): void {
+  currentRequestContext().audit.subjectUserId = userId;
 }
 
 /**

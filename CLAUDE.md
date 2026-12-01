@@ -61,8 +61,13 @@ wrong is thrown as an `ApiError`; success returns a plain object. Client code
 calls `fetchJson` from `lib/api.ts`, which unwraps the payload and throws the
 server's message on failure.
 
-Route handlers, not Server Actions — that is the convention here, so the
-authorisation boundary is a single obvious layer.
+Route handlers are the default, so the authorisation boundary is a single
+obvious layer and every action gets the request id, logging and audit of
+`withErrorHandling`. A Server Action is allowed only where a concrete need
+justifies one, and it checks identity and permissions exactly as a handler
+does. Never put `"use server"` on a module of helpers — session and token
+code, `lib/db.ts` or `lib/data/` — because every export of such a module
+becomes an endpoint anyone can call.
 
 ## Logging and audit
 
@@ -93,14 +98,16 @@ call a pending request.
 
 ```bash
 npm run typecheck && npm run lint && npm run build && npm run check:tsql \
-  && npm run check:logging && npm run check:redaction
+  && npm run check:logging && npm run check:redaction && npm run check:auth
 ```
 
 `check:tsql` holds application SQL to the SQL Server 2008 R2 feature floor —
 see [docs/sql-server-2008r2-compatibility.md](docs/sql-server-2008r2-compatibility.md).
 It passes trivially until there is SQL to check.
 `check:logging` and `check:redaction` hold the logging, audit and redaction
-rules above; neither needs a database.
+rules above; neither needs a database. `check:auth` holds the session rules
+(signed tokens, the IIS identity check, development-only personas, page
+redirects, `fetchJson`'s reload); it needs no database or server either.
 
 Then click through the app as at least two personas — one organizer and one
 member. Most of the bugs in this project are visible only when you switch.

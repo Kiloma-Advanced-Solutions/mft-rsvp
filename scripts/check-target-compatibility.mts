@@ -29,6 +29,7 @@ import { randomUUID } from "node:crypto";
 import sql from "mssql";
 import type { ConnectionPool } from "mssql";
 
+import { PEOPLE_TABLE_VAR, classifyPeoplePermissions, parsePeopleTable } from "../lib/data/peopleTable.mts";
 import { createRedactor } from "../lib/data/redact.mts";
 
 /**
@@ -341,6 +342,128 @@ async function run(): Promise<number> {
           ? " (same connection reused)"
           : " (different connections -- allowed)"),
     );
+
+    /* 13 -- the People directory (M13 S3, M13-D2, D4, D16). READ-ONLY: SELECTs
+       and permission and collation lookups only. Counts are printed, never a
+       name or a username. */
+    const people = parsePeopleTable(process.env[PEOPLE_TABLE_VAR]);
+    if (!people.ok) {
+      record("fail", "People table name", `${PEOPLE_TABLE_VAR} is not a valid two- or three-part name`);
+    } else {
+      const dotted = people.quoted.replace(/[[\]]/g, "");
+      record("info", "People table name", dotted);
+      try {
+        // Every People column the application reads: `lib/data/people.ts` and
+        // `lib/data/users.ts` select the first five and order by `PersonID`.
+        // One `TOP 0` per column reads no row, needs SELECT on that column
+        // only -- People may grant no more -- and names a missing column
+        // (error 207) instead of failing on the first; any other error is the
+        // FAIL below.
+        const required = ["UserName", "FirstName", "LastName", "Email", "IsActive", "PersonID"];
+        const missing: string[] = [];
+        let isActiveType: string | undefined;
+        for (const name of required) {
+          try {
+            const shape = await pool.request().query(`SELECT TOP 0 ${name} FROM ${people.quoted}`);
+            if (name === "IsActive") {
+              isActiveType = (shape.recordset.columns.IsActive?.type as { declaration?: string } | undefined)?.declaration;
+            }
+          } catch (error) {
+            if ((error as { number?: unknown }).number !== 207) throw error;
+            missing.push(name);
+          }
+        }
+        record(
+          missing.length === 0 ? "ok" : "fail",
+          "People readable",
+          missing.length === 0 ? `columns ${required.join(", ")} present` : `missing ${missing.join(", ")}`,
+        );
+        // The driver returns `bit` as true/false and any integer type as a
+        // number; the application treats only `true` as active, so with an
+        // integer `IsActive` every sign-in would be refused as inactive.
+        if (!missing.includes("IsActive")) {
+          record(
+            isActiveType === "bit" ? "ok" : "fail",
+            "People.IsActive type",
+            isActiveType === "bit"
+              ? "bit, read as true/false"
+              : `${isActiveType ?? "unknown"}, not bit -- the application would treat every person as inactive`,
+          );
+        }
+
+        const perms = await pool
+          .request()
+          .input("name", sql.NVarChar(400), dotted)
+          .query<{ sel: number | null; ins: number | null; upd: number | null; del: number | null }>(
+            `SELECT HAS_PERMS_BY_NAME(@name, N'OBJECT', N'SELECT') AS sel,
+                    HAS_PERMS_BY_NAME(@name, N'OBJECT', N'INSERT') AS ins,
+                    HAS_PERMS_BY_NAME(@name, N'OBJECT', N'UPDATE') AS upd,
+                    HAS_PERMS_BY_NAME(@name, N'OBJECT', N'DELETE') AS del`,
+          );
+        // Only an explicit 1/0/0/0 is "SELECT only"; an unknown or
+        // contradictory answer is a FAIL, never a pass (runbook B2).
+        const verdict = classifyPeoplePermissions(perms.recordset[0]);
+        record(
+          verdict.kind === "select_only" ? "ok" : verdict.kind === "writes" ? "info" : "fail",
+          "People permissions",
+          verdict.kind === "select_only"
+            ? "SELECT only"
+            : verdict.kind === "writes"
+              ? `this login can also ${verdict.writes.join(", ")} -- the application never does; production should grant SELECT only (M13-D16)`
+              : `could not be determined for ${verdict.unknown.join(", ")} -- the DBA confirms the effective permissions (B2)`,
+        );
+
+        // The facts below query `UserName` and `IsActive`; with a column
+        // missing they would only repeat the failure above as a SQL error.
+        if (missing.length > 0) {
+          record("skip", "People data checks", "not run: required columns are missing");
+        } else {
+          const facts = await pool.request().query<{
+            peopleCollation: string | null;
+            dbCollation: string;
+            eligible: number;
+            duplicateGroups: number;
+            outsidePattern: number;
+          }>(`
+  SELECT
+    (SELECT TOP 1 CONVERT(nvarchar(128), SQL_VARIANT_PROPERTY(UserName, 'Collation'))
+     FROM ${people.quoted} WHERE UserName IS NOT NULL) AS peopleCollation,
+    CONVERT(nvarchar(128), DATABASEPROPERTYEX(DB_NAME(), 'Collation')) AS dbCollation,
+    (SELECT COUNT(*) FROM ${people.quoted}
+     WHERE IsActive = 1 AND UserName IS NOT NULL AND UserName <> N'') AS eligible,
+    (SELECT COUNT(*) FROM (SELECT UserName FROM ${people.quoted} WHERE UserName IS NOT NULL
+                           GROUP BY UserName HAVING COUNT(*) > 1) AS d) AS duplicateGroups,
+    (SELECT COUNT(*) FROM ${people.quoted}
+     WHERE IsActive = 1 AND UserName IS NOT NULL AND UserName <> N''
+       AND (UserName COLLATE Latin1_General_BIN LIKE N'%[^A-Za-z0-9._-]%'
+            OR LEFT(UserName, 1) COLLATE Latin1_General_BIN LIKE N'[^A-Za-z0-9]'
+            OR LEN(UserName) > 50)) AS outsidePattern`);
+          const f = facts.recordset[0];
+          record(
+            f.peopleCollation === f.dbCollation ? "ok" : "info",
+            "People.UserName collation",
+            f.peopleCollation === f.dbCollation
+              ? `${f.dbCollation}, the same as this database`
+              : `${f.peopleCollation ?? "unknown"} vs this database's ${f.dbCollation}: sign-in joins compare in this database's collation; check case sensitivity`,
+          );
+          record("info", "People eligible for sign-in", `${f.eligible} active rows with a username (M13-D4)`);
+          record(
+            f.duplicateGroups === 0 ? "ok" : "info",
+            "People duplicate usernames",
+            f.duplicateGroups === 0 ? "none" : `${f.duplicateGroups} usernames on more than one row -- each is refused at sign-in`,
+          );
+          record(
+            f.outsidePattern === 0 ? "ok" : "info",
+            "People usernames the sign-in accepts",
+            f.outsidePattern === 0
+              ? "every eligible username fits the pattern"
+              : `${f.outsidePattern} eligible usernames fall outside the accepted pattern and are refused as not eligible -- a data question for People's owner`,
+          );
+        }
+      } catch (error) {
+        record("fail", "People readable", describeError(error, redact));
+      }
+    }
 
     return results.some((result) => result.outcome === "fail") ? 1 : 0;
   } catch (error) {

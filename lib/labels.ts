@@ -815,15 +815,10 @@ export const SHARE_EMAIL_LABELS = {
   menuItem: "שליחת הקישור במייל…",
   hint: "המייל כולל את הקישור לאירוע. הוא לא מזמין, לא רושם ולא נותן גישה.",
   pickerTitle: "בחירת נמענים",
-  pickerDescription: "מופיעים כאן רק מי שכבר יכולים לראות את האירוע.",
-  filterLabel: "חיפוש",
-  filterPlaceholder: "שם או תפקיד",
-  noMatches: "אף אחד לא מתאים לחיפוש.",
+  pickerDescription: "החיפוש מציג רק מי שכבר יכולים לראות את האירוע.",
   done: "סיום",
   /** The button while nobody is selected -- disabled, so it never counts zero. */
   send: "שליחה במייל",
-  /** Sharing is open, but nobody besides the host can see the event. */
-  noRecipients: "אין כרגע אנשים נוספים שיכולים לראות את האירוע.",
 };
 
 /** "שליחה לאדם אחד", "שליחה לשני אנשים", "שליחה ל־5 אנשים" -- a maqaf only before digits. */
@@ -1047,17 +1042,39 @@ export const INVITATION_LABELS = {
   /** Opens the dialog the candidates are picked in; the page stays short. */
   choosePeople: "בחירת אנשים",
   pickerTitle: "בחירת אנשים להזמנה",
-  pickerDescription: "אפשר לבחור אדם אחד או כמה אנשים.",
-  filterLabel: "חיפוש",
-  filterPlaceholder: "שם או תפקיד",
-  /** The filter hides everyone. Ticks on hidden people still count. */
-  noMatches: "אף אחד לא מתאים לחיפוש.",
+  pickerDescription: "אפשר לחפש ולבחור אדם אחד או כמה אנשים.",
   done: "סיום",
   /** The button while nobody is selected -- disabled, so it never counts zero. */
   invite: "הזמנה",
   revoke: "ביטול הזמנה",
-  /** Inviting is open, but everyone who could be invited already is. */
-  noCandidates: "אין כרגע אנשים נוספים שאפשר להזמין.",
+};
+
+/**
+ * The People search inside the invite and share dialogs (M13 S5). The host
+ * types the beginning of a name; the server answers with at most five people.
+ */
+export const PEOPLE_SEARCH_LABELS = {
+  fieldLabel: "חיפוש",
+  placeholder: "שם או שם משתמש",
+  searching: "מחפשים…",
+  noMatches: "אף אחד לא מתאים לחיפוש.",
+  /** More people matched than were read: never shown as "no matches". */
+  incomplete: "יש יותר מדי התאמות. כדאי להקליד עוד כדי לצמצם את החיפוש.",
+  failed: "החיפוש לא הצליח. אפשר לנסות שוב.",
+  /** Everyone this search found is already ticked: there may be more. */
+  allSelected: "כל מי שנמצא כבר נבחר. אפשר להקליד עוד כדי למצוא אנשים נוספים.",
+  selected: "נבחרו",
+  results: "תוצאות החיפוש",
+  /** The route's 400: the same words whatever was wrong, never the text typed. */
+  invalidSearch: "החיפוש צריך להיות באורך של 1 עד 50 תווים.",
+};
+
+/**
+ * The by-username invite and share routes' 400: the body does not name an
+ * employee by a `username` string. Fixed words -- never what was sent.
+ */
+export const PERSON_REQUEST_LABELS = {
+  invalidUsername: "הבקשה לא מציינת שם משתמש תקין.",
 };
 
 /** Tells one row's button from the next for a screen reader. */
@@ -1303,11 +1320,20 @@ export const APP_LABELS = {
   mainNavigation: "ניווט ראשי",
 };
 
-/** The persona switcher, which stands in for signing in. */
+/**
+ * How a person is shown when the board cannot say who they are (M13 S4, C3):
+ * an organizational user whose username no People row carries any more, or
+ * more than one does. Never a guess at which of them it is.
+ */
+export const USER_LABELS = {
+  unavailable: "משתמש לא זמין",
+};
+
+/** The persona switcher: development servers only (M13-D9). */
 export const PERSONA_LABELS = {
   menuLabel: "צפייה בלוח בתור:",
   footnote:
-    "אין התחברות בפרויקט הזה. החלפת פרסונה מגדירה עוגייה שהשרת קורא בכל בקשה.",
+    "פרסונות קיימות רק בסביבת הפיתוח. בחירה בפרסונה פותחת התחברות חתומה לשעה אחת.",
   switchFailed: "לא הצלחנו להחליף פרסונה",
 };
 
@@ -1318,6 +1344,13 @@ export const PERSONA_LABELS = {
 export function switchPersonaLabel(name: string): string {
   return `החלפת פרסונה, כרגע ${name}`;
 }
+
+/**
+ * "מחובר/ת בתור" — opens the signed-in account's accessible text outside
+ * development, followed by the name (in its own `dir="auto"` span) and the
+ * role: "מחובר/ת בתור מיה כהן, מארגן/ת".
+ */
+export const SIGNED_IN_AS_LABEL = "מחובר/ת בתור";
 
 /** "צופים עכשיו בתור מיה כהן" — the toast after a successful switch. */
 export function nowViewingAsLabel(name: string): string {
@@ -1363,6 +1396,41 @@ export const NOT_FOUND_LABELS = {
   back: "חזרה ללוח",
 };
 
+/**
+ * `/unauthorized`: the board could not tell who is asking (M13-D6). One
+ * text per `reason`, and a generic one for a link with no known reason.
+ */
+export const UNAUTHORIZED_LABELS = {
+  documentTitle: "נדרשת התחברות",
+  sessionExpiredTitle: "ההתחברות אינה בתוקף",
+  sessionExpiredDescription: "ההתחברות הסתיימה או שאינה תקינה, ולכן לא ניתן להציג את הלוח.",
+  identityUnavailableTitle: "לא ניתן לזהות את המשתמש",
+  identityUnavailableDescription:
+    "השרת לא קיבל את זהות המשתמש המחובר לרשת הארגונית. אם הבעיה נמשכת, יש לפנות לתמיכה.",
+  noSessionTitle: "בחירת משתמש",
+  noSessionDescription: "אין התחברות פעילה בדפדפן הזה. בסביבת הפיתוח בוחרים פרסונה כדי להמשיך.",
+  notEligibleTitle: "אין גישה ללוח האירועים",
+  notEligibleDescription:
+    "המשתמש המחובר אינו מופיע כעובד פעיל במערכת הארגונית, או ששם המשתמש שלו אינו נתמך. אם לדעתך זו טעות, יש לפנות לתמיכה.",
+  sessionNotStoredTitle: "ההתחברות לא נשמרה",
+  sessionNotStoredDescription:
+    "ניסינו להתחבר כמה פעמים, אבל הדפדפן לא שמר את ההתחברות. יש לוודא שעוגיות מותרות לאתר הזה ולנסות שוב בעוד דקה.",
+  genericTitle: "נדרשת התחברות",
+  genericDescription: "לא ניתן לזהות את המשתמש המחובר.",
+  retry: "חזרה ללוח",
+  /** Development only: choosing a persona starts a new session. */
+  choosePersona: "בחירת פרסונה להמשך:",
+  personaFailed: "לא הצלחנו לפתוח התחברות לפרסונה הזו",
+};
+
+/** `/server-error`: the board cannot run, through nobody's fault but the server's. */
+export const SERVER_ERROR_LABELS = {
+  documentTitle: "שגיאת שרת",
+  title: "השירות אינו זמין כרגע",
+  description: "אירעה תקלה בהגדרות השרת. יש לנסות שוב מאוחר יותר.",
+  retry: "ניסיון חוזר",
+};
+
 /* ------------------------------------------------------- generic refusals */
 
 /**
@@ -1381,6 +1449,10 @@ export const API_ERRORS = {
   internal: "משהו השתבש.",
   invalidJson: "גוף הבקשה חייב להיות JSON תקין.",
   missingUserId: "חסר `userId`.",
+  /** 401 `session_expired`: the session is missing, expired or not this person's. */
+  sessionExpired: "ההתחברות אינה בתוקף עוד. יש לטעון את הדף מחדש.",
+  /** 401 `identity_unavailable`: the server could not tell who is signed in. */
+  identityUnavailable: "לא ניתן לזהות את המשתמש המחובר.",
 };
 
 /** "בקשה נכשלה עם סטטוס 500." — when the server sent no message of its own. */

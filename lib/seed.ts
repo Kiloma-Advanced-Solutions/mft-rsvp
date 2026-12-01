@@ -139,8 +139,8 @@ export const DEFAULT_USER_ID = SEED_USER_IDS.maya;
  * reference into the fixtures -- and it is applied by `listPersonas()` in
  * `lib/session.ts`, which is what owns the persona concept.
  *
- * `db.users.list()` deliberately does not use it: that stays a general-purpose
- * read with no opinion about personas.
+ * The user reads in `lib/data/users.ts` deliberately do not use it: they stay
+ * general-purpose reads with no opinion about personas.
  */
 export const PERSONA_ORDER: string[] = [
   SEED_USER_IDS.maya,

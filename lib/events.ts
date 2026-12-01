@@ -9,10 +9,10 @@
  * viewer may not see never reaches a page or a payload at all. The rules come
  * from `lib/permissions.ts`; this file only decides what to load.
  *
- * The three collections are read once and indexed in memory rather than queried
- * per event. The store is async precisely so it can be swapped for a real
- * database later, and a per-event lookup is the thing that becomes N+1 the day
- * it is.
+ * Events and registrations are read once and indexed in memory rather than
+ * queried per event, and the people a screen shows are read in one batched
+ * read of just their ids (`db.users.getMany`, M13 S4) -- a per-event or
+ * per-person lookup is the thing that becomes N+1.
  *
  * Never import this from a Client Component — it reaches the store.
  */
@@ -25,11 +25,9 @@ import {
   getAttendeeRemovalAvailability,
   getAttendeeRestoreAvailability,
   getHostIds,
-  getInvitationAvailability,
   getInvitationListAvailability,
   getInvitationRevocationAvailability,
   getRequestDecisionAvailability,
-  getSharingAvailability,
 } from "./permissions";
 import type {
   EventDetailContext,
@@ -39,6 +37,7 @@ import type {
   EventWithContext,
   ManagedAttendee,
   Registration,
+  ResolvedUser,
   User,
 } from "./types";
 
@@ -50,13 +49,18 @@ import type {
 export async function getVisibleEventsWithContext(
   viewer: User,
 ): Promise<EventWithContext[]> {
-  const [events, users, registrations] = await Promise.all([
+  const [events, registrations] = await Promise.all([
     db.events.list(),
-    db.users.list(),
     db.registrations.list(),
   ]);
 
-  const usersById = new Map(users.map((user) => [user.id, user]));
+  const visible = events.filter((event) => canViewEvent(event, viewer));
+
+  // The board shows each event's hosts and nobody else, so only they are read
+  // -- one batched read for the whole board, never one per event (M13 S4).
+  const hosts = await db.users.getMany(visible.flatMap(getHostIds));
+  const usersById = new Map(hosts.map(({ user }) => [user.id, user]));
+
   const registrationsByEvent = new Map<string, Registration[]>();
   for (const registration of registrations) {
     const rows = registrationsByEvent.get(registration.eventId);
@@ -67,16 +71,14 @@ export async function getVisibleEventsWithContext(
     }
   }
 
-  return events
-    .filter((event) => canViewEvent(event, viewer))
-    .map((event) =>
-      toEventContext(
-        event,
-        registrationsByEvent.get(event.id) ?? [],
-        usersById,
-        viewer,
-      ),
-    );
+  return visible.map((event) =>
+    toEventContext(
+      event,
+      registrationsByEvent.get(event.id) ?? [],
+      usersById,
+      viewer,
+    ),
+  );
 }
 
 /**
@@ -138,11 +140,20 @@ export async function getEventDetailForViewer(
   const event = await getEventForViewer(eventId, viewer);
   if (!event) return null;
 
-  const [users, rows] = await Promise.all([
-    db.users.list(),
-    db.registrations.list({ eventId }),
+  // Only the people this screen shows are read, in one batched read (M13 S4,
+  // S5): the hosts and who is going for everyone, and for a host also
+  // everyone with a registration -- the queue and the attendee list show them
+  // -- and everyone invited. Nobody reads the whole directory: the invite and
+  // share pickers find people through the People search instead.
+  const manages = canManageEvent(event, viewer);
+  const rows = await db.registrations.list({ eventId });
+  const involved = rows.filter((row) => manages || row.status === "going").map((row) => row.userId);
+  const directory = await db.users.getMany([
+    ...getHostIds(event),
+    ...involved,
+    ...(manages ? event.invitedUserIds : []),
   ]);
-  const usersById = new Map(users.map((user) => [user.id, user]));
+  const usersById = new Map(directory.map(({ user }) => [user.id, user]));
   const context = toEventContext(event, rows, usersById, viewer);
 
   return {
@@ -169,52 +180,30 @@ export async function getEventDetailForViewer(
     managedAttendees: context.viewerCanManage
       ? toManagedAttendees(event, rows, usersById, context.attendanceCount)
       : [],
-    // Who is invited and who could be is host-only too -- an invitee does not
-    // get to see who else was asked -- so it is `null` for everyone else.
+    // Who is invited is host-only too -- an invitee does not get to see who
+    // else was asked -- so it is `null` for everyone else.
     invitations: context.viewerCanManage
-      ? toInvitations(event, rows, users)
-      : null,
-    // Who the event may be emailed to is a slice of the user list, so it is
-    // host-only as well, and `null` for everyone else.
-    shareRecipients: context.viewerCanManage
-      ? toShareRecipients(event, users, viewer)
+      ? toInvitations(event, rows, directory)
       : null,
   };
 }
 
 /**
- * Who a host may email this event to: everybody who can already see it,
- * except the host themselves -- `canViewEvent()` for each person, the same
- * answer the event page gives them. On an invite-only event that is the invite
- * list plus the hosts and admins; nobody else is offered, because the email
- * grants nothing and would only lead them to a 404.
- *
- * Empty whenever sharing is closed, so a draft, a cancelled event or one that
- * has started offers nobody. The share-email route asks every one of these
- * questions again before it sends; this list is what the picker shows, not
- * what makes a send allowed.
- */
-function toShareRecipients(
-  event: EventRecord,
-  users: User[],
-  viewer: User,
-): User[] {
-  if (getSharingAvailability(event).state === "closed") return [];
-  return users.filter(
-    (user) => user.id !== viewer.id && canViewEvent(event, user),
-  );
-}
-
-/**
- * The host's invite list: who is on it, where each of them stands, and who may
- * be added -- every answer from the rules in `lib/permissions.ts`, so the
- * screen derives nothing.
+ * The host's invite list: who is on it, where each of them stands, and
+ * whether more may be added -- every answer from the rules in
+ * `lib/permissions.ts`, so the screen derives nothing.
  *
  * Built from what the detail loader already holds: the event carries its
- * invite list, and the users and this event's registrations are already read.
- * Both lists follow `users`, which the store returns in name order, so the
- * order is the same on every render. An invited id with no user behind it is
- * dropped, the same treatment a stale host or attendee id gets.
+ * invite list, and the invitees and this event's registrations are already
+ * read. Invitees are in display-name order, the id breaking ties, so the order
+ * is the same on every render. An invited id with no user behind it is
+ * dropped, the same treatment a stale host or attendee id gets. Everyone
+ * already invited stays listed, an inactive employee or one the directory
+ * cannot identify included (M13 S4).
+ *
+ * Who may be *added* is not listed: the picker asks the People search
+ * (`lib/people.ts`, M13 S5), which applies `getInvitationAvailability()` to
+ * the people it finds.
  *
  * Capacity is not consulted anywhere here. An invitation lets somebody see the
  * event; only registering takes a seat, and the seat protocol decides that.
@@ -222,7 +211,7 @@ function toShareRecipients(
 function toInvitations(
   event: EventRecord,
   rows: Registration[],
-  users: User[],
+  directory: ResolvedUser[],
 ): EventInvitations {
   const invited = new Set(event.invitedUserIds);
   const statusByUser = new Map(rows.map((row) => [row.userId, row.status]));
@@ -230,8 +219,10 @@ function toInvitations(
   return {
     active: event.access === "invite",
     inviting: getInvitationListAvailability(event),
-    invitees: users
-      .filter((user) => invited.has(user.id))
+    invitees: directory
+      .filter(({ user }) => invited.has(user.id))
+      .map(({ user }) => user)
+      .sort((a, b) => byName.compare(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
       .map((invitee) => ({
         invitee,
         registrationStatus: statusByUser.get(invitee.id) ?? null,
@@ -239,14 +230,11 @@ function toInvitations(
           inviteeId: invitee.id,
         }),
       })),
-    // The per-person rule asks the list-level one first, so this is empty
-    // whenever nobody may be invited, without restating why here.
-    candidates: users.filter(
-      (invitee) =>
-        getInvitationAvailability(event, { invitee }).state === "open",
-    ),
   };
 }
+
+/** Display-name order for the invite list, as every list of people sorts. */
+const byName = new Intl.Collator("he", { sensitivity: "base", numeric: true });
 
 /**
  * The `going` and `removed` rows a host may take back or give back, in

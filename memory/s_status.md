@@ -5,29 +5,236 @@ progresses — it is current state, not a changelog.
 
 ## Active milestone
 
-**M12, application logging and the audit log — implemented, not yet merged**,
-on `yardenah/m12-logging-observability`, as one PR into
-`yardenah/events-board` built in six slices. S1 (`8162ba9`: the application
-log, the request context and request ids), S2 (`8bdbb01`: logging
-application errors and system failures), S3 (`8aa437e`: the audit table and
-its writer), S4 (`1b297e2`: auditing the 14 API actions), S5 (`0a82b83`:
-auditing the three page views) are committed; S6 is the documentation.
-Migration 0004 is applied to the shared DEV database. Three separate things:
+**M13, organizational users and sign-in — all eight local slices (S0–S7)
+done, accepted and committed locally; the pre-PR DEV integration checks
+(V18–V20) passed on 2026-11-30 and are accepted. M13 is not complete. The branch is pushed as PR #57 (not merged), and
+nothing is deployed.** Six states are kept apart:
+1. **S7 documentation:** accepted and committed locally on 2026-11-30,
+   including the refinements for one SQL login and one environment file.
+2. **The eight local slices (S0–S7):** complete and committed locally.
+3. **The pre-PR DEV integration checks** (V18–V20 in the matrix below):
+   run on 2026-11-30 under their own approval, against DEV, on a local
+   production build with `/MFT_Events` and simulated IIS identities — all
+   three verified for what a local build can show (85 of 86 checks passed;
+   the one failure was the test's wrong expectation of 404 for a DELETE the
+   persona route does not support, which answers 405 — not a defect), and
+   accepted by you on 2026-11-30 ([dec_log.md](dec_log.md), 2026-11-30,
+   "M13 V18–V20" and "M13 V18–V20 accepted"). Not evidence for IIS,
+   production or email delivery.
+4. **M13 as [TASKS.md](../TASKS.md) defines it:** not complete; its last
+   criterion is running the deployment checklist in the organization's
+   environment.
+5. **Deployment readiness:** not reached; every Blocker row in the matrix is
+   open.
+6. **Deployment and go-live:** not started.
 
-- **Functional verification** on DEV is done for S4 (refusals and success
-  paths for all 14 operations, fault injection, a reduced race test) and S5
-  (session 1).
-- **Formal performance acceptance (D16) is not achieved.** S4 fails the p50
-  criterion at concurrency 5 and its 20-concurrent verification was not
-  completed; S5's exploratory page benchmark left a p95 warning on the board,
-  with its p50 not conclusively within the limit, and the rerun and any
-  further benchmark are deferred. None of these passed.
-- **These findings do not block the merge**: you accepted them as known
-  risks and waived D16's merge gate for them only (2026-11-17, see
-  [dec_log.md](dec_log.md)). M12 is still not declared ready to merge -- see
-  "Blockers".
+**The final review (2026-11-30)** of the whole M13 diff found no Critical or
+High issue. Your decisions on its findings, and the corrections made under
+them, are in [dec_log.md](dec_log.md), 2026-11-30, "M13 final review".
+Briefly: local fonts, telemetry off and an offline Windows deployment
+workflow (R2); `db:check`'s People columns and `IsActive` type (R3) and its
+failure rule (R4); the invite picker's stale answer (R6); personas closed in
+a production build whatever `NODE_ENV` it is started with (I1); the username
+invariant (R1) and the collation wording (I3) documented; R5 accepted and I2
+reviewed, with no change. You accepted the corrections and their
+verification on 2026-12-01, after the organizer/member click-through on the
+development server passed ([dec_log.md](dec_log.md), 2026-12-01, "M13
+final-review corrections accepted"). The branch is pushed and is
+[PR #57](https://github.com/Kiloma-Advanced-Solutions/mft-rsvp/pull/57).
+Its Copilot review's three findings are corrected, accepted by you and
+pushed to the PR on 2026-12-01 ([dec_log.md](dec_log.md), 2026-12-01, "PR
+#57 Copilot review"): `db:check` no longer passes unknown People permissions, the account
+indicator is announced on a phone, and a People name no longer decides
+eligibility. Its second round is corrected and pushed too: stale search
+results keep AA contrast, and a NULL People name no longer breaks sign-in. The macOS offline build (V31) is not evidence for the
+Windows deployment, which stays open (V32).
 
-The decision register for M12 is in [dec_log.md](dec_log.md) (2026-11-17).
+The S5, S6 and S7 work is accepted; the integration and deployment checks
+are the matrix below.
+On `yardenah/m13-organizational-auth`, created from `yardenah/events-board`
+at `d439a79`. S0 (`552d283`) is documentation only — the M13 requirements,
+the decision register and this plan. S1 (`c314a88`) is migration 0005, applied
+to shared DEV on 2026-11-23 and verified there; it is **not** applied to
+production (see [dec_log.md](dec_log.md), 2026-11-23). S2 (`fd2eed8`) is
+signed sessions, the IIS identity check, page redirects and development-only
+personas ([dec_log.md](dec_log.md), 2026-11-24). S3 (`9cf2b2e`) is
+organizational sign-in at `/api/user`, the read-only People directory, employee
+mapping rows, and the end of the development default persona
+([dec_log.md](dec_log.md), 2026-11-25). S4 (`fd00391`) is People-backed user
+display: one resolver for every user the board shows, batched reads of only
+the people a screen needs, other employees' roles from `Events_UserRoles`, and
+the signed-in user built from the token alone ([dec_log.md](dec_log.md),
+2026-11-25, "M13 S4"). S5 — the People search behind the invite and share
+pickers, inviting and sharing an employee by username (in the request body),
+and no whole-directory read anywhere — is the local commit on top of
+`fd00391` titled "feat(auth): implement M13 S5 People-backed invitation and
+sharing search" ([dec_log.md](dec_log.md), 2026-11-26, "M13 S5" and "M13 S5
+follow-up"; 2026-11-29, "M13 S5 refinement"). S6 — serving the board under a
+base path from `NEXT_PUBLIC_EVENTS_BASE_PATH`, with the start-up guard — is
+the local commit on top of it titled "feat(auth): implement M13 S6
+application base path" ([dec_log.md](dec_log.md), 2026-11-29, "M13 S6" and
+"M13 S6 accepted"). S7 — the deployment runbook, the production environment
+template and the verification matrix, documentation only — is the local
+commit on top of `4f1fa94` titled "docs(auth): document M13 S7 deployment
+runbook and environment template" ([dec_log.md](dec_log.md), 2026-11-30,
+"M13 S7", "M13 S7 follow-up" and "M13 S7 accepted"). How it all
+works: [a_system.md](a_system.md) "Sessions and sign-in". The requirements are
+in [TASKS.md](../TASKS.md) §5 M13, the approved decisions in the M13 register
+in [dec_log.md](dec_log.md) (2026-11-22). Under `next dev` the board runs on
+development personas; a production build signs employees in through IIS.
+Employees show their People name, with computed initials and no job title.
+
+Slices, each finished with the command chain in [CLAUDE.md](../CLAUDE.md)
+before the next starts, and each started only on explicit approval:
+
+| Slice | Scope | Verified locally | Needs your approval or the organization's environment |
+| --- | --- | --- | --- |
+| S0 | Documentation: this file, [TASKS.md](../TASKS.md) M13, the M13 register, the Server Actions convention in [CLAUDE.md](../CLAUDE.md) and [a_system.md](a_system.md) | Review | Your review |
+| S1 | Migration 0005, additive: `Events_Users.UserName` and nullable display columns; `Events_UserRoles` | `check:tsql`, script review; applied to shared DEV 2026-11-23 and verified | Applying it to production (SQL Server 2008 R2), after the checks below |
+| S2 | Session core: `jose`, the server-only token module, cookie and identity helpers, `getCurrentUser()` from the token, the `proxy.ts` redirect, `/unauthorized` and `/server-error`, development personas on the same token, `401 session_expired` and the reload in `fetchJson`, a new `check:auth` self-test | Done (`fd2eed8`): the full chain with `check:auth`; all five personas against DEV; a local production build with simulated IIS headers | The IIS checks below |
+| S3 | Sign-in: `/api/user`, the configured People name, creating the mapping row, auth logging, a `db:check` probe of People | Done (`9cf2b2e`): the full chain with `check:auth` and `db:check`; a local production build on 127.0.0.1 with simulated IIS headers against DEV, two People test accounts | The IIS checks below |
+| S4 | Reading users: joined to People and the role table, only the users a page needs, no title for employees | Done (`fd00391`): the full chain with `check:auth` and `db:check`; the user read run read-only against DEV; an organizer and a member persona under `next dev`; a local production build on 127.0.0.1 with simulated IIS headers, the two People test accounts and one draft test event | The collation check below |
+| S5 | People search with `purpose=invite` and `purpose=share`, inviting and sharing by username, the pickers; follow-up: one-character prefix search, a results area of fixed height; refinement: result and selection motion, delayed loading feedback, usernames in request bodies | Done, committed locally (not pushed); accepted by you in the browser on 2026-11-29 (below): the full chain with `check:auth`, `check:logging` and `db:check`, and three deliberate-breakage passes; the search statement timed read-only on DEV; under `next dev` as an organizer persona, an employee who had never opened the board found, invited by username (one user row created, then reused), and the page and colours checked; that employee's first sign-in on a local production build on 127.0.0.1 with a simulated IIS header reusing the row; a share by username to an invited test employee through every check up to the unconfigured mail service; fixture isolation on a local production build | No email was delivered; the integration checks below |
+| S6 | Hosting: `basePath: "/MFT_Events"` from a build-time setting, the `fetchJson` prefix, absolute URLs from the configured application URL, the cookie path, share and email links with the prefix | Done, accepted by you and committed locally ([dec_log.md](dec_log.md), 2026-11-29, "M13 S6" and "M13 S6 accepted"): `NEXT_PUBLIC_EVENTS_BASE_PATH`, `lib/basePath.ts`, the start-up guard; the full chain with `check:auth` 414/414 and a 19-of-19 breakage pass; root and prefixed production builds on 127.0.0.1 with simulated IIS headers (sign-in, refusals, loop guard, cookies, assets, isolation, logs, audit); the guard against real starts; a browser click-through under the prefix on `next dev` with fixture personas and the S6 test event; your own browser acceptance, including no persona picker or persona API on the prefixed production build | Real IIS forwarding exactly `/MFT_Events`; build and start with the same value (S7 checklist) |
+| S7 | Architecture and environment documentation; the deployment checklist | Done, accepted by you and committed locally ([dec_log.md](dec_log.md), 2026-11-30, "M13 S7", "M13 S7 follow-up" and "M13 S7 accepted"): the runbook [docs/deployment.md](../docs/deployment.md), the production template [.env.deployment.example](../.env.deployment.example), this file's verification matrix; the environment-file behaviour checked in an isolated copy with dummy values; the full chain | Running the checklist (the matrix below) |
+
+**S5 manual acceptance (2026-11-29).** You reviewed S5 in the browser under
+`next dev` and accepted the overall search experience: the one-character
+prefix search, the restored placeholder "שם או שם משתמש", the result
+transitions, the delayed loading feedback and the sliding, bounded area for
+ticked people. You also checked the difference between the two searches on
+the invite-only test event: an employee who was not invited did not appear in
+the share search, and appeared once invited — sharing an invite-only event
+reaches only people who can already see it, while the invite search offers
+anyone who may be invited. That is the intended rule, not a bug. The
+acceptance covers what you tried in the browser.
+
+**S6 manual acceptance (2026-11-29).** You tested S6 under `next dev` with
+the base path and on a prefixed production build in your own browser, and
+accepted it; the production build showed no persona controls and
+`/MFT_Events/api/session` answered 404 ([dec_log.md](dec_log.md),
+2026-11-29, "M13 S6 accepted").
+
+### M13 verification matrix
+
+The one record of what has and has not been verified for M13's integration
+and deployment. **How** each check is done is in
+[docs/deployment.md](../docs/deployment.md) (the step column); this table
+says only where each stands. Update a row when its evidence exists — never
+because related documentation or a local test exists.
+
+Classes: **Blocker** — must be closed with evidence before employees can
+reach the board (the go-live gate in docs/deployment.md); **Pre-PR** — the
+separately approved DEV integration phase after S7 is committed and before the
+M13 pull request (decision S7-5); **Go-live gate** — settled or explicitly
+accepted by you before go-live; **Open, not blocking** — open, but blocks
+neither deployment nor go-live; **Deferred** — outside M13 or accepted.
+"Org" is the organization's environment; nothing in this table has been run
+there.
+
+| # | Item | Status | Why it is open | Evidence that closes it | Where (step) | Who | Approval or dependency | Class |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| V1 | IIS **replaces** a browser-sent `Authorization` header, POST included | Open | Only simulated locally (S2–S6); never exercised through IIS | A request through IIS naming someone else acts as the signed-in person | Org (E2) | Tester, Ops | Deployment done | Blocker |
+| V2 | Next.js reachable only through IIS | Open | Depends on the host and network (ORG-5) | A direct request from another machine gets no connection | Org (E1) | Ops | — | Blocker |
+| V3 | IIS forwards exactly `/MFT_Events`, case included, without stripping it | Open | You verified IIS preserves the prefix in the organization; never tested with this application. Next's prefix is case-sensitive | The board works through IIS; other casings recorded | Org (D3, E3) | Ops, tester | — | Blocker |
+| V4 | Relative `Location` headers reach the browser unchanged | Open | Same; a change would break sign-in | Sign-in redirects through IIS land back on the page | Org (E3) | Tester | — | Blocker |
+| V5 | The identity IIS sends: `DOMAIN\username` or bare, the `EVENTS_IIS_DOMAIN` value, and that the username is the person's `People.UserName` (compared without regard to case) | Open | S3's tests simulate the header | A real employee signs in under their People name | Org (A3, E3) | Ops, tester | — | Blocker |
+| V6 | What IIS and any proxy log: query strings, request bodies (the search text and by-username usernames travel in bodies), cookies, `Authorization` | Open | Outside the application; nothing here can promise a body is never logged | Ops's description of the logged fields; your written acceptance of anything sensitive | Org (E5) | Ops, you | — | Blocker |
+| V7 | Production SQL Server 2008 R2 target: version, driver, TLS and TDS connection | Open | Only Azure SQL DEV so far | `db:check` against the production target | Org (B1) | DBA | Your approval to connect | Blocker |
+| V8 | Grants of the board's **one SQL login** (M13-D-S7-8): SELECT only on People; the application's Events permissions; the runner's and migration 0005's permissions (B2); no `sysadmin`, `db_owner` or `db_ddladmin`. Separately, `INSERT` and `UPDATE` on `Events_UserRoles` for the permissions application's login | Open | The organization's existing login is not known to hold every B2 permission (ORG-11). The DEV login is `db_owner` and can write People (M13-D16), so DEV says nothing about production; the application never writes People, and `check:tsql` refuses a write through the interpolated People name | The DBA's record of the login's effective permissions against B2; `db:check` "People permissions" = SELECT only (since the PR #57 review, only an explicit SELECT 1 with INSERT, UPDATE and DELETE 0; an unknown answer is a FAIL, and how 2008 R2 answers for People in another database is not yet seen) and "CREATE TABLE permission" OK, with `db_owner` and `db_ddladmin` false or explicitly accepted by you; E4 exercising the actions | Org (B2) | DBA | Your approval for any grant or revocation | Blocker |
+| V9 | Production People name, its six columns and `IsActive` as `bit`, and People's `UserName` collation equal to the Events database's | Open | A mismatch makes sign-in and the role match compare usernames by two collations, and stops index seeks on People for every user read (B3); a missing column or a non-`bit` `IsActive` is a `db:check` `FAIL` since the final review (R3) | `db:check` exits 0 with no `FAIL`; People lines OK, collations equal | Org (B1, B3) | DBA | Your approval to connect | Blocker |
+| V10 | Migration 0005 on production: 0005 the only pending migration, precondition, backup, apply, catalog check | Open; applied and verified on DEV only (2026-11-23) | Never run on SQL Server 2008 R2; the precondition's refusal path never exercised | `--status`, a backup id, exit 0, the catalog checks | Org (B3, B4, C1, C2) | DBA | Your approval for each of the backup and the run; window agreed | Blocker |
+| V11 | One environment file for build, start and the database scripts; nothing in PM2; the same base path at build and start; no `$` in values, checked by the operator in the populated file | Verified locally with dummy values (2026-11-30, S7); open on the host | PM2, the host's OS and Windows line endings untested; the `$` rule is a documented limitation (V28) that only the real values can satisfy | D1 manifest shows `/MFT_Events`; each process logs `app.started` and no `config.base_path_mismatch`; the operator's check that no value contains `$` | Org (D1, D2) | Ops | — | Blocker |
+| V12 | One session secret for every PM2 process; `NODE_ENV=production`; `kill_timeout` of at least 1.6 s; log paths and rotation | Open | The repository has no PM2 configuration | Ops's PM2 settings; sign-in survives requests served by different processes | Org (D2) | Ops | — | Blocker (secret, `NODE_ENV`); the rest go-live gate |
+| V13 | Personas and fixtures absent from a production build | Verified locally: S2, S5 and S6 production builds, your own check on 2026-11-29, the V20 run on 2026-11-30 (persona route 404 for GET and POST, a signed persona token refused, fixtures neither invitable nor shareable), and since the final review (I1) also for a production build started with `NODE_ENV=development` (persona route 404, no-cookie pages to `/api/user`, a missing identity refused; before the fix it answered 401 and offered personas) | Not yet seen in the organization | No switcher; `/MFT_Events/api/session` answers 404 | Org (E3) | Tester | — | Blocker |
+| V14 | End to end in the organization: real sign-in, reload after the hour, a role granted and revoked by the permissions application, an inactive employee refused, an invitation to someone who never opened the board | Open | Needs the deployed board and real identities | E4 recorded | Org (E3, E4) | Testers, permissions team | Your approval for each role and test event | Go-live gate |
+| V15 | `X-Request-Id` through IIS; audit row and log line correlated | Open | Through IIS untested; correlation verified locally (M12) | E4 recorded | Org (E4) | Tester, Ops | — | Go-live gate |
+| V16 | Rollback position | Open: **no rollback candidate established** | The first deployment has no earlier compatible build; builds before M13 must never run in production | A validated candidate (A4), or "none — roll forward" recorded | Local + Org (A4) | Dev, you | — | Go-live gate |
+| V17 | `AllowEmails` — what it means | Open | A business question for People's owner (M13-D13); the board does not read it | A written answer, or your decision to carry it forward | — | People's owner, you | — | Go-live gate |
+| V18 | A successful invitation by username, and the locally verifiable part of a share by username, under `/MFT_Events` | **Verified on DEV, local production build (2026-11-30)**; accepted by you 2026-11-30 | — (email delivery stays V21) | Recorded: invite and share searches; invitation by username 201 on PersonID 28185's existing row, exactly one invitation, no new `Events_Users` row; duplicate (both routes), self, unknown, malformed, empty and fixture refused; revoke and re-invite by id; shares by username and by id 503 `email_not_configured` after the server logged `mail.not_configured` (`no_api_url`), which comes only after the email rendered; the link `http://127.0.0.1:3001/MFT_Events/events/<id>` on the host's page and in an isolated render of the real template, prefix once ([dec_log.md](dec_log.md), 2026-11-30, "M13 V18–V20") | DEV (A5.1) | Dev | Done under your approval of 2026-11-30 | Pre-PR |
+| V19 | A share to an eligible employee with no `Events_Users` row, creating no row | **Verified on DEV, local production build (2026-11-30)**; accepted by you 2026-11-30 | — | Recorded: the recipient, a People test record with no row, refused on the invite-only event (409 `recipient_cannot_view`); after the switch to public, offered by the share search by username only and shared to 503 `email_not_configured`; no `Events_Users`, role, invitation or registration row for them before, during or after; the audit rows carry no subject ([dec_log.md](dec_log.md), 2026-11-30, "M13 V18–V20") | DEV (A5.2) | Dev | Same | Pre-PR |
+| V20 | The production build driven over HTTP by an organizational test employee who manages an event | **Verified on DEV, local production build (2026-11-30)**; accepted by you 2026-11-30 | — (real IIS is V1–V5) | Recorded: PersonID 28187 with a temporary `organizer` role row (removed afterwards) signed in through `/MFT_Events/api/user`, created, edited and published the dedicated event and managed its invitations and shares; refused: a member (PersonID 28185) on nine management actions, 28187 on another organizer's event, a missing identity, a mismatched identity, a persona token, the persona route, unprefixed paths; audit actor and subject as expected; no identity in any log line ([dec_log.md](dec_log.md), 2026-11-30, "M13 V18–V20") | DEV (A5.3) | Dev | Same | Pre-PR |
+| V21 | A delivered share email | Open | No mail service locally, and it is reachable only inside the organization's network. A share by username to an invited test employee passed every check live (recipient resolved, able to see the event, link built, email rendered) and stopped at 503 `email_not_configured`, writing only its audit row — not evidence of delivery | One message received by a recipient you approve, with its audit row and `mail.*` log lines | Org (E6) | Tester, mail service owner | Your approval of the recipient | Open, not blocking: not a blocker for S7, the PR, merge, deployment or go-live (decision S7-4); required before claiming the email integration works |
+| V22 | Production People size, and the search's performance on it | Open | The search reads all of People by name; DEV numbers are below | A timing on production | Org (B3, E4) | Tester, DBA | — | Open, not blocking |
+| V23 | Whether production holds the five fixture rows | Open | Unknown; if it does, they are shown where they already appear, but nothing new can be started with them outside `next dev` (S5, D2) | Recorded in B3 | Org (B3) | DBA | — | Open, not blocking |
+| V24 | Three eligible People usernames outside the accepted pattern (two with Hebrew letters, one with a `#`; counted by `npm run db:check`), refused as not eligible | Open | A data question for People's owner (S3, C4); the pattern was not widened | An answer; the pattern unchanged until then | — | People's owner | — | Open, not blocking |
+| V25 | M12: an in-flight audit write flushed on a graceful stop; the D16 performance findings | Accepted risks | Accepted at M12's merge, not passed | — | — | — | — | Deferred |
+| V26 | HTTPS, and `Secure` cookies | Not started | Outside M13 | — | — | — | — | Deferred |
+| V27 | Cleaning up the S5, S6 and V18–V20 DEV test data | Kept by your decision of 2026-11-30: no consolidated cleanup, inventory or plan now; not done | Not causing a problem; production uses a separate database | — | DEV | Dev | Your approval, if ever wanted | Deferred, not blocking |
+| V28 | Consistent environment loading: Next.js and the database scripts reading `$` in a value the same way | Deferred improvement (decided 2026-11-30, not part of M13) | Next.js expands `$`, Node's `--env-file` does not; fixing it means changing how the scripts load the file. Not a deployment blocker **provided no value contains `$`** (V11); if the organization cannot supply such values, this must be addressed before they are used | A separately approved change, verified with a value containing `$` | Local | Dev | Your approval | Deferred |
+| V29 | Separate runtime and migration SQL logins | Deferred improvement (decided 2026-11-30) | One login for the application and migrations is the approved configuration (M13-D-S7-8); separate logins would keep schema-change rights away from the running board | — | Org | DBA, you | Your decision | Deferred |
+| V30 | Offline readiness in the repository: fonts served locally with their licences; telemetry off in the production template; no other build- or run-time internet dependency | **Implemented locally and accepted by you** (final review R2, 2026-11-30; accepted 2026-12-01, committed locally) | — | `app/fonts/` (five Google Fonts web subsets, byte-identical to those `next/font/google` downloaded, and two OFL licences); `NEXT_TELEMETRY_DISABLED=1` in `.env.deployment.example`, read by `next build` from `.env.local`; inspection: the only other outbound requests are the internal mail service and SQL Server; external URLs in the build are documentation strings and source-map paths only | Local | Dev | — | Pre-PR |
+| V31 | A production build with no network access | **Verified locally on macOS** (2026-11-30): a clean copy, a fresh home directory and a scratch `.env.local` from the template with dummy values, built inside a macOS process sandbox that refuses every IP connection; unchanged HEAD as the control failed there ("Failed to fetch Rubik/Geist Mono from Google Fonts"), the corrected tree built with exit 0 and no telemetry notice; started in a sandbox allowing only loopback, it served the page, CSS and the five fonts from `/MFT_Events/_next/static/media/`, the browser requested nothing from any other host, and Rubik's glyph widths for Hebrew, Latin and Latin Extended at weights 300–700, and Geist Mono's, equalled the HEAD build's | macOS, not Windows; the sandbox is not the organization's network; says nothing about Windows binaries, the transfer or PM2 | — | Local | Dev | — | Pre-PR |
+| V32 | The offline Windows deployment: preparation on a connected Windows computer matching the host (A6), the transfer, `npm ls --all` and the build on the host without internet (D1), start under PM2 (D2), fonts and assets served locally (E3) | Open | The host's Windows version and CPU architecture, its Node.js version and the preparation computer are not yet confirmed (ORG-1, ORG-2, ORG-18); PM2's availability on the host is unknown (ORG-4); never run on Windows | A6 recorded (commit, Node version, architecture, `npm ls --all` exit 0 on both sides); D1 build exit 0 inside the network; D2 `app.started`; E3 network panel shows only the board's own address | Org (A6, D1, D2, E3) | Ops | — | Blocker |
+
+Known limitations from M13 that are facts rather than checks:
+
+- **DEV test data.** Kept permanently, as approved: three mapping rows in
+  `Events_Users` for People test accounts — PersonID 28185 and 28187 (S3) and
+  28188 (S5, created by the invitation under test, id
+  `41c531ef-c8bd-415e-9297-9fe6a5bb5d9f`). Removed on 2026-11-25 with
+  approval: the S3 temporary role row and the S4 draft event and its
+  invitation. **Still in place, kept for manual testing:** the S5 test event
+  `dc87fab9-0f9e-400d-94fa-f22601b45b89` ("M13 S5 test — draft, do not
+  publish", organized by the Daniel persona), published by hand on
+  2026-11-26, with its invitation of PersonID 28188's row and more
+  invitations of employees (not test records) made by hand on 2026-11-26 and
+  later, which created their mapping rows — 11 invitations and 21 rows in
+  `Events_Users` when read during S6 on 2026-11-29 (five of the invitations
+  were made by hand that morning, before S6 began). **The S6 test event**
+  `5a40af0e-775a-4186-9085-2e0c16ed622a` ("M13 S6 test", organized by the
+  Daniel persona), created for the S6 click-through: published, now
+  invite-only, two fixture registrations (Priya `going`, Tom `rejected`), no
+  invitations when S6 ended; fixtures only. Also on DEV, not ours: an invitation of
+  28187's row to Daniel's event `231c9cf9-…`, added from a manual browser
+  session on 2026-11-25 (left as instructed). **Read on 2026-11-30, before
+  V18–V20 and not caused by it:** the S6 event has one invitation of an
+  employee (added from a manual session on 2026-11-29), and `Events_Users`
+  holds 22 rows (5 fixtures, 17 employees); both left as they are. **The
+  V18–V20 test event** `75808d44-b9b8-4c37-bd40-771c2aadda46` ("M13 V18–V20
+  test — keep (verification data)", organized by PersonID 28187's row),
+  created through the application on 2026-11-30: published, **public**
+  (`open`, switched from invite-only for V19), starting 2027-01-20, capacity
+  12, with one dormant invitation of PersonID 28185's row, no registrations
+  and no co-hosts. All of this DEV test data — events, mapping rows,
+  invitations, registrations and audit rows — is kept by your decision of
+  2026-11-30 (V27, deferred, not blocking). The V20 temporary `organizer` role row of 28187
+  was removed the same day by guarded SQL; the role table is empty again.
+- **The People search reads all of People by name** (no name index, and the
+  trimmed name predicates could not use one; People is not ours to index).
+  On DEV (2,677 rows, 1,823 active with a username), a prefix search takes
+  27–124 ms; one Latin letter ("a") reaches the 500-row cap, the largest
+  one-letter Hebrew search matched 488. Production's People size, and its
+  behaviour under load, are unknown.
+- **The username travels in the body of the by-username routes** (since the
+  S5 refinement; it was in the URL path). Neither the URL, `next dev`'s
+  request line, the application log nor the audit row carries it. Whether IIS
+  or a proxy logs request bodies is a deployment check; nothing here can
+  promise a body is never logged.
+- **Every page now depends on People being readable**: an invalid
+  `EVENTS_PEOPLE_TABLE`, or a login without SELECT on People, fails the board
+  and the event pages with a generic 500 (and, under `next dev`, the persona
+  page) — not only sign-in. Not named in the log as a People problem.
+- **A signed-in session is a snapshot** (S4, C1): name and role are the ones
+  sign-in put in the token, for up to an hour, as before; the board no longer
+  reads the session's user row on every request.
+- **No `$` in an environment value** (documented limitation, accepted
+  2026-11-30): Next.js expands `$` in a value and the database scripts do
+  not, so a passing `db:check` or migration does not prove the application
+  received the same connection string. The operator checks the populated
+  file; a value that cannot be supplied without `$` cannot be used until the
+  loading is made consistent (V28, deferred; not part of M13).
+- **One SQL login for the application and migrations** (M13-D-S7-8): the
+  approved configuration, matching the organization's setup. If migration
+  0005's permissions stay granted, the running board holds schema-change
+  rights it never uses. Separate logins are a deferred improvement (V29);
+  whether the login has what it needs is V8.
+
+**M12, application logging and the audit log — merged** (PR #56, merge
+commit `d439a79`, 2026-11-17). The D16 performance findings and the
+unverified flush of an in-flight audit write on a graceful stop were accepted
+as known risks, not passed. The decision register for M12 is in
+[dec_log.md](dec_log.md) (2026-11-17).
 
 **C6, host participation — merged** (PR #54). The last of the pre-M11
 stabilization branches. Hosts — the organizer and each co-host — take part in
@@ -77,7 +284,7 @@ shareable event links and email sharing (PR #38). The UI is also
 localized to Hebrew and RTL (PR #25), which changed presentation only; what it
 fixed in place is in [a_system.md](a_system.md).
 
-M12 is
+M13 is
 specified in [TASKS.md](../TASKS.md) §5. The
 rest of the original stretch list — the calendar view first, then the waitlist,
 search, "my events", optimistic UI and a theme toggle — is unstarted.
@@ -202,9 +409,11 @@ Everything that is not the product was supplied. Do not rebuild it — see
   event form by M11 PR 4.
 - `components/layout/` — app shell (the navigation rail, or a top bar on a
   narrow screen) and persona switcher; restyled by M11 PR 1, with the tokens
-  and the `components/ui/` kit.
+  and the `components/ui/` kit. Since M13 S2 the switcher renders on a
+  development server only.
 - The fixtures — 12 events and 5 people covering every state.
-- `/api/session` (the API house-style example).
+- `/api/session` (the API house-style example; development-only persona
+  sessions since M13 S2).
 
 The supplied start page at `/` and the `/styleguide` page were retired by C1:
 `/` redirects to the board at `/events`, and the components the style guide
@@ -548,31 +757,26 @@ context, which the browser decides — plain `http` on a non-local host, for
 example, is not one. Where the clipboard is unavailable or refused, the copy
 fails and the URL is shown in a read-only field for copying by hand.
 
-A recipient who opens a shared link is not "signed in": the product has no
-authentication. They see the event as whichever persona their browser's cookie
-names, or as the default persona if it names none — see
-[u_environment.md](u_environment.md) "Persona-based development".
+A recipient who opens a shared link is not signed in by the link. In a
+production build, with no session they are signed in through IIS on the way
+and land on the event; under `next dev` they see it as whichever persona their
+browser's session names, or are asked to pick one — see
+[a_system.md](a_system.md) "Sessions and sign-in".
 
 ## Blockers
 
-**No D16 performance finding blocks the merge.** The open findings -- S4's
-concurrency-5 p50 failure and incomplete 20-concurrent verification, S5's
-board p95 warning and inconclusive p50, the missing formal performance
-acceptance and the deferred benchmarks -- are accepted as known risks, not
-passed (2026-11-17, see [dec_log.md](dec_log.md)). So is the unverified
-flush of an in-flight audit write on a graceful stop.
+**None for M13's local work**: all eight slices are committed, and the
+pre-PR DEV integration checks (V18–V20) passed on 2026-11-30 and are
+accepted and committed. Next: the complete M13 review against the
+integration branch, justified fixes and the full final verification chain,
+then the M13 PR — each on your approval.
+Migration 0005 is applied to shared DEV; on DEV, code from before M13 assumes
+the display columns are never NULL, so the other developers are told before
+S3 inserts the first organizational row. The checks that only the
+organization's environment can answer are listed under "Active milestone";
+they come before production, not before the slices.
 
-**M12 is not yet declared ready to merge.** The two [TASKS.md](../TASKS.md)
-§7 points are settled -- every unused export M12 added was removed (seven
-S1 types, then ten more found in the pre-PR review), and all five personas,
-Sara (admin) included, have acted on DEV with M12's code (2026-11-17, see
-[dec_log.md](dec_log.md)). The pre-PR review's other two findings -- the
-server host behind `tcp:` or `\instance` reaching the log, and connect
-failures logged as possibly written -- are fixed (same date). Still to do before the PR is
-merged: the command chain in [CLAUDE.md](../CLAUDE.md) on the commit that is
-merged, and the PR description ([TASKS.md](../TASKS.md) §8).
-
-Before production, not before the merge: PM2's settings, `kill_timeout`
+Before production, carried over from M12: PM2's settings, `kill_timeout`
 among them, must be checked ([u_environment.md](u_environment.md) "Logs and
 the audit table in operation").
 
@@ -590,9 +794,11 @@ Verification requirements and their sources are in
 
 ---
 
-Last updated: 2026-11-17 — M12 S1–S6 on
-`yardenah/m12-logging-observability`, not merged. Functional DEV verification
-done; formal D16 performance acceptance not achieved, its findings accepted
-as known risks so they no longer block the merge; the final checks and the PR
-description still to do (see "Blockers"). M11 complete (PRs #46 and #48–#53); C6
+Last updated: 2026-11-30 — M13 S0–S6 committed locally on
+`yardenah/m13-organizational-auth`, and S7 (documentation) accepted and
+committed locally on 2026-11-30; the pre-PR DEV integration checks (V18–V20)
+run, passed (85 of 86 checks, the miss a wrong test expectation) and accepted
+on 2026-11-30, committed locally; DEV test data kept by decision (V27);
+migration 0005 applied to shared DEV, not to production; nothing deployed.
+M12 merged (PR #56, `d439a79`); M11 complete (PRs #46 and #48–#53); C6
 (host participation) merged (PR #54).

@@ -35,7 +35,7 @@ import {
 } from "@/lib/permissions";
 import { getCurrentUser } from "@/lib/session";
 import { buildEventShareUrl } from "@/lib/shareLinks";
-import type { EventRecord, ScheduleLockReason, User } from "@/lib/types";
+import type { EventRecord, ScheduleLockReason } from "@/lib/types";
 
 import styles from "./detail.module.css";
 
@@ -87,7 +87,6 @@ export default async function EventDetailPage({
     requests,
     managedAttendees,
     invitations,
-    shareRecipients,
     viewerRegistration,
     viewerCanManage,
   } = detail;
@@ -150,8 +149,7 @@ export default async function EventDetailPage({
               canCancel={getCancellationAvailability(event).state === "open"}
               attendanceCount={attendanceCount}
               pendingCount={pendingCount}
-              // Built only for a manager, so never `null` here.
-              share={shareState(event, shareRecipients ?? [])}
+              share={shareState(event)}
             />
           ) : undefined
         }
@@ -349,11 +347,12 @@ function Description({ text }: { text: string }) {
  * host this one menu, not the page, and nothing falls back to the request's
  * own host.
  *
- * The recipients are ids, names and job titles only -- never an email
- * address, which the route reads on the server. They are offered whether or
- * not this server can send mail; a send that cannot go says so when tried.
+ * Recipients are not sent at all: the dialog finds them through the People
+ * search (M13 S5), which never returns an address. Emailing is offered
+ * whether or not this server can send mail; a send that cannot go says so
+ * when tried.
  */
-function shareState(event: EventRecord, recipients: User[]): ShareState {
+function shareState(event: EventRecord): ShareState {
   const sharing = getSharingAvailability(event);
   if (sharing.state === "closed") {
     return { state: "closed", note: sharingClosedNote(sharing.reason) };
@@ -362,9 +361,5 @@ function shareState(event: EventRecord, recipients: User[]): ShareState {
   const url = buildEventShareUrl(event.id);
   if (url === null) return { state: "closed", note: SHARE_LABELS.unavailable };
 
-  return {
-    state: "open",
-    url,
-    recipients: recipients.map(({ id, name, title }) => ({ id, name, title })),
-  };
+  return { state: "open", url };
 }

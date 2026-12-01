@@ -11,13 +11,23 @@ The dev server is launched from the `events-board` configuration in
 Installation and the plain-terminal equivalent are in [README.md](../README.md).
 
 Starting the process is not the same as serving a page. The pool opens on first
-use, so the dev server starts with no database at all. But every page sits
-inside the app frame, `AppShell`, which resolves the current or default persona
-from the database — so no framed page serves successfully until the connection
+use, so the dev server starts with no database at all. But every board page sits
+inside the app frame, `AppShell`, which resolves the signed-in persona from
+the database — so no board page serves successfully until the connection
 string is configured, the schema has been migrated and the fixtures have been
-seeded. Seeding is not optional in practice: the application has no way to
-create a user, and the default persona exists only because the fixtures supply
-it. A framework error page rendering is not the app working. The sequence is in
+seeded. Since M13 S2 it also needs `EVENTS_SESSION_SECRET` in the untracked
+local env file, under `next dev` too: without a valid one a board page goes to
+`/server-error` and an API call answers 500 ([.env.example](../.env.example)
+says how to generate one; never copy a real value anywhere else).
+
+**Worktrees.** `next dev` reads `.env.local` from the folder it runs in, and a
+worktree under `.claude/worktrees/` has none of its own. The M13 worktree uses a
+symbolic link named `.env.local` pointing at the main checkout's file, so there
+is one copy of the secret and the connection string; the `.env*` rule in
+`.gitignore` covers the link too. A dev server started from a worktree with
+neither has no database and no session secret. Seeding is not optional in practice: the application has no way to
+choose a development persona that does not exist, and the personas exist
+only because the fixtures supply them. A framework error page rendering is not the app working. The sequence is in
 [README.md](../README.md) "The database".
 
 ## The database
@@ -105,6 +115,19 @@ application's `dbo.AuditLogs` (plural), which is unrelated. Run the runner with
 `node` directly: `npm run db:migrate --status` without the `--` lets npm
 swallow the flag and **applies** migrations instead.
 
+**Migration `0005` (M13 S1)** adds `dbo.Events_Users.UserName nvarchar(50)
+NULL` with a filtered unique index, makes the six display columns nullable
+(types, lengths and collation unchanged), adds the UserName and
+LocalComplete CHECK constraints, and creates `dbo.Events_UserRoles`. It was
+applied to the shared Azure SQL DEV database (`AccessPoint`) on 2026-11-23 at
+07:52:32 UTC, from the M13 branch at `c314a88`, with explicit approval and
+after the other developers were notified, by the same single runner command
+(exit 0, 16 batches): five migrations applied, none pending, the role table
+empty, and existing rows, foreign keys and every object outside the `Events_*`
+tables unchanged. It is **not** applied to production, and running on Azure
+SQL does not show it runs on SQL Server 2008 R2. The checks and the
+production prerequisites are in [dec_log.md](dec_log.md) (2026-11-23).
+
 `npm run db:check` reports the target's isolation flavour. On Azure SQL DEV it
 reports `READ_COMMITTED_SNAPSHOT` on; C5 additionally observed that optimized
 locking is on there (`DATABASEPROPERTYEX(DB_NAME(), 'IsOptimizedLockingOn')`),
@@ -149,29 +172,32 @@ database call is two round trips.
 - **Retention differs.** Audit rows are kept indefinitely; how long log lines
   are kept is PM2's log configuration.
 
-**PM2 -- unverified, to be checked with operations before deploying to
-production.** The repository contains no PM2 configuration and M12 changes
-none. To confirm:
-
-- the app name, and fork or cluster mode;
-- the log file paths, and who can read them;
-- whether `pm2-logrotate` is installed, with its size, retention and
-  compression settings;
-- whether PM2 adds a timestamp or prefix to each line, which affects reading
-  the JSON lines with `jq`;
-- the stop signal and `kill_timeout`: **at least 1.6 s** so a pending audit
-  write can use its 1,500 ms deadline; 10 s is better. A process killed
-  before that loses the write. A graceful stop letting an in-flight write
-  finish was not verified (see [dec_log.md](dec_log.md), 2026-11-17).
+**PM2 in production** is configured by operations; the repository contains
+none. What has to be settled with them -- the app name and mode, log paths
+and readers, rotation, line prefixes, the stop signal and a `kill_timeout`
+of at least 1.6 s for the audit write's 1,500 ms deadline -- is in
+[docs/deployment.md](../docs/deployment.md) (ORG-4, D2), and its status in
+the verification matrix in [s_status.md](s_status.md).
 
 ## Sharing and email
 
 - **Configuration.** [.env.example](../.env.example) is authoritative for the
   variables, what each means and their format. Locally, set
   `EVENTS_APP_BASE_URL` to the dev server's origin, or the Share menu reports
-  sharing as unavailable. The mail variables are left unset locally on purpose:
-  their real values belong to the organization's mail service, and unset, every
-  send is refused as "not configured" before any request is made.
+  sharing as unavailable ("שיתוף האירוע לא זמין כרגע: כתובת האתר לא הוגדרה
+  בשרת.", `SHARE_LABELS.unavailable`). For the dev server that is one line in
+  the worktree's own git-ignored `.env.local`:
+  `EVENTS_APP_BASE_URL="http://localhost:3000"` — a bare http(s) origin, no
+  path; `lib/shareLinks.ts` refuses anything else. The base path is never part
+  of it: links get it from `NEXT_PUBLIC_EVENTS_BASE_PATH` (below). Restart `npm run dev`
+  after changing it. Each worktree has its own `.env.local`. The mail
+  variables (`MAIL_SERVICE_URL`, `EVENTS_MAIL_SENDER_NAME`,
+  `EVENTS_MAIL_SENDER_EMAIL`, `EVENTS_MAIL_SYSTEM_ID`) are left unset locally
+  on purpose: their real values belong to the organization's mail service,
+  and unset, every send is refused as "not configured" (503
+  `email_not_configured`) after every other check and the rendering, before
+  any request is made. There is no mail-capture mechanism; setting the real
+  values would email the real People address of whoever is picked.
 - **Previewing an email.** `npm run email:preview` starts the React Email
   preview server on **port 3002**, separate from the dev server, and shows the
   templates in [emails/](../emails/) with their built-in sample data. It needs no
@@ -186,13 +212,94 @@ through the organization's real mail service has not been verified — see
 
 ## Persona-based development
 
-There is no authentication, and that is deliberate: the exercise is about
-authorisation, not login screens. You "sign in" by picking a persona from the
-switcher at the top of the navigation rail — the avatar in the top bar on a
-narrow screen — which writes the `eb_persona` cookie that the server
-reads on every request. `getCurrentUser()` in
-[lib/session.ts](../lib/session.ts) resolves it, falls back to a default persona
-when the cookie is missing, and never returns null.
+Under `next dev` you "sign in" by picking a persona from the switcher at the top
+of the navigation rail — the avatar in the top bar on a narrow screen. Since
+M13 S2 a choice asks `/api/session` for a **signed one-hour session** for that
+fixture (the `eb_session` cookie, HttpOnly, so it cannot be read or edited in
+the browser); the old `eb_persona` cookie is ignored and deleted.
+`getCurrentUser()` in [lib/session.ts](../lib/session.ts) verifies the session
+on every request. How it works, and what a production build does instead:
+[a_system.md](a_system.md) "Sessions and sign-in".
+
+What to expect while working:
+
+- **No session** — a fresh browser, or one whose session ran out (the browser
+  drops the cookie after its hour) — means you pick a persona: a page sends
+  you to `/unauthorized`, which offers all five, and an API call answers 401.
+  There is no default persona any more (M13 S3, C1).
+- **A cookie that is present but refused** — tampered with, signed with another
+  secret, or naming someone whose row is gone — is the same: never a different
+  person. An action pressed on a page whose session is refused this way
+  reloads the page instead of showing an error; pick a persona and repeat it.
+- **Changing `EVENTS_SESSION_SECRET`** ends every session signed with the old
+  value.
+- **Organizational sign-in is not available under `next dev`.** `/api/user`
+  sends you to the persona choice and never reads an identity header there
+  (M13 S3, C3). To exercise it, build (`npm run build`) and run
+  `npx next start -H 127.0.0.1 -p 3001` — bound to `127.0.0.1`, because without
+  IIS in front anyone who can reach the server could claim any identity in a
+  header — and send the identity as `Authorization: Bearer <username>`. Stop
+  that server afterwards. It shows the application's logic works; it says
+  nothing about IIS. Deploying in the organization is a different procedure:
+  [docs/deployment.md](../docs/deployment.md).
+- **The base path (M13 S6).** Locally `NEXT_PUBLIC_EVENTS_BASE_PATH` stays
+  unset and the board is served from the root; do not add it to `.env.local`.
+  To check the board under `/MFT_Events`, set it for one process only, at
+  build **and** start:
+  `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events npm run build`, then
+  `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events npx next start -H 127.0.0.1 -p 3001`
+  (the board is then `http://127.0.0.1:3001/MFT_Events`). Started without it,
+  that build logs `config.base_path_mismatch` and exits — on purpose. For a
+  browser click-through with personas,
+  `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events npx next dev -p 3000`. A production
+  build and `next dev` keep separate output (`.next` and `.next/dev`), but run
+  one build and one dev server at a time, and rebuild without the variable
+  before the usual chain: the last build is what `.next` holds.
+
+**Organizational test data on DEV (M13).** Three People rows that are plainly
+test records (PersonID 28185, 28187 and 28188) are the board's test
+identities. Each has a permanent `Events_Users` mapping row: 28185 and 28187
+from their first sign-ins (S3), 28188 from an invitation by username (S5, id
+`41c531ef-c8bd-415e-9297-9fe6a5bb5d9f`) — created by the application, as
+approved, and kept. None has a role row. On 2026-11-25, with approval, one
+guarded transaction removed the S3 temporary `organizer` role row of 28187
+(the role table was empty before S3, and is again) and the S4 draft event
+`e8bb1eb6-…` with its one invitation; their audit rows stay, as audit rows
+always do.
+
+**Still in place, kept for manual testing:** the S5 test event
+`dc87fab9-0f9e-400d-94fa-f22601b45b89` ("M13 S5 test — draft, do not
+publish", organized by the Daniel persona, invite-only). It has since been
+published by hand, on purpose, and more employees (not test records) were
+invited to it by hand, which created their mapping rows: 11 invitations and 21
+`Events_Users` rows when read on 2026-11-29 during S6 (five of those
+invitations were made by hand that morning, before S6 started). Leave it, and
+them, until a cleanup is approved.
+
+**The S6 test event** `5a40af0e-775a-4186-9085-2e0c16ed622a` ("M13 S6 test",
+organized by the Daniel persona), created for the S6 base-path click-through
+on 2026-11-29: published, now invite-only, with two fixture registrations —
+Priya `going` (requested, approved, removed and restored) and Tom `rejected` —
+and no invitations (one to Tom was made and revoked). Fixtures only; no
+employee, mapping row or role was touched. Leave it until a cleanup is approved.
+Details: the 2026-11-25 and 2026-11-26 entries in [dec_log.md](dec_log.md).
+Read again on 2026-11-30: it now also has one invitation of an employee, made
+from a manual session on 2026-11-29 — not by any slice or check; leave it.
+
+**The V18–V20 test event** `75808d44-b9b8-4c37-bd40-771c2aadda46` ("M13
+V18–V20 test — keep (verification data)"), created through the application
+on 2026-11-30 by PersonID 28187 while that account held a temporary
+`organizer` role row (`UpdatedBy = 'M13-V20 temporary test role'`, removed
+the same day by guarded SQL — the role table is empty again, and 28187 signs
+in as a member). Its organizer is 28187's mapping row; it is published and
+public (`open`), starts 2027-01-20, capacity 12, with one dormant invitation
+of PersonID 28185's row from when it was invite-only, and no registrations or
+co-hosts. Because 28187 no longer has a role, the event can still be managed
+as its organizer (hosting is by event, not by role), but 28187 cannot create
+new events. Keep it: on 2026-11-30 the owner decided against a consolidated
+cleanup of M13's DEV test data for now — it causes no problem, and production
+uses a separate database — so all of the above stays (V27, deferred).
+Details: [dec_log.md](dec_log.md), 2026-11-30, "M13 V18–V20".
 
 **Why this matters for every task:** switching persona is how visibility and
 permission rules get verified. An invite-only event must vanish entirely for

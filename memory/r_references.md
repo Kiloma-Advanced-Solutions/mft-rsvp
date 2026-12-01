@@ -20,7 +20,10 @@ wins. **Supporting** means: useful background, safe to skip.
 | Source | Answers | Standing |
 | --- | --- | --- |
 | [lib/types.ts](../lib/types.ts) | The domain model, with the meaning of every role, access mode and status in its doc comments. Read this first when touching the domain | **Authoritative** |
-| [lib/session.ts](../lib/session.ts) | Who the current user is. `getCurrentUser()` is the only trusted identity on the server; the persona is a cookie | **Authoritative** |
+| [lib/session.ts](../lib/session.ts) | Who the current user is. `getCurrentUser()` is the only trusted identity on the server, from a verified signed session (M13 S2) | **Authoritative** |
+| [lib/auth/](../lib/auth/) | The session token, cookie, secret, IIS identity check, organizational sign-in (`signIn.ts`), personas and page refusals behind `getCurrentUser()` | **Authoritative** |
+| [lib/data/people.ts](../lib/data/people.ts) | The one read of the organization's People directory, at sign-in; read-only | **Authoritative** |
+| [scripts/check-auth.mts](../scripts/check-auth.mts) | `npm run check:auth`: the session self-check, bare Node, synthetic secrets and identities | **Authoritative** for what the session rules are tested against |
 | [lib/db.ts](../lib/db.ts) | The persistence boundary over SQL Server, server only: the store contract product code relies on, the application's ownership of ids and timestamps, and why registration writes are narrowed. Its header explains each | **Authoritative** |
 | [lib/data/](../lib/data/) | The SQL itself — one module per concern, the row ↔ domain translation, the connection pool in `client.ts`, and the migrate and seed/reset CLIs | **Authoritative** |
 | [lib/data/seats.ts](../lib/data/seats.ts) | The seat-claim protocol: the only application-runtime path that may produce `going`, and why capacity is a transaction protocol rather than a constraint | **Authoritative** |
@@ -33,6 +36,7 @@ wins. **Supporting** means: useful background, safe to skip.
 | [components/ui/](../components/ui/) · [components/events/](../components/events/) · [components/layout/](../components/layout/) | What already exists, and what it expects to be passed | **Authoritative** |
 | [app/styles/tokens.css](../app/styles/tokens.css) | Every colour, space, radius, shadow and type size, light and dark, and the font stack, Rubik first | **Authoritative** |
 | [lib/shareLinks.ts](../lib/shareLinks.ts) | How an event's share link is built, and why its origin is configuration rather than the request | **Authoritative** |
+| [lib/basePath.ts](../lib/basePath.ts) | The base path the board is served under (`NEXT_PUBLIC_EVENTS_BASE_PATH`), which URLs get it added and which Next prefixes itself, and the build/start rule (M13 S6) | **Authoritative** |
 | [lib/services/](../lib/services/) · [lib/emails/](../lib/emails/) | Sending email: the organization's transport and its sender configuration in `emailService.ts`, the event-share send, and the email content model, plain-text part and address check | **Authoritative** |
 | [emails/](../emails/) | The React Email shell and templates. The headers of `BaseEmail/BaseEmail.tsx` and `BaseEmail/BaseEmailStyles.ts` explain the Outlook 2016 constraints and the email styling exception | **Authoritative** for email markup |
 | [scripts/base64convertor.mts](../scripts/base64convertor.mts) | Turning an image into a `data:` URI module in `emails/images/`. Usage is in its header | **Authoritative** |
@@ -41,8 +45,10 @@ wins. **Supporting** means: useful background, safe to skip.
 
 | Source | Answers | Standing |
 | --- | --- | --- |
-| [README.md](../README.md) | What the project is, how to install and run it, the directory map, why there is no auth, and "The database": setup from a fresh checkout, the read-only checks, reset, and the shared-database safeguards | Supporting — a good first read for a human, superseded by `TASKS.md` on requirements. **Authoritative** for the database workflow and its commands |
+| [README.md](../README.md) | What the project is, how to install and run it, the directory map, who is signed in, and "The database": setup from a fresh checkout, the read-only checks, reset, and the shared-database safeguards | Supporting — a good first read for a human, superseded by `TASKS.md` on requirements. **Authoritative** for the database workflow and its commands |
 | [.env.example](../.env.example) | Which environment variables exist, what each means, and where each may and may not be set | **Authoritative** for configuration |
+| [docs/deployment.md](../docs/deployment.md) | How to deploy in the organization: the information the organization supplies, the environment file, database pre-flight, migration 0005, build and start, post-deployment checks, the go-live gate, rollback and troubleshooting | **Authoritative** for deployment procedure; status lives in [s_status.md](s_status.md) |
+| [.env.deployment.example](../.env.deployment.example) | The production environment template, copied to `.env.local` on the deployment host | Starting point; `.env.example` stays authoritative for what each variable means |
 | [.claude/launch.json](../.claude/launch.json) | How the dev server is launched — the `events-board` config on port 3000 | **Authoritative** for the dev server |
 | [.claude/settings.json](../.claude/settings.json) | Which commands are pre-approved for Claude Code in this repository | **Authoritative** for Claude configuration |
 | [package.json](../package.json) | The scripts — verification, the SQL checks, the database CLIs and the email preview — and the dependency set | **Authoritative** |

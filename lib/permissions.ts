@@ -30,6 +30,7 @@ import type {
   AttendeeRemovalAvailability,
   AttendeeRestoreAvailability,
   CancellationAvailability,
+  DirectoryStanding,
   EventRecord,
   InvitationAvailability,
   InvitationListAvailability,
@@ -117,6 +118,59 @@ export function canViewEvent(event: EventRecord, user: User): boolean {
  */
 export function canManageEvent(event: EventRecord, user: User): boolean {
   return user.role === "admin" || isHost(event, user);
+}
+
+/**
+ * May this person be offered, or accepted, as a new invitee or a new share
+ * recipient (M13 S4, C3 and C4; S5, D2)? An employee with exactly one active
+ * People row: yes. A development fixture: only on a development server -- the
+ * same rule that confines signing in as one (M13-D9) -- so a production build
+ * never starts anything new with a fixture, whatever reaches the database.
+ * An inactive employee, or one the directory cannot identify, keeps every
+ * invitation, registration and place they already have, and is shown wherever
+ * they already appear -- but nobody starts something new with them. The
+ * search and every invite and share route ask this.
+ */
+export function isAddressable(
+  person: { standing: DirectoryStanding },
+  { development }: { development: boolean },
+): boolean {
+  return person.standing === "active" || (person.standing === "fixture" && development);
+}
+
+/**
+ * May the People search offer this person for a new invitation (M13-D11)?
+ * Somebody `isAddressable()` and whom `getInvitationAvailability()` would let
+ * in -- not already invited, not someone who manages the event. The invite
+ * routes ask the same two questions before they write, and the write asks the
+ * second again under the event-row lock.
+ */
+export function canOfferInvitation(
+  event: EventRecord,
+  person: { user: User; standing: DirectoryStanding },
+  environment: { development: boolean },
+): boolean {
+  return isAddressable(person, environment) && getInvitationAvailability(event, { invitee: person.user }).state === "open";
+}
+
+/**
+ * May the People search offer this person for a share email (M13-D11, D12)?
+ * Somebody `isAddressable()`, with a usable address, other than the person
+ * sharing, who can already see the event -- people already invited included.
+ * The share routes ask the same questions before they send.
+ */
+export function canOfferShare(
+  event: EventRecord,
+  person: { user: User; standing: DirectoryStanding; hasEmail: boolean },
+  viewer: User,
+  environment: { development: boolean },
+): boolean {
+  return (
+    isAddressable(person, environment) &&
+    person.hasEmail &&
+    person.user.id !== viewer.id &&
+    canViewEvent(event, person.user)
+  );
 }
 
 /**

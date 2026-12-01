@@ -18,7 +18,7 @@
  *   6. the instrumentation hooks -- `app.started` and `next.request_error`;
  *   7-10. the audit records and the D15 writer (S3);
  *   11. the audit step of the API boundary (S4) -- the approved operation on
- *      each of the 14 audited handlers and none on the session routes, outcome
+ *      each of the 16 audited handlers and none on the session routes, outcome
  *      and reason mapping, ids, actor and metadata, one row per request under
  *      concurrency, no audit call near a transaction, and responses unchanged
  *      however the audit write fails;
@@ -228,14 +228,14 @@ function parse(line: Line | undefined): Record<string, unknown> | undefined {
     email: "someone@example.com",
     name: "Synthetic Person",
     body: { message: "private" },
-    headers: { cookie: "eb_persona=x" },
+    headers: { cookie: "eb_session=x" },
   } as unknown as LogFields);
   const parsed = parse(lines[0]);
   const keys = parsed ? Object.keys(parsed).sort().join(",") : "";
   add("allowlist: unknown fields are dropped at run time", keys === "component,event,level,pid,ts", keys);
   add(
     "allowlist: no trace of the dropped values",
-    !/someone@example\.com|Synthetic Person|private|eb_persona/.test(lines[0]?.text ?? ""),
+    !/someone@example\.com|Synthetic Person|private|eb_session/.test(lines[0]?.text ?? ""),
   );
 }
 
@@ -1854,6 +1854,9 @@ const API_AUDIT_MATRIX: Record<string, string> = {
   "POST /api/events/[id]/invitations/[userId]": "invitation.add",
   "DELETE /api/events/[id]/invitations/[userId]": "invitation.revoke",
   "POST /api/events/[id]/share-emails/[userId]": "share.email",
+  // M13 S5: an employee named by username; the same operations as by id.
+  "POST /api/events/[id]/invitations/by-username": "invitation.add",
+  "POST /api/events/[id]/share-emails/by-username": "share.email",
 };
 
 const routeSources = (readdirSync(new URL("../app/api", import.meta.url), { recursive: true }) as string[])
@@ -1884,7 +1887,7 @@ const routeSources = (readdirSync(new URL("../app/api", import.meta.url), { recu
   }
   const audited = Object.fromEntries(Object.entries(found).filter(([, op]) => op !== null));
   add(
-    "s4: the 14 audited handlers declare exactly the approved operations",
+    "s4: the 16 audited handlers declare exactly the approved operations",
     JSON.stringify(Object.entries(audited).sort()) === JSON.stringify(Object.entries(API_AUDIT_MATRIX).sort()),
     JSON.stringify(audited),
   );
@@ -1893,7 +1896,12 @@ const routeSources = (readdirSync(new URL("../app/api", import.meta.url), { recu
     "GET /api/session" in found && "POST /api/session" in found && found["GET /api/session"] === null && found["POST /api/session"] === null,
   );
   add("s4: every handler is wrapped exactly once", problems.length === 0, problems.join("; "));
-  add("s4: sixteen wrapped handlers in all", Object.keys(found).length === 16, String(Object.keys(found).length));
+  add(
+    "s4: GET /api/user (organizational sign-in, M13-D7) is wrapped and not audited",
+    "GET /api/user" in found && found["GET /api/user"] === null,
+  );
+  // Seventeen, plus M13 S5's search (unaudited, D1) and its two by-username routes.
+  add("s4: twenty wrapped handlers in all", Object.keys(found).length === 20, String(Object.keys(found).length));
   add(
     "s4: no handler is exported in a form the scan above would miss",
     routeSources.every(({ source }) => !/export\s+(async\s+)?function\s+(GET|POST|PATCH|PUT|DELETE|HEAD|OPTIONS)\b|export\s*\{|export\s+const\s+(HEAD|OPTIONS)\b/.test(source)),
@@ -1964,14 +1972,19 @@ const routeSources = (readdirSync(new URL("../app/api", import.meta.url), { recu
     "db.registrations.approve",
     "db.registrations.restore",
     "sendEventShareEmail",
+    // M13 S5: the by-username invitation runs the locked write inside its factory.
+    "inviteEmployee",
   ]);
   const misplaced: string[] = [];
   let notes = 0;
-  for (const { pattern, source } of routeSources) {
+  // Both share routes send through `shareEvent` in `lib/shareEmail.ts` (M13 S5),
+  // so its note is checked by the same rule.
+  const shareHelper = { pattern: "lib/shareEmail.ts", source: readFileSync(new URL("../lib/shareEmail.ts", import.meta.url), "utf8") };
+  for (const { pattern, source } of [...routeSources, shareHelper]) {
     if (pattern === "/api/session") continue;
     for (const match of source.matchAll(/noteCommitted\(\);/g)) {
       notes += 1;
-      const calls = [...source.slice(0, match.index).matchAll(/await (db\.[A-Za-z.]+|sendEventShareEmail)\(/g)];
+      const calls = [...source.slice(0, match.index).matchAll(/await (db\.[A-Za-z.]+|sendEventShareEmail|inviteEmployee)\(/g)];
       const nearest = calls.at(-1)?.[1];
       const next = source.slice(match.index + match[0].length);
       if (nearest === undefined || !WRITES.has(nearest)) misplaced.push(`${pattern}: after ${nearest}`);
@@ -1980,7 +1993,7 @@ const routeSources = (readdirSync(new URL("../app/api", import.meta.url), { recu
   }
   add(
     "s4: every commit note follows its write and is followed by the success return",
-    notes === 14 && misplaced.length === 0,
+    notes === 15 && misplaced.length === 0,
     `${notes} notes; ${misplaced.join("; ")}`,
   );
 }
@@ -2971,9 +2984,9 @@ const validRow = (input: AuditInput | undefined) => input !== undefined && toAud
 {
   // The three pages, as written.
   const PAGE_FILES: Record<string, PageAuditOperation> = {
-    "app/events/page.tsx": "board.view",
-    "app/events/[id]/page.tsx": "event.view",
-    "app/events/new/page.tsx": "event.create_form.view",
+    "app/(board)/events/page.tsx": "board.view",
+    "app/(board)/events/[id]/page.tsx": "event.view",
+    "app/(board)/events/new/page.tsx": "event.create_form.view",
   };
   const callers = [
     ...(readdirSync(new URL("../app", import.meta.url), { recursive: true }) as string[]).map((file) => `app/${file}`),
@@ -3006,7 +3019,7 @@ const validRow = (input: AuditInput | undefined) => input !== undefined && toAud
   }
   add("s5: each page starts with its audit, and states an outcome before every notFound()", problems.length === 0, problems.join("; "));
 
-  const detail = readFileSync(new URL("../app/events/[id]/page.tsx", import.meta.url), "utf8");
+  const detail = readFileSync(new URL("../app/(board)/events/[id]/page.tsx", import.meta.url), "utf8");
   add(
     "s5: the detail page's view follows its own render conditions (edit when editing, host when the manager lists render)",
     detail.includes('view: editing ? "edit" : viewerCanManage ? "host" : undefined') &&

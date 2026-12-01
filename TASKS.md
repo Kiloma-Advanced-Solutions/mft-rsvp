@@ -513,6 +513,96 @@ external logging provider. The taxonomy, the decisions and their status are in
 how it works is in [memory/a_system.md](memory/a_system.md) "Audit log" and
 "Application log".
 
+#### M13 — Organizational users and sign-in
+
+**Goal.** People reach the Events Board as themselves, through the
+organization's Windows sign-in on IIS and its one-hour session pattern,
+instead of picking a demo persona.
+
+- **Who may use it.** Every active employee in the organization's People
+  directory — `IsActive = 1`, with a username — may use the board as a
+  `member`. Inactive employees and People rows without a username have no
+  access. No other People field decides eligibility.
+- **Roles.** `organizer` and `admin` are granted only by the organization's
+  permissions-management application, which writes them into a role table the
+  Events Board owns. An employee with no role row is a `member`. The §4 rules
+  are unchanged; they apply to whatever role the session carries.
+- **People stays the organization's.** It is the only source of names, email
+  addresses and whether someone is active. The Events Board copies none of
+  them, and never writes to People or to any other organization-owned object.
+- **Sessions.** A session lasts one hour, fixed rather than sliding. A change
+  of role or of active status takes effect when the next session starts. The
+  identity IIS authenticated is checked against the session on every request;
+  a session that is missing, expired, forged or belongs to somebody else is
+  never trusted.
+- **An expired session never half-acts.** An action attempted after the
+  session has expired is refused before anything is written, the page reloads
+  to start a new session, and the person repeats the action. Nothing is
+  replayed automatically.
+- **Finding people.** Hosts find employees with a server-side search that
+  returns at most five people and never exposes the directory. It has two
+  purposes, with different eligibility:
+  - **inviting** — active employees, leaving out anyone who may not be invited
+    under the existing rule: people already invited, and people who already
+    manage the event. Inviting someone twice stays impossible.
+  - **email sharing** — active employees, **including people already
+    invited**: someone invited yesterday can still be sent the event today.
+    The existing sharing rules still decide whether the email may go — not to
+    yourself, and only to someone who can see the event, at a plausible
+    address.
+
+  What the search offers and what the invite and share actions accept are
+  decided by the same rules.
+- **Inviting newcomers.** An active employee who has never opened the board
+  can be invited. An invitation grants no role.
+- **Nothing is lost.** Existing events, registrations, invitations, co-hosts,
+  the five fixture people and the audit history keep their identifiers, and
+  nothing is deleted. An employee who becomes inactive keeps their
+  registrations, a `going` one still counts toward capacity, and hosts can
+  remove them with the existing controls.
+- **Display.** Organizational users show no job title, because People has
+  none; the fixture people keep theirs.
+- **Where it lives.** The board is served at
+  `http://company/MFT_Events/events`. Links, redirects, API calls, cookies,
+  share links and email links carry the `/MFT_Events` prefix exactly once.
+  Local development runs without it.
+- **Personas are for development only.** Persona switching works under
+  `next dev` and is impossible in a production build.
+- **M12 keeps working.** Request ids, the application log and the audit log
+  are unchanged; the actor becomes the signed-in employee.
+
+**Not in scope.** A login screen or another identity provider; a
+role-management UI; HTTPS, which is a later configuration change; cleaning up
+inactive employees' registrations; co-host management; any change to People,
+to IIS or to other applications' database objects. What People's
+`AllowEmails` field means is an open business question to settle before
+production; M13 does not read it.
+
+**Done when:**
+
+- the command chain in [CLAUDE.md](CLAUDE.md) passes, together with the
+  authentication self-test M13 adds;
+- under `next dev`, the board works as all five personas;
+- on a production build, with the IIS identity simulated: a missing,
+  malformed, unknown or inactive identity is refused; a valid one gets a
+  session after a single directory read, with no identity read per request
+  after that; and a session presented under a different identity is refused;
+- an action on an expired session reloads the page and writes nothing;
+- a host can search for both purposes, invite and share with People users;
+- the organization's deployment checklist has been run, in the organization's
+  environment.
+
+**Status: implemented in local slices; not complete.** The decisions — the
+database shape, the session token, the trusted-identity check, the hosting
+path and the two search purposes — are in the M13 decision register in
+[memory/dec_log.md](memory/dec_log.md) (2026-11-22), with each slice's own
+entry after it. The slice plan, its approval boundaries and the verification
+matrix — what has and has not been verified, and where — are in
+[memory/s_status.md](memory/s_status.md). The deployment checklist is
+[docs/deployment.md](docs/deployment.md). The criteria above are unchanged:
+M13 is complete only when they are all met, including running that checklist
+in the organization's environment.
+
 ---
 
 ## 6. Edge cases we will look for

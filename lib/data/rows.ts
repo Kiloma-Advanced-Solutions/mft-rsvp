@@ -7,7 +7,8 @@
  * is a NULL column -- that is this file's whole job.
  *
  * Pure. It holds no SQL, opens no connection and imports no driver, so it can
- * be read and reasoned about on its own.
+ * be read and reasoned about on its own. Its only imports are other pure
+ * modules: the display helpers, the labels and the address check.
  *
  * The three rules worth stating out loud, because each one is a bug if broken:
  *
@@ -24,6 +25,9 @@
  *      precision, so the round trip is lossless.
  */
 
+import { isPlausibleRecipientEmail } from "../emails/recipientEmail.ts";
+import { USER_LABELS } from "../labels.ts";
+import { accentFor, directoryRole, employeeDisplayName, initialsFor } from "../userDisplay.ts";
 import type {
   AccentKey,
   EventAccess,
@@ -33,21 +37,35 @@ import type {
   EventStatus,
   Registration,
   RegistrationStatus,
-  User,
+  ResolvedUser,
   UserRole,
 } from "../types";
 
 /* ------------------------------------------------------------------ the rows */
 
-/** `dbo.Events_Users`, exactly as the driver hands it back. */
-export type UserRow = {
+/**
+ * One user read (`lib/data/users.ts`): the `dbo.Events_Users` row, the People
+ * row its username names -- the first by `PersonID`, with how many there are
+ * -- and its `Events_UserRoles` row, exactly as the driver hands them back.
+ *
+ * A development fixture has no `UserName` and every display column; an
+ * organizational mapping row has a `UserName` and NULL display columns
+ * (migration 0005, M13-D1). The People and role columns are NULL wherever
+ * there is no such row.
+ */
+export type UserReadRow = {
   Id: string;
-  Name: string;
-  Email: string;
-  Title: string;
-  Role: string;
-  Initials: string;
-  Accent: string;
+  UserName: string | null;
+  Name: string | null;
+  Email: string | null;
+  Title: string | null;
+  Role: string | null;
+  PeopleMatches: number | null;
+  FirstName: string | null;
+  LastName: string | null;
+  PeopleEmail: string | null;
+  IsActive: boolean | null;
+  DirectoryRole: string | null;
 };
 
 /** `dbo.Events_Events`. Nullable columns arrive as `null`, dates as `Date`. */
@@ -103,10 +121,9 @@ const UUID =
  * answer "no such thing" would throw instead:
  *
  *   - `/events/garbage` would turn a 404 into a 500;
- *   - and worse, `getCurrentUser()` passes the `eb_persona` cookie straight to
- *     `db.users.get()`, so one stale or hand-edited cookie would take down
- *     every page in the application rather than falling back to the default
- *     persona.
+ *   - and worse, a user id that reached `db.users.get()` from outside -- the
+ *     persona cookie did, before M13 -- would take down every page in the
+ *     application rather than answering "no such user".
  *
  * Callers use it to return `null` early, which is exactly what the in-memory
  * store did when its `find` matched nothing.
@@ -138,22 +155,92 @@ function toIso(value: Date): string {
  * The enum-like columns are cast rather than re-validated.
  *
  * Each one is covered by a `CHECK` constraint created in
- * `migrations/0001_create_events_tables.sql` -- `CK_Events_Users_Role`,
- * `CK_Events_Events_Access`, `CK_Events_Registrations_Status` and the rest,
- * the last redefined by `0002` to admit `removed` -- so the database cannot
- * hold a value outside the union. Re-checking it in
- * TypeScript would be a second, weaker copy of a rule the schema already
- * guarantees.
+ * `migrations/0001_create_events_tables.sql` -- `CK_Events_Events_Access`,
+ * `CK_Events_Registrations_Status` and the rest, the last redefined by `0002`
+ * to admit `removed` -- so the database cannot hold a value outside the union.
+ * Re-checking it in TypeScript would be a second, weaker copy of a rule the
+ * schema already guarantees.
  */
-export function toUser(row: UserRow): User {
+
+const ROLES: ReadonlySet<string> = new Set<UserRole>(["admin", "organizer", "member"]);
+
+/**
+ * One user read as the application sees them (M13 S4). The single place a
+ * user is put together, for every list, page and route:
+ *
+ *   - a development fixture (no `UserName`): its stored name, email, title and
+ *     role, as before;
+ *   - an employee whose username exactly one People row carries: name
+ *     (`employeeDisplayName`: the username when People's is blank) and
+ *     email from People, no job title (M13-D14), role from `Events_UserRoles`
+ *     by the sign-in rule (`directoryRole`) -- but only while that row is
+ *     active: an inactive employee cannot sign in and has no elevated role,
+ *     so a host can still take back their place (M13-D14);
+ *   - an employee whose username no People row carries, or more than one
+ *     does: a fixed label, no email, `member`, and never a guess at which
+ *     row is theirs (C3).
+ *
+ * Initials and accent are computed for everybody, fixtures included, by the
+ * same functions the session resolver uses for the signed-in person (C1, C2),
+ * so a person looks the same in the rail and in a list. The accent is keyed
+ * by the user id for a fixture and by the lower-cased username for an
+ * employee (M13 S5, D3): an employee found by the People search before they
+ * have a user row, invited, listed and later signed in keeps one colour.
+ * Nothing is written back.
+ *
+ * The People search (`lib/people.ts`) resolves an employee who has no user
+ * row yet through this same function, with an empty `Id`: such a person is
+ * on no list and hosts nothing, so no rule can match the empty id. The role here decides what other people's rules say about this
+ * person; it is never the signed-in person's own role, which comes only from
+ * their session token.
+ */
+export function toResolvedUser(row: UserReadRow): ResolvedUser {
+  const id = toId(row.Id);
+
+  if (row.UserName === null) {
+    const name = row.Name ?? "";
+    const email = row.Email ?? "";
+    return {
+      user: {
+        id,
+        name,
+        email,
+        title: row.Title ?? "",
+        role: row.Role !== null && ROLES.has(row.Role) ? (row.Role as UserRole) : "member",
+        initials: initialsFor(name),
+        accent: accentFor(id),
+      },
+      standing: "fixture",
+      hasEmail: isPlausibleRecipientEmail(email),
+    };
+  }
+
+  const accent = accentFor(row.UserName);
+  // Unavailable means no People row, or more than one -- never a blank name,
+  // which is shown as the username instead (`employeeDisplayName`).
+  const name = row.PeopleMatches === 1 ? employeeDisplayName(row.FirstName, row.LastName, row.UserName) : "";
+  if (name === "") {
+    return {
+      user: { id, name: USER_LABELS.unavailable, email: "", title: "", role: "member", initials: "?", accent },
+      standing: "unavailable",
+      hasEmail: false,
+    };
+  }
+
+  const active = row.IsActive === true;
+  const email = (row.PeopleEmail ?? "").trim();
   return {
-    id: toId(row.Id),
-    name: row.Name,
-    email: row.Email,
-    title: row.Title,
-    role: row.Role as UserRole,
-    initials: row.Initials,
-    accent: row.Accent as AccentKey,
+    user: {
+      id,
+      name,
+      email,
+      title: "",
+      role: active ? directoryRole(row.DirectoryRole) : "member",
+      initials: initialsFor(name),
+      accent,
+    },
+    standing: active ? "active" : "inactive",
+    hasEmail: isPlausibleRecipientEmail(email),
   };
 }
 
