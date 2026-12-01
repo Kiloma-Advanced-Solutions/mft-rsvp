@@ -8,6 +8,7 @@
 
 import type { BadgeTone } from "@/components/ui";
 import type { BoardSection } from "@/lib/board";
+import type { PartOfDay } from "@/lib/date";
 import type {
   AttendeeRemovalClosedReason,
   AttendeeRestoreClosedReason,
@@ -160,6 +161,18 @@ export const BOARD_LABELS = {
   otherSectionsMatch: "יש התאמות בלשוניות אחרות.",
   /** From an empty cancelled or past section back to the default one. */
   toUpcoming: "לאירועים הקרובים",
+};
+
+/**
+ * The board's greeting, by the part of the day in Jerusalem (`partOfDay`).
+ * The signed-in person's first name follows it after a comma -- see
+ * `BoardGreeting`.
+ */
+export const GREETING_LABELS: Record<PartOfDay, string> = {
+  morning: "בוקר טוב",
+  noon: "צוהריים טובים",
+  evening: "ערב טוב",
+  night: "לילה טוב",
 };
 
 /**

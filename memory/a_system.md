@@ -1087,6 +1087,12 @@ first) and **past** (started, most recent first). Cancelled is grouping only:
 every cancelled event the viewer may see is still there. `isPast` — the
 start — is the boundary, as it is for closing registration.
 
+Above the title, [components/events/BoardGreeting.tsx](../components/events/BoardGreeting.tsx)
+greets the viewer by the first word of the session's display name and the part of
+the day in Jerusalem (`partOfDay` in [lib/date.ts](../lib/date.ts)), computed on the
+server at each render, with no timer and no lookup; the backdrop's invitation
+tokens add its height (`--backdrop-greeting-offset`).
+
 Only the selected section's cards are rendered. The section navigation,
 [components/events/BoardSectionNav.tsx](../components/events/BoardSectionNav.tsx),
 always shows all three with their counts, a zero included. The counts are

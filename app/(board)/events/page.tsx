@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { BoardFilters } from "@/components/events/BoardFilters";
+import { BoardGreeting } from "@/components/events/BoardGreeting";
 import { BoardSectionNav } from "@/components/events/BoardSectionNav";
 import { EventBackdrop } from "@/components/events/EventBackdrop";
 import { EventCard, EventGrid } from "@/components/events/EventCard";
@@ -124,6 +125,9 @@ export default async function BoardPage({ searchParams }: PageProps<"/events">) 
       <EventBackdrop />
 
       <PageHeader
+        // Above the title, which stays the page's heading. From the viewer
+        // already resolved above: no lookup of its own.
+        eyebrow={<BoardGreeting name={viewer.name} />}
         title={BOARD_LABELS.title}
         description={eventCountLabel(matching.length, visible.length)}
         actions={

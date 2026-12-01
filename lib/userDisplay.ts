@@ -115,6 +115,22 @@ export function initialsFor(name: string): string {
 }
 
 /**
+ * The first word of a display name, which the board's greeting addresses the
+ * signed-in person by. Display only.
+ *
+ * An employee's display name is People's first name and then last name
+ * (`employeeDisplayName`), so this is the first name -- the first word of it,
+ * when the first name has more than one ("בת שבע" gives "בת"). With a blank
+ * first name it is the last name, and with both blank the username, the same
+ * fallbacks the name itself has. A development persona's is the first word of
+ * its stored name. Empty only for an empty or all-whitespace name, which no
+ * session carries.
+ */
+export function firstWordOf(name: string): string {
+  return name.trim().split(/\s+/u)[0] ?? "";
+}
+
+/**
  * An avatar's tint from a stable key: the same key always gets the same one,
  * in every list and in the rail, and a rename does not change it. FNV-1a over
  * the lower-cased key, then one of the six.
