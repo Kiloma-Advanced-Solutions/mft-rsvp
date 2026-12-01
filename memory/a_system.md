@@ -232,6 +232,32 @@ change in People or in a role takes effect for the signed-in person at their
 next sign-in, within the hour. Showing *other* people does read People — see
 "Showing people" below.
 
+**The identity invariant: a username is never reused** (confirmed by the Owner
+on 2026-11-30, M13 final review R1). The board knows a person only by their
+People username: the `Events_Users` mapping row, its id and everything keyed
+by that id, and the `Events_UserRoles` row are found by username alone, and
+no People key is stored. That is correct only because the organization never
+gives a username that belonged to one employee to another, so:
+
+- a **mapping row** stays one person's for good, created once and never
+  updated or deleted;
+- a **role row** (`Events_UserRoles`, keyed by username) grants its role to
+  that one person, never to a successor;
+- **events hosted and co-hosted, invitations and registrations** stay with
+  the person they were made for, and an invite-only event stays hidden from
+  anyone else;
+- the **audit log**'s actor and subject ids name the same person for ever.
+
+If a username were given to a new employee, they would sign in to the old
+mapping row and inherit all of it — hosting, invite-only visibility,
+registrations, audit attribution and any role, admin included — with nothing
+in the board to notice: the duplicate-username refusal only sees two People
+rows that exist at the same time. **If the policy ever changes, the identity
+model is reassessed before any username is reused.** The design itself is
+M13-D1 ([dec_log.md](dec_log.md)); storing a People key such as `PersonID`
+was considered in the final review and not adopted, because the policy makes
+it unnecessary.
+
 **Showing people** (M13 S4; [lib/data/users.ts](../lib/data/users.ts),
 `toResolvedUser` in [lib/data/rows.ts](../lib/data/rows.ts)). Every user the
 board shows or reasons about — hosts, attendees, requesters, invitees, picker
@@ -402,8 +428,16 @@ cookie exists, never whether it is valid, never touches `/api`,
 not a security boundary: every check above runs in server code whether or not
 the proxy redirected.
 
-**Development and production.** Only `NODE_ENV === "development"` (`next dev`)
-counts as development; anything else, unset included, is production.
+**Development and production.** Only `next dev` counts as development:
+`isDevelopment()` ([lib/auth/routes.ts](../lib/auth/routes.ts)) needs
+`NODE_ENV === "development"` at run time *and* a build that is not a
+production build. The second is `process.env.NODE_ENV` written literally,
+which Next replaces with the build's own mode in every bundle — `"production"`
+for `next build` — so a production build started with `NODE_ENV=development`
+(which `next start` keeps, with only a warning) still refuses personas,
+persona tokens and requests without an IIS identity (M13 final review I1,
+verified on a local production build). Anything else, unset included, is
+production.
 
 | | Development (`next dev`) | Any other build |
 | --- | --- | --- |
@@ -794,10 +828,14 @@ to the convention; it is part of it. Email is not part of this document at all:
 it is a separate rendering target that declares its own direction — see
 "Email" below.
 
-Rubik is the interface font, loaded through `next/font` with the Hebrew *and*
-Latin subsets and first in `--font-sans`, with only system faces behind it, so
-Latin inside a Hebrew sentence keeps the same face. Geist Mono is loaded for
-monospaced text alone.
+Rubik is the interface font, with Hebrew *and* Latin (and Latin Extended)
+coverage, first in `--font-sans`, with only system faces behind it, so Latin
+inside a Hebrew sentence keeps the same face. Geist Mono is loaded for
+monospaced text alone (`code`, `kbd`, `pre`). Both are committed in
+[app/fonts/](../app/fonts/README.md) — Google Fonts' own web subsets, with
+their OFL licences — and loaded by `next/font/local` in
+[app/fonts/fonts.ts](../app/fonts/fonts.ts), so a build needs no internet
+access (M13 final review R2; the organization's network has none).
 
 The seeded fixtures in [lib/seed.ts](../lib/seed.ts) are deliberately not
 translated — their titles, names and venues are still English. That is what

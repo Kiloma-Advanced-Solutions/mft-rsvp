@@ -233,6 +233,32 @@ async function expectRejected(name: string, token: string | undefined, reasons: 
       !isDevelopment({ NODE_ENV: "Development" }) &&
       !isDevelopment({}),
   );
+  add(
+    "config: a production build is never a development server, whatever NODE_ENV it is started with",
+    (() => {
+      // `next build` replaces `process.env.NODE_ENV` inside isDevelopment with
+      // "production"; setting it here stands in for that replacement.
+      const processEnv = process.env as Record<string, string | undefined>;
+      const saved = processEnv.NODE_ENV;
+      processEnv.NODE_ENV = "production";
+      try {
+        return !isDevelopment({ NODE_ENV: "development" });
+      } finally {
+        if (saved === undefined) delete processEnv.NODE_ENV;
+        else processEnv.NODE_ENV = saved;
+      }
+    })(),
+  );
+  add(
+    "config: the source compares the build's own mode, which next build inlines",
+    (() => {
+      const routes = readFileSync(new URL("../lib/auth/routes.ts", import.meta.url), "utf8");
+      return (
+        /function builtForDevelopment\(\): boolean \{\s*return process\.env\.NODE_ENV !== "production";\s*\}/.test(routes) &&
+        /return builtForDevelopment\(\) && env\.NODE_ENV === "development";/.test(routes)
+      );
+    })(),
+  );
 }
 
 /* ------------------------------------------------------------------ 2. signing */

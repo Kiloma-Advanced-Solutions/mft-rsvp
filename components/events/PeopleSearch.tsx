@@ -88,7 +88,8 @@ export function personRequest(
       };
 }
 
-type Answer = { key: string; result?: PeopleSearchResult; message?: string };
+/** One answer, and the `refresh` round it was asked in. */
+type Answer = { key: string; refresh: number; result?: PeopleSearchResult; message?: string };
 
 type SearchState =
   | { status: "idle" }
@@ -126,7 +127,7 @@ function usePeopleSearch(eventId: string, purpose: SearchPurpose, query: string,
         signal: controller.signal,
       })
         .then((result) => {
-          if (!controller.signal.aborted) setAnswer({ key, result });
+          if (!controller.signal.aborted) setAnswer({ key, refresh, result });
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
@@ -134,14 +135,14 @@ function usePeopleSearch(eventId: string, purpose: SearchPurpose, query: string,
           // list, say); anything else -- the network -- the generic one.
           const message =
             error instanceof RequestError && error.status < 500 ? error.message : PEOPLE_SEARCH_LABELS.failed;
-          setAnswer({ key, message });
+          setAnswer({ key, refresh, message });
         });
     }, DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [eventId, purpose, q, ready, key]);
+  }, [eventId, purpose, q, ready, key, refresh]);
 
   // A clock of its own, from the moment the text changed: it never holds the
   // request back, and a new text, an emptied field or closing the dialog
@@ -165,15 +166,27 @@ function usePeopleSearch(eventId: string, purpose: SearchPurpose, query: string,
  * them. A cut-off search is never presented as "nobody matches", and a search
  * whose every result is already ticked says so -- the server does not know the
  * ticks, so there may be more to find.
+ *
+ * `outdated` is who to leave out because the answer predates them: people a
+ * batch has just reached, shown in an answer asked before it, while the search
+ * asked again is on its way. Leaving them out says nothing about the rest of
+ * the answer, so it adds no note.
  */
-function viewOf(answer: Answer | null, ticked: ReadonlySet<string>): { people: PersonResult[]; note: string | null } {
+function viewOf(
+  answer: Answer | null,
+  ticked: ReadonlySet<string>,
+  outdated: ReadonlySet<string>,
+): { people: PersonResult[]; note: string | null } {
   if (answer === null) return { people: [], note: null };
   if (!answer.result) return { people: [], note: answer.message ?? PEOPLE_SEARCH_LABELS.failed };
-  const people = answer.result.people.filter((person) => !ticked.has(personKey(person)));
+  const unticked = answer.result.people.filter((person) => !ticked.has(personKey(person)));
+  const people = unticked.filter((person) => !outdated.has(personKey(person)));
   if (answer.result.incomplete) return { people, note: PEOPLE_SEARCH_LABELS.incomplete };
   if (answer.result.people.length === 0) return { people, note: PEOPLE_SEARCH_LABELS.noMatches };
-  return { people, note: people.length === 0 ? PEOPLE_SEARCH_LABELS.allSelected : null };
+  return { people, note: unticked.length === 0 ? PEOPLE_SEARCH_LABELS.allSelected : null };
 }
+
+const NOBODY: ReadonlySet<string> = new Set();
 
 function PersonCheckbox({
   person,
@@ -219,6 +232,7 @@ export function PeopleSearch({
   onToggle,
   disabled,
   refresh,
+  reached = NOBODY,
   label,
 }: {
   eventId: string;
@@ -229,6 +243,13 @@ export function PeopleSearch({
   onToggle: (person: PersonResult, checked: boolean) => void;
   disabled: boolean;
   refresh: number;
+  /**
+   * Keys (`personKey`) of the people the dialog's batches have reached since
+   * it opened. Left out only of an answer asked before the latest `refresh` --
+   * the one still on screen while the search asked again is on its way -- so
+   * an answer asked since is always the server's word as it is.
+   */
+  reached?: ReadonlySet<string>;
   /** The accessible name of the results group. */
   label: string;
 }) {
@@ -236,10 +257,8 @@ export function PeopleSearch({
   const ticked = new Set(selected.map(personKey));
   const loading = search.status === "loading";
   const slow = loading && search.slow;
-  const view = viewOf(
-    search.status === "answered" ? search.answer : search.status === "loading" ? search.previous : null,
-    ticked,
-  );
+  const shown = search.status === "answered" ? search.answer : search.status === "loading" ? search.previous : null;
+  const view = viewOf(shown, ticked, shown !== null && shown.refresh < refresh ? reached : NOBODY);
   const people = view.people;
   // A slow search with nothing to dim says so; otherwise the last line stays.
   const note = slow && people.length === 0 ? PEOPLE_SEARCH_LABELS.searching : view.note;

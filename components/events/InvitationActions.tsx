@@ -84,6 +84,9 @@ export function InvitePicker({ eventId }: { eventId: string }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [searchRound, setSearchRound] = useState(0);
+  // Who this opening's batches invited, so the search's last answer, asked
+  // before them, does not offer them again while it is asked anew.
+  const [reached, setReached] = useState<ReadonlySet<string>>(new Set());
   const [submitting, setSubmitting] = useState(false);
   // The last batch's refusals, shown inside the dialog: the toasts live
   // outside it, where a native modal leaves them inert and under its backdrop.
@@ -144,8 +147,10 @@ export function InvitePicker({ eventId }: { eventId: string }) {
 
       // Whoever was invited leaves the selection now, so a second click cannot
       // send them again. Whoever was refused stays ticked for a retry, and the
-      // search is asked again so it no longer offers who was just invited.
+      // search is asked again so it no longer offers who was just invited;
+      // until it answers, the answer on screen leaves them out (`reached`).
       setSelected((current) => current.filter((person) => !invited.has(personKey(person))));
+      setReached((current) => new Set([...current, ...invited]));
       setSearchRound((round) => round + 1);
       setSubmitting(false);
       if (failures.length === 0) closePicker();
@@ -159,6 +164,7 @@ export function InvitePicker({ eventId }: { eventId: string }) {
     setPickerOpen(false);
     setQuery("");
     setFailure(null);
+    setReached(new Set());
   }
 
   return (
@@ -235,6 +241,7 @@ export function InvitePicker({ eventId }: { eventId: string }) {
             onToggle={toggle}
             disabled={submitting}
             refresh={searchRound}
+            reached={reached}
             label={INVITATION_LABELS.pickerLabel}
           />
         )}

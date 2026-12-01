@@ -25,6 +25,12 @@ against this repository and, where marked, on a local machine with dummy
 values. Real IIS, the production database, PM2 on the deployment host and the
 organization's mail service have never been exercised by this application.
 
+**The organization's network has no internet access, and the host runs
+Windows** (confirmed by the Owner, 2026-11-30). So the dependencies are
+installed outside the network, on a compatible Windows computer, and carried
+in with the project ([A6](#a6-offline-package-connected-windows-computer));
+inside, the board is built and run without reaching the internet (D1, D2).
+
 ## Contents
 
 - [The four stages and who decides](#the-four-stages-and-who-decides)
@@ -71,10 +77,10 @@ a ticket or a chat.
 
 | Field | What | Supplied by | Needed in |
 | --- | --- | --- | --- |
-| ORG-1 | The deployment host, its operating system, and the directory the application runs from | Ops | D |
-| ORG-2 | The Node.js version installed there (`package.json` requires `>=22.18.0`) | Ops | D1 |
-| ORG-3 | How the code reaches the host (a Git checkout of a named commit, or a copy) and who builds it | Ops | D1 |
-| ORG-4 | PM2: the application name, fork or cluster mode, number of processes, stop signal and `kill_timeout`, log file paths, who can read them, log rotation | Ops | D2 |
+| ORG-1 | The deployment host (Windows — confirmed), its Windows version and CPU architecture (`node -p "process.arch"`: `x64` or `arm64`), and the directory the application runs from | Ops | A6, D |
+| ORG-2 | The exact Node.js version installed there (`node -v`; `package.json` requires `>=22.18.0`) — the preparation computer must run the same | Ops | A6, D1 |
+| ORG-3 | The approved process that carries the prepared project into the network, and who prepares, transfers and builds it | Ops | A6, D1 |
+| ORG-4 | PM2: whether it is already installed on the host and which version; the application name, fork or cluster mode, number of processes, stop signal and `kill_timeout`, log file paths, who can read them, log rotation, and how it starts with Windows | Ops | D2 |
 | ORG-5 | The address and port Next.js listens on, and how direct access to it from anywhere but IIS is prevented | Ops | D2, E1 |
 | ORG-6 | The IIS site and application serving `/MFT_Events`, where it forwards, and whether access can be limited to named testers before go-live | Ops | D3, E |
 | ORG-7 | The exact identity IIS forwards: `DOMAIN\username` or a bare username, and the domain (→ `EVENTS_IIS_DOMAIN`) | Ops | A3, E2 |
@@ -88,6 +94,7 @@ a ticket or a chat.
 | ORG-15 | Who grants and revokes roles in the permissions-management application | Permissions team | B2, E4 |
 | ORG-16 | The rollback candidate, if any (see A4) | Owner / Dev | A4, F1 |
 | ORG-17 | The deployment window, and who is told before C and D | Owner | C, D |
+| ORG-18 | The preparation computer: Windows, with internet access, the same Node.js version as ORG-2 and the same CPU architecture as ORG-1 | Ops | A6 |
 
 ## The environment file
 
@@ -96,7 +103,10 @@ a ticket or a chat.
 On the deployment host, the application's settings live in **one file,
 `.env.local`, in the application's root directory**, created from
 [.env.deployment.example](../.env.deployment.example). Nothing in the
-application, its scripts or its build has to change for this.
+application, its scripts or its build has to change for this. It is created
+and filled only there, inside the network: the preparation computer
+([A6](#a6-offline-package-connected-windows-computer)) never holds it or any
+of its values.
 
 It is the only file that every tool reads (verified on 2026-11-30 against Next
 16.3.1 and this repository's scripts, in an isolated copy with dummy values):
@@ -140,7 +150,10 @@ In a throwaway copy of the repository, with dummy values and no database:
   `.env.local` (and found nothing when it was only in `.env.production.local`);
   `db:reset` refused because `NODE_ENV=production` came from the file;
 - Node's own `--env-file` lets a variable already in the process environment
-  win over the file.
+  win over the file;
+- `NEXT_TELEMETRY_DISABLED=1` in `.env.local` turns Next.js's telemetry off:
+  `next build` loads the file before it creates its telemetry, and `next start`
+  has none (read in Next 16.3.1's source and checked in a copy, 2026-11-30).
 
 **Not verified:** PM2 itself (not installed on the development machine), the
 deployment host's operating system, Windows line endings in the file, and
@@ -186,8 +199,9 @@ scripts take the process environment first, then `.env.local`. So:
    ORG-10): `EVENTS_DB_CONNECTION_STRING`, `EVENTS_SESSION_SECRET` (generated
    fresh as [.env.example](../.env.example) describes, never reused from DEV),
    `EVENTS_PEOPLE_TABLE`, `EVENTS_APP_BASE_URL`, and `EVENTS_IIS_DOMAIN` if IIS
-   sends a domain. Leave `NODE_ENV` and `NEXT_PUBLIC_EVENTS_BASE_PATH` as
-   pre-filled. Leave the mail values empty unless ORG-13 is ready.
+   sends a domain. Leave `NODE_ENV`, `NEXT_TELEMETRY_DISABLED` and
+   `NEXT_PUBLIC_EVENTS_BASE_PATH` as pre-filled. Leave the mail values empty
+   unless ORG-13 is ready.
 3. Restrict the file so only the account that builds and runs the board, and
    the operators, can read it (on a POSIX host, `chmod 600 .env.local`; on
    Windows, the equivalent file permissions).
@@ -208,7 +222,7 @@ scripts take the process environment first, then `.env.local`. So:
 
    | Output | Exit code | Meaning |
    | --- | --- | --- |
-   | `OK: <n> setting lines, none contains $` | 0 | Passed. A copy of the template gives 13; a much smaller number means a file that is empty or incomplete |
+   | `OK: <n> setting lines, none contains $` | 0 | Passed. A copy of the template gives 14; a much smaller number means a file that is empty or incomplete |
    | `FAIL: <k> of <n> setting lines contain $ (values not shown)` | 1 | At least one value has a `$` — quoted, single-quoted or escaped as `\$`, all refused |
    | `ERROR: .env.local is missing, not a file, or unreadable` | 2 | Nothing was checked; this is not a pass |
 
@@ -316,6 +330,46 @@ verification matrix:
 Reaching `503 email_not_configured` locally proves every check before the
 send; it is never evidence that sharing by email works.
 
+### A6. Offline package (connected Windows computer)
+
+- **Purpose:** the release candidate with its dependencies installed, ready to
+  carry into a network with no internet access. `npm ci` is the only step that
+  needs the internet (the npm registry); everything after it runs offline.
+- **Prerequisites:** the A1 commit; ORG-1, ORG-2, ORG-3, ORG-18.
+- **Who:** Dev or Ops, as ORG-3 says. **Approval:** none — no organizational
+  system, value or secret is involved.
+- **Why a Windows computer:** `npm ci` installs only the binaries for the
+  operating system and CPU it runs on — Next.js's compiler
+  (`@next/swc-win32-<arch>-msvc`, Turbopack included) and the binaries of
+  `sharp`, `esbuild` and `unrs-resolver`. A `node_modules` installed on macOS
+  or Linux, or for another architecture, cannot build on the host.
+- **Procedure,** on the preparation computer:
+  1. Check it matches the host: `node -v` prints exactly ORG-2, and
+     `node -p "process.platform + ' ' + process.arch"` prints `win32` and
+     ORG-1's architecture.
+  2. Export the commit into a new, empty directory, so that only tracked files
+     travel — the sources, the font files and their licences under
+     `app/fonts/`, `package.json`, `package-lock.json`, the scripts, the
+     migrations and the two `.env` templates; no `.env.local`, `.next`, cache
+     or local file: `git archive --format=zip -o events-board.zip <commit>`,
+     then unpack it.
+  3. In that directory: `npm ci`. It installs exactly what
+     `package-lock.json` lists, development packages included (the build needs
+     TypeScript). Its two install scripts (`esbuild`, `unrs-resolver`) run
+     here, where the registry is reachable.
+  4. Check: `npm ls --all` exits 0 and reports nothing `missing` or `invalid`,
+     and `node_modules/@next/swc-win32-<arch>-msvc` exists.
+  5. Carry the whole directory, `node_modules` included, through the approved
+     process (ORG-3), unchanged. Nothing else is added to it.
+- **Expected and evidence:** the commit, the Node.js version and the
+  architecture recorded; `npm ls --all` exits 0 here and again on the host
+  (D1).
+- **Never:** copy `.env.local` or any organizational value to the preparation
+  computer; commit `node_modules`; run `npm ci` or `npm install` inside the
+  network — there is no registry, and `npm ci` deletes `node_modules` before
+  it installs, so it would leave nothing behind. A later dependency change
+  goes through A6 again.
+
 ## B. Organizational database pre-flight
 
 Every check here is read-only, but each **connects to the production
@@ -335,10 +389,18 @@ change, approved separately.
   People checks, and never prints the connection string. It is strictly
   read-only.
 - **Expected:** the server is the SQL Server 2008 R2 instance named in ORG-9
-  and the database is the Events database, not People's.
-- **Failure:** a connection error (login, TLS, TDS negotiation, firewall) —
-  the DBA resolves it. Note that `db:check` against Azure SQL DEV says nothing
-  about TLS, certificates or TDS on 2008 R2.
+  and the database is the Events database, not People's; and **`db:check`
+  exits 0 with no `FAIL` line.** Lines marked `ok`, `info` and `skip` do not
+  stop it by themselves, but an `info` can still be a blocker named in this
+  runbook (B3's collation).
+- **Failure:** **any `FAIL` line or a non-zero exit stops the deployment
+  here**, whatever the line is — the connection, the transport encryption,
+  the collation's case sensitivity, a round-trip check, the People columns or
+  `IsActive`'s type. It is not passed by re-running until it goes away; the
+  DBA (with Dev, for a check that is not about the server) resolves the cause
+  first. A connection error (login, TLS, TDS negotiation, firewall) is the
+  DBA's. Note that `db:check` against Azure SQL DEV says nothing about TLS,
+  certificates or TDS on 2008 R2.
 
 ### B2. Permissions
 
@@ -411,13 +473,24 @@ deployment requirement.
 - **Procedure:** the People section of `npm run db:check`, and
   `npm run db:migrate -- --status`.
 - **Expected:**
-  - "People readable" OK, with the three-part name;
+  - "People readable" OK, with the three-part name and the six columns the
+    board reads (`UserName`, `FirstName`, `LastName`, `Email`, `IsActive`,
+    `PersonID`), and "People.IsActive type" OK (`bit`: the driver hands any
+    integer type over as a number, and the board would take everyone as
+    inactive);
   - **"People.UserName collation" equal to the Events database collation.**
     `db:check` reports a difference only as information, but a mismatch is a
-    **blocker**: every user read joins People by username, and the joins fail
-    or stop using People's username index. Whether the collation is
-    case-insensitive also decides whether usernames differing only in case
-    match;
+    **blocker**. The joins do not fail: every comparison of a People username
+    with one stored by the board names the Events database's collation
+    (`COLLATE DATABASE_DEFAULT`) and is made in it. With two collations,
+    though, the board compares usernames by two sets of rules: finding the
+    person signing in (`People.UserName = @userName`) follows People's, while
+    matching them to their role and their `Events_Users` row follows the
+    Events database's — so case or accent sensitivity can differ between the
+    two steps. And SQL Server cannot seek an index on `People.UserName` for a
+    comparison in another collation, so reading users — every page does — may
+    scan People instead. Whether the collation is case-insensitive also decides
+    whether usernames differing only in case match;
   - "People duplicate usernames" and "usernames the sign-in accepts" recorded
     (each such person is refused at sign-in);
   - `--status`: what is applied. **0005 must be the only pending migration**;
@@ -553,16 +626,27 @@ not yet started, and with no other session using the Events tables.
 ### D1. Build
 
 - **Purpose:** a production build of the release candidate, with the base
-  path frozen in.
-- **Prerequisites:** C2 done; `.env.local` populated; Node per ORG-2; the
-  exact commit from A1 (ORG-3).
+  path frozen in, made inside the network without internet access.
+- **Prerequisites:** C2 done; the A6 package in the application directory;
+  `.env.local` populated there; Node per ORG-2.
 - **Who:** Ops.
-- **Procedure:** in the application directory: `npm ci`, then
-  `npm run build`.
-- **Expected and evidence:** the build ends without error;
-  `.next/routes-manifest.json` contains `"basePath": "/MFT_Events"`.
-- **Failure:** "NEXT_PUBLIC_EVENTS_BASE_PATH must be empty or an absolute
-  path…" — the value is malformed (a trailing slash, for instance).
+- **Procedure:** in the application directory — **no `npm ci` or `npm
+  install`** (A6, "Never"):
+  1. `npm ls --all` — exits 0, nothing `missing` or `invalid`: the transfer
+     kept `node_modules` whole. It reads only the local files.
+  2. `npm run build`.
+- **Expected and evidence:** the build ends without error and needs no
+  internet: the fonts are in the repository (`app/fonts/`), and telemetry is
+  off (`NEXT_TELEMETRY_DISABLED`); `.next/routes-manifest.json` contains
+  `"basePath": "/MFT_Events"`.
+- **Failure:**
+  - "NEXT_PUBLIC_EVENTS_BASE_PATH must be empty or an absolute path…" — the
+    value is malformed (a trailing slash, for instance);
+  - "Failed to load SWC binary for win32/…", or a missing `@next/swc-…`
+    module — `node_modules` was prepared on another operating system or
+    architecture, or arrived incomplete. Next.js would then try to download a
+    substitute compiler, which cannot work here. Repeat A6 on a computer that
+    matches (ORG-18); do not install anything on the host.
 
 ### D2. Start under PM2
 
@@ -573,7 +657,15 @@ not yet started, and with no other session using the Events tables.
   <address> -p <port>`, the address and port from ORG-5) **with the
   application directory as its working directory**, so Next.js finds
   `.env.local`, and with **none of the application's variables in PM2's own
-  environment**. The repository holds no PM2 configuration; Ops owns it. Set:
+  environment**. The repository holds no PM2 configuration; Ops owns it.
+
+  PM2 is not one of the application's dependencies. If it is not on the host
+  already (ORG-4), it is prepared like the application: on the preparation
+  computer, `npm install pm2@<version Ops chooses>` in a separate, empty
+  directory, carried in through ORG-3 and run from there
+  (`node_modules\.bin\pm2`) or from the operators' `PATH`. Never install it inside the network. How it
+  starts with Windows is Ops's (ORG-4); none of this has been tried on Windows.
+  Set:
   - the same `.env.local`, hence the same session secret, for every process —
     otherwise a session signed by one process is refused by the next;
   - the stop signal, and a `kill_timeout` of at least 1.6 s, 10 s
@@ -642,7 +734,9 @@ before go-live. Each result is recorded in the verification matrix in
   - the `eb_session` cookie has `Path=/MFT_Events`, `HttpOnly`,
     `SameSite=Lax`, `Max-Age=3600` and, over HTTP, no `Secure`;
   - other casings answer 404 (or whatever IIS does with them — record it);
-  - every link, asset and API call stays under `/MFT_Events`;
+  - every link, asset and API call stays under `/MFT_Events` — the fonts too,
+    from `/MFT_Events/_next/static/media/` — and the browser's network panel
+    shows no request to any other host;
   - no persona switcher anywhere, and `/MFT_Events/api/session` answers 404.
 - **Failure:** see the [troubleshooting table](#f3-symptoms-and-causes).
 
@@ -693,8 +787,8 @@ and stays until the service is configured.
 The Owner opens the board to employees only when the verification matrix in
 [memory/s_status.md](../memory/s_status.md) shows:
 
-- every **deployment blocker** closed with recorded evidence (B1–B4, C1–C2,
-  D1–D3, E1–E3, E5);
+- every **deployment blocker** closed with recorded evidence (A6, B1–B4,
+  C1–C2, D1–D3, E1–E3, E5);
 - E4 done, or each open part explicitly accepted by the Owner;
 - the rollback position recorded (A4): a validated candidate, or "none —
   roll forward";
@@ -738,6 +832,8 @@ cause; the log never carries the person's identity.
 | --- | --- | --- | --- |
 | The process exits at start | `config.base_path_mismatch` (`differs` or `invalid_at_start`) | Base path at start differs from the build, or is malformed | One `.env.local`, nothing in PM2; rebuild |
 | The build fails naming `NEXT_PUBLIC_EVENTS_BASE_PATH` | — | Malformed value | `/MFT_Events`, no trailing slash |
+| `npm ls --all` reports `missing` or `invalid`, or the build fails with "Failed to load SWC binary" | — | `node_modules` incomplete, or prepared on another operating system, architecture or Node.js version | A6 again on a matching computer (ORG-18); never `npm ci` inside the network |
+| `db:check` prints a `FAIL` line or exits non-zero | On the console | Whatever the line names (B1, B3) | Stop at B; the DBA, with Dev, resolves it |
 | Everyone sees `reason=identity_unavailable` | `auth.sign_in_refused` `identity_unavailable` | IIS sends no identity, or a format `EVENTS_IIS_DOMAIN` does not match | Compare ORG-7 with the setting |
 | Some people see `reason=not_eligible` | `auth.sign_in_refused` `unknown_user`, `ambiguous_user`, `inactive`, `username_unsupported` or `name_unusable` | Not in People, a duplicate username, inactive, a username outside the accepted pattern, or no usable name | A People data question for the People owner |
 | `reason=session_not_stored` after a few redirects | `auth.sign_in_refused` `session_not_stored` | The browser never sends the cookie back: the cookie path does not match the path the browser sees (IIS changing the prefix), or cookies are blocked | D3; the prefix must reach the browser unchanged |
@@ -778,7 +874,16 @@ table in operation".
   is generated for production only, and changing it ends every session.
 - **Development personas** exist only under `next dev`: a production build
   renders no switcher, `/api/session` answers 404, and a persona token is
-  refused (E3).
+  refused (E3). This holds even if the server is started with
+  `NODE_ENV=development`: the check also asks the build itself, whose mode
+  `next build` fixes (M13 final review I1; checked on a local production
+  build).
+- **A username is a person for good.** The board identifies a person only by
+  their People username, so it relies on the organization never giving a
+  username that belonged to one employee to another (confirmed by the Owner,
+  2026-11-30). If that ever changes, the identity model is reassessed first —
+  [memory/a_system.md](../memory/a_system.md) "Sessions and sign-in" says
+  what depends on it.
 - **People is read-only to the board**; the board's one SQL login holds
   `SELECT` on it and nothing more (B2).
 - **One SQL login for the application and migrations** (M13-D-S7-8, accepted

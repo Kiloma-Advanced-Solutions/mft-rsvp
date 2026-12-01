@@ -63,9 +63,28 @@ type Environment = Readonly<Record<string, string | undefined>>;
 /**
  * True only on a development server (`next dev`). Unset, misspelt or anything
  * else counts as production -- the direction that refuses rather than allows.
+ *
+ * Two conditions, because the run-time value alone is not enough: `next start`
+ * keeps a `NODE_ENV=development` it finds in its environment (it only warns),
+ * so a production build started that way would offer the personas and accept
+ * a request with no IIS identity (verified in Next 16.3.1, M13 final review
+ * I1). `builtForDevelopment()` is the build's own answer, which that setting
+ * cannot change.
  */
 export function isDevelopment(env: Environment = process.env): boolean {
-  return env.NODE_ENV === "development";
+  return builtForDevelopment() && env.NODE_ENV === "development";
+}
+
+/**
+ * False in anything `next build` produced. Next replaces this exact expression,
+ * `process.env.NODE_ENV`, with the literal mode of the build -- "production"
+ * for `next build`, "development" for `next dev` -- in every bundle, server and
+ * proxy included (`next/dist/build/define-env.js`), so in a production build
+ * this is `"production" !== "production"`. Outside a Next bundle, in the
+ * bare-Node self-checks, it is an ordinary read of the variable.
+ */
+function builtForDevelopment(): boolean {
+  return process.env.NODE_ENV !== "production";
 }
 
 /** `/unauthorized?reason=…`: a fixed code, never anything taken from the request. */
