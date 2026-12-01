@@ -139,7 +139,8 @@ function monthCount(n: number): string {
   they use the process's own time zone, which is fine for a page rendered and
   read on the same machine and wrong for a message rendered on a server in UTC.
   These name their zone, so an email says the same time wherever it was
-  rendered. They are the only ones that do -- the screens are unchanged.
+  rendered. Apart from the board's greeting below, they are the only ones that
+  do -- the screens' formatters are unchanged.
 
   Daylight saving is the zone database's job: `Intl` applies whichever offset
   Jerusalem had on the event's date, so there is no offset to keep in step.
@@ -192,6 +193,37 @@ export function formatEmailTimeRange(startIso: string, endIso: string): string {
     return `${startTime} עד ${endTime}`;
   }
   return `${startTime} עד ${emailDate.format(end)}, ${endTime}`;
+}
+
+/* --------------------------------------------------------------- greeting */
+
+/** The four parts of the day the board's greeting knows. */
+export type PartOfDay = "morning" | "noon" | "evening" | "night";
+
+/*
+  The one screen value in Jerusalem time rather than the process's own zone,
+  for the reason the email formatters give: the people greeted are in Israel,
+  and the server's zone is not assumed. Daylight saving is the zone database's
+  job here too.
+*/
+const jerusalemHour = new Intl.DateTimeFormat("en-GB", {
+  hour: "numeric",
+  hourCycle: "h23",
+  timeZone: EMAIL_TIME_ZONE,
+});
+
+/**
+ * The part of the day in Jerusalem: morning 05:00-11:59, noon 12:00-16:59,
+ * evening 17:00-21:59 and night 22:00-04:59. Reads the clock unless given a
+ * moment, so -- like the `relative*` helpers -- call it from a Server
+ * Component, never during a client render.
+ */
+export function partOfDay(now: Date = new Date()): PartOfDay {
+  const hour = Number(jerusalemHour.formatToParts(now).find((part) => part.type === "hour")?.value);
+  if (hour >= 5 && hour < 12) return "morning";
+  if (hour >= 12 && hour < 17) return "noon";
+  if (hour >= 17 && hour < 22) return "evening";
+  return "night";
 }
 
 

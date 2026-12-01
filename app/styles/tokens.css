@@ -373,18 +373,23 @@
     above the main area's top edge, which crops it; the invitation's foot
     slides under the first row of cards. The invitation has three sizes --
     wide screens, the default, and laptops, where the outer margin is narrow.
+
+    The invitation's tops follow the cards down past the greeting line above
+    the board's title (`BoardGreeting`): one line of body text and the header's
+    gap. Change either, or the greeting's type, and this offset changes with it.
   */
+  --backdrop-greeting-offset: calc(var(--text-body) * var(--leading-normal) + var(--space-3));
   --backdrop-plan-width: 700px;
   --backdrop-plan-inset: 150px;
   --backdrop-plan-raise: 146px;
   --backdrop-invite-width: 440px;
-  --backdrop-invite-top: 64px;
+  --backdrop-invite-top: calc(64px + var(--backdrop-greeting-offset));
   --backdrop-invite-inset: -320px;
   --backdrop-invite-width-wide: 480px;
-  --backdrop-invite-top-wide: 54px;
+  --backdrop-invite-top-wide: calc(54px + var(--backdrop-greeting-offset));
   --backdrop-invite-inset-wide: -370px;
   --backdrop-invite-width-compact: 330px;
-  --backdrop-invite-top-compact: 126px;
+  --backdrop-invite-top-compact: calc(126px + var(--backdrop-greeting-offset));
   --backdrop-invite-inset-compact: -170px;
   /*
     Tablets, where the title comes closer and the filters wrap: the plan moves
@@ -394,8 +399,8 @@
   */
   --backdrop-plan-inset-tablet: 40px;
   --backdrop-plan-raise-tablet: 186px;
-  --backdrop-invite-top-tablet: 190px;
-  --backdrop-invite-top-tablet-narrow: 224px;
+  --backdrop-invite-top-tablet: calc(190px + var(--backdrop-greeting-offset));
+  --backdrop-invite-top-tablet-narrow: calc(224px + var(--backdrop-greeting-offset));
   /* At phone width both pieces give way to one small mark in the free corner. */
   --backdrop-mark-width: 160px;
 }

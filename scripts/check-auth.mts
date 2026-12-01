@@ -1632,7 +1632,7 @@ const NOT_ELIGIBLE = "/unauthorized?reason=not_eligible";
 /* ------------------------------------- 14. People-backed user display (S4) */
 
 const { toResolvedUser } = await import("../lib/data/rows.ts");
-const { AVATAR_ACCENTS, MAX_NAME_LENGTH, directoryRole, employeeDisplayName, personName } = await import("../lib/userDisplay.ts");
+const { AVATAR_ACCENTS, MAX_NAME_LENGTH, directoryRole, employeeDisplayName, firstWordOf, personName } = await import("../lib/userDisplay.ts");
 const { USER_LABELS } = await import("../lib/labels.ts");
 const { isAddressable, canViewEvent: canView } = await import("../lib/permissions.ts");
 import type { UserReadRow } from "../lib/data/rows.ts";
@@ -1797,6 +1797,17 @@ const PROD_BUILD = { development: false };
       employeeDisplayName(null, "x".repeat(300), "Synth.User").endsWith("…"),
   );
   add("display name: text is not normalized or re-cased", display("e\u0301mile", "DOE") === "e\u0301mile DOE");
+  // The board's greeting addresses the signed-in person by the first word of this display name.
+  add(
+    "greeting name: the first word of the display name is the first name, Hebrew and English; a compound first name gives its first word",
+    firstWordOf(display("ירדן", "אהרון")) === "ירדן" && firstWordOf(display("Maya", "Cohen")) === "Maya" &&
+      firstWordOf(display("בת שבע", "כהן")) === "בת" && firstWordOf(display("אנה-מריה", "לוי")) === "אנה-מריה",
+  );
+  add(
+    "greeting name: a blank first name gives the last name, both blank the username; any whitespace separates, and none is kept",
+    firstWordOf(display("", "כהן")) === "כהן" && firstWordOf(display(" ", "\t", "Synth.User")) === "Synth.User" &&
+      firstWordOf(" \tירדן\u00a0אהרון ") === "ירדן" && firstWordOf("") === "" && firstWordOf(" \t ") === "",
+  );
   const at = (n: number) => display("a".repeat(n - 2), "b");
   add(
     "display name: exactly MAX_NAME_LENGTH is kept whole; one more is cut to the limit with an ellipsis",

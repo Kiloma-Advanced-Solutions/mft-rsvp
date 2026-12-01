@@ -1,0 +1,17 @@
+/*
+  Undoes the eyebrow's small, tracked, uppercase label style: an uppercased
+  Latin name reads as shouting. Its colour is the eyebrow's own.
+
+  Its height -- one line of body text -- plus the header's gap is what
+  `--backdrop-greeting-offset` in tokens.css adds to the board backdrop's
+  placement, so the size and the line height here must stay those tokens.
+  A name too long for the line breaks rather than widening the page.
+*/
+.greeting {
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-normal);
+  letter-spacing: normal;
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
