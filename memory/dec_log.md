@@ -4223,3 +4223,35 @@ Not verified: SQL Server 2008 R2's answer for People in another database
 (V8), and the indicator in a production build behind IIS (E3). The owner
 accepted the corrections and this verification on 2026-12-01; they are
 committed with this entry and pushed to PR #57. M13 is not complete.
+
+## 2026-12-01 — PR #57 Copilot review, second round: stale-result contrast and NULL People names
+
+Context: Copilot re-reviewed PR #57 at `32987f8` and raised two findings.
+Both were checked against the repository before anything changed; the owner
+approved the corrections below. No migration, no identity, eligibility,
+authorization or token change, and no earlier decision reopened.
+
+| Id | Finding | Decision | Why |
+|---|---|---|---|
+| M13-D-PR57-4 | **Stale search results fell below AA contrast** (Copilot: unrated; assessed Medium). A search unanswered after 400 ms set `opacity: 0.55` on the whole results block, whose rows stay enabled: names 3.77:1 and the note 2.22:1 in the light theme, the note 3.22:1 in the dark — Copilot's figures, reproduced. No opacity can work, because the light note is only 5.27:1 at full strength. | **The stale cue is the muted text colour**, `color: var(--color-text-muted)` with a colour transition, in place of the opacity (`PeopleSearch.module.css`). Names go from `--color-text` to the muted grey; the note, already that grey, and the avatars and checkboxes keep their own colours. CSS only. | A visible stale cue is kept — the dimming was the only visual one while results are on screen; `aria-busy` remains for assistive technology — and every text passes 4.5:1. Debounce, the 400 ms threshold, retained results, animations, selection, focus and the reserved height are untouched. The "searching" note alternative was not taken. |
+| M13-D-PR57-5 | **A NULL People name would crash sign-in** (Copilot: unrated; assessed Low–Medium, latent). `DirectoryRow` and `DirectoryEntry` typed `FirstName` and `LastName` as `string`, and sign-in passed them to `employeeDisplayName()`, whose `.trim()` throws on NULL; `/api/user` then sends the person to `/server-error`. The user read and the search were safe (`?? ""` in `rows.ts`). DEV's columns are `NOT NULL`; the organization's People schema is not verified on this point. | **NULL is handled in `employeeDisplayName()` alone**: it accepts `string \| null \| undefined` for each component and treats a missing one as empty, then applies the unchanged policy. `DirectoryRow` and `DirectoryEntry` name fields are `string \| null`, so the type says what an organizational schema may hold; `rows.ts` drops its own `?? ""`. `personName()` is unchanged. | One place normalizes, so no caller can forget to. The policy (trim and join, the remaining name, the username fallback, grapheme-safe cutting within 200 UTF-16 code units) and its independence from eligibility are unchanged. |
+
+Verification (2026-12-01): `check:auth` 452/452. The new cases
+are the helper with NULL, undefined, empty and whitespace components (also
+beside an over-long one), sign-in with NULL first, last and both names and
+NULL beside whitespace, the user read, the search for both purposes and
+invitation by username with NULL names, zero or two People matches still
+unavailable, and a source check of the stale rule. Against `32987f8` the
+helper cases stop the run with the reported `TypeError` in `personName`;
+without them, the NULL sign-in case, the shared-helper source check and the
+stale-rule check fail. Headless Chrome on an isolated page with a stubbed
+search that answers after 6 s (no database), both colour schemes: stale
+names 5.27:1 light and 7.56:1 dark, the note 5.27:1 and 7.56:1, avatars and
+checkboxes at full opacity and unchanged, the colour animating over about
+120 ms, element boxes identical fresh and stale; the previous stylesheet
+measured 3.77, 2.22, 5.25 and 3.22. typecheck, lint, build, `check:tsql`,
+`check:logging` 222/222 and `check:redaction` 198/198 pass; `db:check` on DEV
+(`AccessPoint`): exit 0, 13 ok, 11 info, 0 FAIL. Not verified: the
+organization's People name columns (V9). The owner accepted both corrections
+and this verification on 2026-12-01; they are committed with this entry and
+pushed to PR #57. M13 is not complete.

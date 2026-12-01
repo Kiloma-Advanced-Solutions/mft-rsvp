@@ -218,7 +218,7 @@ export function toResolvedUser(row: UserReadRow): ResolvedUser {
   const accent = accentFor(row.UserName);
   // Unavailable means no People row, or more than one -- never a blank name,
   // which is shown as the username instead (`employeeDisplayName`).
-  const name = row.PeopleMatches === 1 ? employeeDisplayName(row.FirstName ?? "", row.LastName ?? "", row.UserName) : "";
+  const name = row.PeopleMatches === 1 ? employeeDisplayName(row.FirstName, row.LastName, row.UserName) : "";
   if (name === "") {
     return {
       user: { id, name: USER_LABELS.unavailable, email: "", title: "", role: "member", initials: "?", accent },

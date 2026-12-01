@@ -54,12 +54,21 @@ const ELLIPSIS = "…";
  *     included, is at most `MAX_NAME_LENGTH` code units, because a grapheme
  *     can be several code units and the token counts code units.
  *
+ * A missing name -- NULL in People, or undefined -- counts as empty, here
+ * and nowhere else, so no caller has to normalize it first (Copilot review
+ * of PR #57): People's `FirstName` and `LastName` are NOT NULL on DEV, which
+ * is not assumed of the organization's.
+ *
  * Text is otherwise kept as it is: no normalization, no change of case.
  * Non-empty whenever `userName` is a username sign-in accepts; empty only for
  * a blank name with a blank username, which no eligible employee has.
  */
-export function employeeDisplayName(firstName: string, lastName: string, userName: string): string {
-  const name = personName(firstName, lastName) || userName.trim();
+export function employeeDisplayName(
+  firstName: string | null | undefined,
+  lastName: string | null | undefined,
+  userName: string,
+): string {
+  const name = personName(firstName ?? "", lastName ?? "") || userName.trim();
   if (name.length <= MAX_NAME_LENGTH) return name;
   let kept = "";
   for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(name)) {

@@ -35,8 +35,9 @@ import type { UserReadRow } from "./rows";
 export type DirectoryEntry = {
   /** People's own spelling of the username. */
   userName: string | null;
-  firstName: string;
-  lastName: string;
+  /** People's names as stored, or null; `employeeDisplayName` makes them a display name. */
+  firstName: string | null;
+  lastName: string | null;
   /**
    * People's address, trimmed, or `""`. Sign-in never reads it; the share
    * route that names its recipient by username sends to it (M13 S5). It
@@ -52,8 +53,9 @@ export type DirectoryEntry = {
 
 type DirectoryRow = {
   UserName: string | null;
-  FirstName: string;
-  LastName: string;
+  // NOT NULL on DEV; not assumed of the organization's People.
+  FirstName: string | null;
+  LastName: string | null;
   Email: string | null;
   IsActive: boolean;
   Role: string | null;

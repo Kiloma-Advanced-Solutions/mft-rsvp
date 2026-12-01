@@ -45,7 +45,8 @@ Its Copilot review's three findings are corrected, accepted by you and
 pushed to the PR on 2026-12-01 ([dec_log.md](dec_log.md), 2026-12-01, "PR
 #57 Copilot review"): `db:check` no longer passes unknown People permissions, the account
 indicator is announced on a phone, and a People name no longer decides
-eligibility. The macOS offline build (V31) is not evidence for the
+eligibility. Its second round is corrected and pushed too: stale search
+results keep AA contrast, and a NULL People name no longer breaks sign-in. The macOS offline build (V31) is not evidence for the
 Windows deployment, which stays open (V32).
 
 The S5, S6 and S7 work is accepted; the integration and deployment checks

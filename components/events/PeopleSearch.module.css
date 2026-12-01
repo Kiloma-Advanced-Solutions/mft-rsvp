@@ -82,13 +82,18 @@
   overflow: hidden;
 }
 
-/* The last answer, while a slow one is on its way: dimmed, not removed. */
+/*
+  The last answer, while a slow one is on its way: dimmed, not removed. The
+  names turn the muted text colour (the note already is), which still meets
+  AA contrast in both themes; fading the whole block with opacity did not
+  (Copilot review of PR #57). Avatars and checkboxes keep their own colours.
+*/
 .resultsContent {
-  transition: opacity var(--transition-fast);
+  transition: color var(--transition-fast);
 }
 
 .resultsContent[data-stale] {
-  opacity: 0.55;
+  color: var(--color-text-muted);
 }
 
 /* The note's own space, only when there is a list above it: the live region

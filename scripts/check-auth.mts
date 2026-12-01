@@ -1511,6 +1511,17 @@ const NOT_ELIGIBLE = "/unauthorized?reason=not_eligible";
       reasonOf(nameless) === "auth.sign_in:first_sign_in",
     JSON.stringify({ location: nameless.location, name: nameless.issued[0]?.name }),
   );
+  const nullNames = await signInCase({ people: [{ ...PERSON, firstName: null, lastName: null }] });
+  const nullFirst = await signInCase({ people: [{ ...PERSON, firstName: null, lastName: " Employee " }] });
+  const nullLast = await signInCase({ people: [{ ...PERSON, firstName: " Synthetic ", lastName: null }] });
+  const nullAndBlank = await signInCase({ people: [{ ...PERSON, firstName: null, lastName: " \t" }] });
+  add(
+    "sign-in: NULL People names never fail -- both NULL, or NULL beside whitespace, is the username; one NULL leaves the other",
+    [nullNames, nullFirst, nullLast, nullAndBlank].every((run) => run.location === "/events" && run.issued.length === 1 && run.error === undefined) &&
+      nullNames.issued[0]?.name === "S3.Member" && nullFirst.issued[0]?.name === "Employee" &&
+      nullLast.issued[0]?.name === "Synthetic" && nullAndBlank.issued[0]?.name === "S3.Member",
+    JSON.stringify([nullNames, nullFirst, nullLast, nullAndBlank].map((run) => ({ location: run.location, name: run.issued[0]?.name }))),
+  );
   const halfNamed = await signInCase({ people: [{ ...PERSON, firstName: "  ", lastName: " Employee " }] });
   add("sign-in: a People row with only a last name is signed in under it", halfNamed.issued[0]?.name === "Employee");
   const longNamed = await signInCase({ people: [{ ...PERSON, firstName: "א".repeat(150), lastName: "ב".repeat(150) }] });
@@ -1720,6 +1731,25 @@ const PROD_BUILD = { development: false };
     "resolve: an inactive employee with a blank name stays inactive, a member, not addressable",
     blankInactive.standing === "inactive" && blankInactive.user.name === "Synth.0006" && blankInactive.user.role === "member" && !isAddressable(blankInactive, PROD_BUILD),
   );
+  const nullResolved = [
+    toResolvedUser(employeeRow(sid(6), { FirstName: null, LastName: null, DirectoryRole: "organizer" })),
+    toResolvedUser(employeeRow(sid(6), { FirstName: null, LastName: "Employee" })),
+    toResolvedUser(employeeRow(sid(6), { FirstName: "Synthetic", LastName: null })),
+  ];
+  add(
+    "resolve: one active People row with NULL names is active -- the username, or the remaining name -- and keeps its role",
+    nullResolved.every((person) => person.standing === "active" && isAddressable(person, PROD_BUILD)) &&
+      nullResolved[0].user.name === "Synth.0006" && nullResolved[0].user.role === "organizer" &&
+      nullResolved[1].user.name === "Employee" && nullResolved[2].user.name === "Synthetic",
+    JSON.stringify(nullResolved.map((person) => [person.standing, person.user.name, person.user.role])),
+  );
+  const nullUnavailable = [0, 2].map((matches) =>
+    toResolvedUser(employeeRow(sid(6), { PeopleMatches: matches, FirstName: null, LastName: null, DirectoryRole: "admin" })),
+  );
+  add(
+    "resolve: zero or two People matches stay unavailable, with NULL names too",
+    nullUnavailable.every((person) => person.standing === "unavailable" && person.user.name === USER_LABELS.unavailable && person.user.role === "member"),
+  );
   const longResolved = toResolvedUser(employeeRow(sid(6), { FirstName: "x".repeat(300), LastName: "y" }));
   add(
     "resolve: an over-long People name is shortened by the same rule sign-in uses",
@@ -1752,6 +1782,19 @@ const PROD_BUILD = { development: false };
   add(
     "display name: both blank or whitespace (tab, no-break, ideographic space) -> the username, as People spells it",
     display("", "") === "Synth.User" && display(" \t", "\u00a0\u3000") === "Synth.User" && display("", "", " Mixed.Case ") === "Mixed.Case",
+  );
+  // NULL and undefined names, handled in the helper alone (Copilot review of PR #57, second round).
+  add(
+    "display name: NULL or undefined components count as empty -- the remaining name, or the username",
+    employeeDisplayName(null, null, "Synth.User") === "Synth.User" && employeeDisplayName(undefined, undefined, "Synth.User") === "Synth.User" &&
+      employeeDisplayName(null, " Cohen ", "Synth.User") === "Cohen" && employeeDisplayName(" Maya ", null, "Synth.User") === "Maya" &&
+      employeeDisplayName(undefined, "Cohen", "Synth.User") === "Cohen" && employeeDisplayName(null, " \t ", "Synth.User") === "Synth.User" &&
+      employeeDisplayName("  ", null, "Synth.User") === "Synth.User" && employeeDisplayName("", "", "Synth.User") === "Synth.User",
+  );
+  add(
+    "display name: a NULL component beside an over-long one is still cut to the limit",
+    employeeDisplayName(null, "x".repeat(300), "Synth.User").length === MAX_NAME_LENGTH &&
+      employeeDisplayName(null, "x".repeat(300), "Synth.User").endsWith("…"),
   );
   add("display name: text is not normalized or re-cased", display("e\u0301mile", "DOE") === "e\u0301mile DOE");
   const at = (n: number) => display("a".repeat(n - 2), "b");
@@ -2053,7 +2096,7 @@ const PROD_BUILD = { development: false };
   add(
     "sign-in: name and role use the shared rules the lists use",
     signIn.includes("employeeDisplayName(person.firstName, person.lastName, person.userName)") && signIn.includes("directoryRole(person.role)") &&
-      read("lib/data/rows.ts").includes('employeeDisplayName(row.FirstName ?? "", row.LastName ?? "", row.UserName)'),
+      read("lib/data/rows.ts").includes("employeeDisplayName(row.FirstName, row.LastName, row.UserName)"),
   );
 }
 
@@ -2240,6 +2283,15 @@ const PROD_BUILD = { development: false };
       !/\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|CREATE|STRING_SPLIT|OPENJSON|IIF|TRY_CONVERT|OFFSET|FETCH|CONCAT)\b/i.test(statement),
     statement,
   );
+  const searchCss = readFileSync(new URL("../components/events/PeopleSearch.module.css", import.meta.url), "utf8");
+  const staleRule = /\.resultsContent\[data-stale\]\s*\{([^}]*)\}/.exec(searchCss)?.[1] ?? "";
+  const contentRule = /\.resultsContent\s*\{([^}]*)\}/.exec(searchCss)?.[1] ?? "";
+  add(
+    "search css: stale results turn the muted text colour, never fade (opacity fell below AA contrast)",
+    /color:\s*var\(--color-text-muted\)/.test(staleRule) && !/opacity/.test(staleRule) &&
+      /transition:\s*color var\(--transition-fast\)/.test(contentRule),
+    JSON.stringify({ staleRule, contentRule }),
+  );
   const peopleSource = readFileSync(new URL("../lib/data/people.ts", import.meta.url), "utf8");
   const builder = peopleSource.slice(peopleSource.indexOf("export function directorySearchStatement"), peopleSource.indexOf("type DirectoryCandidateRow"));
   add(
@@ -2322,6 +2374,16 @@ const PROD_BUILD = { development: false };
     ids(blankInvite) === "Emp.0040" && blankInvite.people[0]?.name === "Emp.0040" && ids(blankShare) === "Emp.0040",
     JSON.stringify({ invite: blankInvite.people, share: blankShare.people }),
   );
+  const nullRow = searchRow(41, { FirstName: null, LastName: null });
+  const halfNullRow = searchRow(42, { FirstName: null, LastName: "Number42" });
+  const nullInvite = await run({ rows: [nullRow, halfNullRow] }, event(), "invite");
+  const nullShare = await run({ rows: [nullRow, halfNullRow] }, event({ access: "open" }), "share");
+  add(
+    "search: active employees with NULL People names are offered for both purposes -- the username, or the remaining name",
+    ids(nullInvite) === "Emp.0041,Emp.0042" && nullInvite.people.map((person) => person.name).join() === "Emp.0041,Number42" &&
+      ids(nullShare) === "Emp.0041,Emp.0042",
+    JSON.stringify({ invite: nullInvite.people, share: nullShare.people }),
+  );
   const shareInvite = await run({ rows: mixed }, event({ invitedUserIds: [sid(808)] }), "share");
   add(
     "search, share on an invite-only event: only who can see it -- the invited and an admin -- never the host, never someone without an address",
@@ -2380,6 +2442,15 @@ const PROD_BUILD = { development: false };
     "by username: a blank People name does not decide eligibility -- the employee is resolved, shown as the username",
     blankTarget?.person.standing === "active" && blankTarget.person.user.name === "New.Person" && blankTarget.userName === "New.Person",
     JSON.stringify(blankTarget),
+  );
+  const nullTargets = [entry({ firstName: null, lastName: null }), entry({ firstName: null, lastName: "Person" }), entry({ firstName: "New", lastName: null })]
+    .map((one) => resolveEmployee([one], "new.person"));
+  add(
+    "by username: NULL People names do not decide eligibility -- the username, or the remaining name",
+    nullTargets.every((target) => target?.person.standing === "active") &&
+      nullTargets.map((target) => target?.person.user.name).join() === "New.Person,Person,New" &&
+      resolveEmployee([entry({ firstName: null, lastName: null }), entry({ firstName: null, lastName: null })], "new.person") === null &&
+      resolveEmployee([entry({ firstName: null, lastName: null, isActive: false })], "new.person") === null,
   );
   const blankInactiveTarget = resolveEmployee([entry({ firstName: " ", lastName: "", isActive: false })], "new.person");
   add("by username: a blank-named inactive employee is still refused", blankInactiveTarget === null);
