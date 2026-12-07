@@ -77,6 +77,19 @@ registerHooks({
     if (specifier === "./db" && parent.endsWith("/lib/events.ts")) {
       return { url: "data:text/javascript,export const db = globalThis.__checkAuthDb;", shortCircuit: true };
     }
+    // The two-server checks (section 17) run the real People and user reads
+    // against a client they control: `./client` from those two modules becomes
+    // whatever the check put on `globalThis`. Nothing here ever reaches a
+    // database; the real `lib/data/client.ts` is checked on its own, with a
+    // fake driver pool.
+    if (specifier === "./client" && /\/lib\/data\/(people|users)\.ts$/.test(parent)) {
+      return {
+        url:
+          "data:text/javascript,const c = () => globalThis.__checkAuthClient ?? { getPool: async () => { throw new Error('no client'); }, readPeople: async () => { throw new Error('no client'); } };" +
+          "export const getPool = (...a) => c().getPool(...a); export const readPeople = (...a) => c().readPeople(...a);",
+        shortCircuit: true,
+      };
+    }
     try {
       return nextResolve(specifier, context);
     } catch (error) {
@@ -1292,7 +1305,7 @@ const { fetchJson, RequestError } = await import("../lib/api.ts");
 /* -------------------------------------------- 13. organizational sign-in (S3) */
 
 const { createSignIn } = await import("../lib/auth/signIn.ts");
-const { classifyPeoplePermissions, parsePeopleTable } = await import("../lib/data/peopleTable.mts");
+const { PeopleConfigError, classifyPeoplePermissions, parsePeopleTable } = await import("../lib/data/peopleTable.mts");
 const { MAX_SIGN_IN_ATTEMPTS, SIGN_IN_ATTEMPTS_COOKIE, signInAttemptsCookieOptions } = await import("../lib/auth/cookie.ts");
 import type { DirectoryEntry } from "../lib/data/people.ts";
 import type { SessionSubject } from "../lib/auth/token.ts";
@@ -1400,7 +1413,7 @@ async function signInWith(options: {
     writeAttempts: async (count) => {
       run.attemptsWritten.push(count);
     },
-    isDirectoryMisconfigured: (error) => error instanceof Error && error.name === "PeopleConfigError",
+    directoryMisconfiguration: (error) => (error instanceof PeopleConfigError ? error.problem : null),
     env: options.env ?? PROD_ENV,
   });
   const { result, lines } = await captureLog(async () => {
@@ -1441,12 +1454,23 @@ const NOT_ELIGIBLE = "/unauthorized?reason=not_eligible";
   add("sign-in: no session secret -> /server-error, nothing read", noSecret.location === "/server-error");
   const badPeople = await signInCase({
     people: () => {
-      throw Object.assign(new Error("x"), { name: "PeopleConfigError" });
+      throw new PeopleConfigError("people_table_invalid");
     },
   });
   add(
     "sign-in: an invalid People setting -> /server-error, logged as misconfigured",
-    badPeople.location === "/server-error" && reasonOf(badPeople) === "auth.misconfigured:people_table_invalid",
+    badPeople.location === "/server-error" && reasonOf(badPeople) === "auth.misconfigured:people_table_invalid" && badPeople.issued.length === 0,
+  );
+  const noPeopleConnection = await signInCase({
+    people: () => {
+      throw new PeopleConfigError("people_connection_missing");
+    },
+  });
+  add(
+    "sign-in: no People connection string -> /server-error, logged as misconfigured, nothing written (M14-D2)",
+    noPeopleConnection.location === "/server-error" &&
+      reasonOf(noPeopleConnection) === "auth.misconfigured:people_connection_missing" &&
+      noPeopleConnection.issued.length === 0 && noPeopleConnection.mappings.length === 0,
   );
 
   // 3. The loop guard.
@@ -1607,13 +1631,19 @@ const NOT_ELIGIBLE = "/unauthorized?reason=not_eligible";
   add("route: it only redirects, relative and never cached", /status: 303/.test(route) && /"Cache-Control": "no-store"/.test(route) && !/jsonOk|Response\.json/.test(route));
   add("route: nothing but returnTo is read from the request", (route.match(/searchParams\.get\(/g) ?? []).length === 1 && /searchParams\.get\("returnTo"\)/.test(route) && !/request\.json|readJson|formData/.test(route));
   const people = readFileSync(new URL("../lib/data/people.ts", import.meta.url), "utf8");
-  const statement = people.slice(people.indexOf("const statement"), people.indexOf("const pool"));
+  const { directoryEntryStatement } = await import("../lib/data/people.ts");
+  const statement = directoryEntryStatement("[dbo].[People]");
   add(
-    "people: the one statement is a SELECT, TOP 2, the username a parameter",
-    /^const statement = `\s*SELECT TOP 2/.test(statement) && /WHERE\s+p\.UserName = @userName;/.test(statement) &&
-      !/\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|CREATE)\b/i.test(statement),
+    "people: sign-in's People statement is a SELECT, TOP 2, People only, the username a parameter",
+    /^\s*SELECT TOP 2/.test(statement) && /WHERE\s+p\.UserName = @userName;/.test(statement) && !/Events_/.test(statement) &&
+      !/\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|CREATE|JOIN)\b/i.test(statement),
+    statement,
   );
-  add("people: the only interpolation is the validated table name", (statement.match(/\$\{/g) ?? []).join() === "${" && statement.includes("${peopleTable()}"));
+  const entryBuilder = people.slice(people.indexOf("export function directoryEntryStatement"), people.indexOf("export async function findDirectoryEntries"));
+  add(
+    "people: the only interpolation is the validated table name, read through peopleTable()",
+    (entryBuilder.match(/\$\{[^}]*\}/g) ?? []).join() === "${people}" && people.includes("directoryEntryStatement(peopleTable())"),
+  );
   const users = readFileSync(new URL("../lib/data/users.ts", import.meta.url), "utf8");
   add(
     "users: the mapping insert writes Id and UserName only, to Events_Users",
@@ -1857,7 +1887,7 @@ const PROD_BUILD = { development: false };
 
 // The batching and the statement.
 {
-  const { idBatches, idFilter, userReadStatement, getUsers, ID_BATCH } = await import("../lib/data/users.ts");
+  const { idBatches, idFilter, userReadStatement, peopleForUsersStatement, getUsers, ID_BATCH } = await import("../lib/data/users.ts");
   add("batch: no ids, or only malformed ones, make no batch", idBatches([]).length === 0 && idBatches(["", "not-a-uuid", "x"]).length === 0);
   const duplicates = idBatches([sid(1), sid(1).toUpperCase(), sid(2), "nope", sid(1)]);
   add("batch: ids are de-duplicated case-blind, lower-cased, in first-seen order", JSON.stringify(duplicates) === JSON.stringify([[sid(1), sid(2)]]));
@@ -1878,24 +1908,32 @@ const PROD_BUILD = { development: false };
   if (previous !== undefined) process.env.EVENTS_DB_CONNECTION_STRING = previous;
   add("batch: getUsers with no usable id answers [] without touching the database", Array.isArray(empty) && empty.length === 0, String(empty));
 
-  const statement = userReadStatement("[dbo].[People]", idFilter([sid(1)]));
+  const statement = userReadStatement(idFilter([sid(1)]));
   add(
-    "sql: the user read is one SELECT -- no write, no 2008 R2-incompatible feature",
-    /^\s*SELECT /.test(statement) && !/\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|CREATE|STRING_SPLIT|OPENJSON|IIF|TRY_CONVERT|OFFSET|FETCH)\b/i.test(statement),
-  );
-  add(
-    "sql: People is reached by username, TOP 1 by PersonID, with the match count beside it, never a guess",
-    /OUTER\s+APPLY \(SELECT TOP 1 [^)]*FROM\s+\[dbo\]\.\[People\] AS x\s+WHERE\s+x\.UserName = u\.UserName COLLATE DATABASE_DEFAULT\s+ORDER\s+BY x\.PersonID ASC\) AS p/.test(statement) &&
-      /OUTER\s+APPLY \(SELECT COUNT\(\*\) AS PeopleMatches\s+FROM\s+\[dbo\]\.\[People\] AS y\s+WHERE\s+y\.UserName = u\.UserName COLLATE DATABASE_DEFAULT\) AS m/.test(statement) &&
-      /LEFT\s+JOIN dbo\.Events_UserRoles AS r\s+ON r\.UserName = u\.UserName/.test(statement) && /WHERE\s+u\.Id IN \(@id0\);/.test(statement),
+    "sql: the user read's Events half is one SELECT -- no write, no 2008 R2-incompatible feature, no People",
+    /^\s*SELECT /.test(statement) && !/\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|CREATE|STRING_SPLIT|OPENJSON|IIF|TRY_CONVERT|OFFSET|FETCH|APPLY)\b/i.test(statement) &&
+      !/People/.test(statement),
     statement,
   );
-  const users = readFileSync(new URL("../lib/data/users.ts", import.meta.url), "utf8");
-  const builder = users.slice(users.indexOf("export function userReadStatement"), users.indexOf("export function idBatches"));
   add(
-    "sql: the only interpolations are the validated People name and the id filter",
-    (builder.match(/\$\{[^}]*\}/g) ?? []).sort().join() === "${people},${people},${where}" &&
-      (users.match(/userReadStatement\(/g) ?? []).length === 3 && users.includes("userReadStatement(people, idFilter(batch))") &&
+    "sql: the Events half reads the mapping row and its role row, filtered by id",
+    /FROM\s+dbo\.Events_Users AS u\s+LEFT\s+JOIN dbo\.Events_UserRoles AS r\s+ON r\.UserName = u\.UserName/.test(statement) && /WHERE\s+u\.Id IN \(@id0\);/.test(statement),
+    statement,
+  );
+  const peopleHalf = peopleForUsersStatement("[dbo].[People]", 2);
+  add(
+    "sql: the People half is reached by username through the keyed derived table, ordered by key then PersonID, never a guess",
+    /^\s*SELECT v\.K, x\.FirstName, x\.LastName, x\.Email, x\.IsActive\s+FROM\s+\(VALUES \(0, @name0\), \(1, @name1\)\) AS v \(K, UserName\)\s+JOIN\s+\[dbo\]\.\[People\] AS x\s+ON x\.UserName = v\.UserName\s+ORDER\s+BY v\.K ASC, x\.PersonID ASC;\s*$/.test(peopleHalf) &&
+      !/Events_/.test(peopleHalf) && !/\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|CREATE|TOP)\b/i.test(peopleHalf),
+    peopleHalf,
+  );
+  const users = readFileSync(new URL("../lib/data/users.ts", import.meta.url), "utf8");
+  const builder = users.slice(users.indexOf("export function userReadStatement"), users.indexOf("export function withPeople"));
+  add(
+    "sql: the only interpolations are the id filter, the validated People name and the keyed names",
+    (builder.match(/\$\{[^}]*\}/g) ?? []).sort().join() === "${keyedNames(count)},${people},${where}" &&
+      (users.match(/userReadStatement\(/g) ?? []).length === 3 && users.includes("userReadStatement(idFilter(batch))") &&
+      users.includes("peopleForUsersStatement(peopleTable(), names.length)") &&
       users.includes(
         `"WHERE  u.UserName IS NULL\\n  AND  (LTRIM(u.Name) LIKE @pattern OR u.Name LIKE N'% ' + @pattern)\\nORDER  BY u.Name ASC, u.Id ASC"`,
       ),
@@ -2284,14 +2322,15 @@ const PROD_BUILD = { development: false };
   // The statement.
   const statement = directorySearchStatement("[dbo].[People]");
   add(
-    "search sql: one SELECT, TOP (501), active rows with a username, a prefix of the trimmed first, last, full name and username, deterministic order",
+    "search sql: one SELECT, People only, TOP (501), active rows with a username, a prefix of the trimmed first, last, full name and username, deterministic order",
     SEARCH_CANDIDATE_CAP === 500 && /^\s*SELECT TOP \(501\)/.test(statement) &&
       /WHERE\s+p\.IsActive = 1\s+AND\s+p\.UserName IS NOT NULL/.test(statement) &&
       (statement.match(/LIKE @pattern/g) ?? []).length === 4 && statement.includes("(LTRIM(RTRIM(p.FirstName)) + N' ' + LTRIM(RTRIM(p.LastName))) LIKE @pattern") &&
       statement.includes("LTRIM(p.FirstName) LIKE @pattern") && statement.includes("LTRIM(p.LastName) LIKE @pattern") && statement.includes("p.UserName LIKE @pattern") &&
       !/N?'%'\s*\+\s*@pattern/.test(statement) &&
       /ORDER\s+BY p\.FirstName ASC, p\.LastName ASC, p\.PersonID ASC;/.test(statement) &&
-      !/\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|CREATE|STRING_SPLIT|OPENJSON|IIF|TRY_CONVERT|OFFSET|FETCH|CONCAT)\b/i.test(statement),
+      !/\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|CREATE|STRING_SPLIT|OPENJSON|IIF|TRY_CONVERT|OFFSET|FETCH|CONCAT|JOIN)\b/i.test(statement) &&
+      !/Events_/.test(statement),
     statement,
   );
   const searchCss = readFileSync(new URL("../components/events/PeopleSearch.module.css", import.meta.url), "utf8");
@@ -3057,6 +3096,503 @@ const throwsBasePathError = (work: () => unknown) => {
   add("source: pages and components reach the API only through fetchJson", browserFetch.length === 0, browserFetch.join(", "));
   const routeRedirects = files.filter((path) => path.startsWith("app/api/") && /from "next\/navigation"|NextResponse\.redirect/.test(code(path)));
   add("source: no route handler redirects with Next's redirect() or NextResponse.redirect, which do not add the prefix", routeRedirects.length === 0, routeRedirects.join(", "));
+}
+
+/* -------------------------------------- 17. two SQL Server instances (M14) */
+
+// People and the Events tables are on two servers (M14-D1): every read that
+// needs both runs one statement on each and combines them by the key the
+// database matched. These run the real reads in `lib/data/people.ts` and
+// `lib/data/users.ts` against a client the checks control (the hook at the
+// top), and the real `lib/data/client.ts` against a fake driver pool. Nothing
+// here reaches a database.
+
+type Sent = { side: "events" | "people"; statement: string; inputs: Record<string, unknown> };
+type Answer = (statement: string, inputs: Record<string, unknown>) => unknown[];
+const m14Sent: Sent[] = [];
+function scriptClient(events: Answer, people: Answer): void {
+  m14Sent.length = 0;
+  const run = (side: Sent["side"], answer: Answer, statement: string, inputs: Record<string, unknown>) => {
+    m14Sent.push({ side, statement, inputs });
+    return answer(statement, inputs);
+  };
+  (globalThis as { __checkAuthClient?: unknown }).__checkAuthClient = {
+    getPool: async () => ({
+      request() {
+        const inputs: Record<string, unknown> = {};
+        const request = {
+          input(name: string, _type: unknown, value: unknown) {
+            inputs[name] = value;
+            return request;
+          },
+          query: async (statement: string) => ({ recordset: run("events", events, statement, inputs) }),
+        };
+        return request;
+      },
+    }),
+    readPeople: async (statement: string, bind: (request: unknown) => void) => {
+      const inputs: Record<string, unknown> = {};
+      const request = {
+        input(name: string, _type: unknown, value: unknown) {
+          inputs[name] = value;
+          return request;
+        },
+      };
+      bind(request);
+      return run("people", people, statement, inputs);
+    },
+  };
+}
+const NO_ROWS: Answer = () => [];
+const fails = (message: string): Answer => () => {
+  throw new Error(message);
+};
+/** The usernames a keyed statement bound, by key. */
+const namesOf = (inputs: Record<string, unknown>) =>
+  Object.keys(inputs)
+    .filter((key) => /^name\d+$/.test(key))
+    .sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)))
+    .map((key) => String(inputs[key]));
+const settle = async <T,>(work: () => Promise<T>): Promise<{ value?: T; error?: unknown }> => {
+  try {
+    return { value: await work() };
+  } catch (error) {
+    return { error };
+  }
+};
+const mixed = () =>
+  m14Sent.filter(({ side, statement }) => (side === "people" ? /Events_/.test(statement) : /People\b/.test(statement)));
+
+const { findDirectoryEntries, searchDirectory, keyedNames, NAME_BATCH } = await import("../lib/data/people.ts");
+const { getUsers, getUser, searchLocalUsers, withPeople } = await import("../lib/data/users.ts");
+const savedPeopleTable = process.env.EVENTS_PEOPLE_TABLE;
+delete process.env.EVENTS_PEOPLE_TABLE;
+
+// The keyed derived table: SQL Server 2008 syntax, only the count interpolated.
+add(
+  "m14 sql: the keyed names are a VALUES derived table of (key, @nameN), the usernames parameters",
+  keyedNames(3) === "(VALUES (0, @name0), (1, @name1), (2, @name2)) AS v (K, UserName)" && NAME_BATCH === 500,
+  keyedNames(3),
+);
+
+// Sign-in's read (P1).
+{
+  scriptClient(NO_ROWS, NO_ROWS);
+  const none = await findDirectoryEntries("synth.nobody");
+  add(
+    "m14 sign-in read: no People row -> [], and no Events statement at all",
+    none.length === 0 && m14Sent.length === 1 && m14Sent[0].side === "people" && m14Sent[0].inputs.userName === "synth.nobody",
+    JSON.stringify(m14Sent),
+  );
+
+  scriptClient(
+    (_statement, inputs) =>
+      namesOf(inputs).map((_, K) => ({ K, MappingId: K === 0 ? sid(7).toUpperCase() : null, Role: K === 0 ? "organizer" : null })),
+    () => [{ UserName: "Synth.One", FirstName: "Synth", LastName: "One", Email: " synth@example.invalid ", IsActive: true }],
+  );
+  const one = await findDirectoryEntries("synth.one");
+  const eventsSide = m14Sent.find(({ side }) => side === "events");
+  add(
+    "m14 sign-in read: People first, then the Events identity of People's own spelling, combined by key",
+    one.length === 1 && one[0].userName === "Synth.One" && one[0].mappingId === sid(7) && one[0].role === "organizer" &&
+      one[0].email === "synth@example.invalid" && one[0].isActive && m14Sent.map(({ side }) => side).join() === "people,events" &&
+      namesOf(eventsSide?.inputs ?? {}).join() === "Synth.One" &&
+      /FROM\s+\(VALUES \(0, @name0\)\) AS v \(K, UserName\)\s+LEFT\s+JOIN dbo\.Events_Users AS u\s+ON u\.UserName = v\.UserName COLLATE DATABASE_DEFAULT\s+LEFT\s+JOIN dbo\.Events_UserRoles AS r\s+ON r\.UserName = v\.UserName COLLATE DATABASE_DEFAULT;/.test(
+        eventsSide?.statement ?? "",
+      ),
+    JSON.stringify({ one, m14Sent }),
+  );
+
+  scriptClient(
+    (_statement, inputs) => namesOf(inputs).map((_, K) => ({ K, MappingId: null, Role: K === 1 ? "admin" : null })),
+    () => [
+      { UserName: "synth.twin", FirstName: "A", LastName: "One", Email: null, IsActive: true },
+      { UserName: "SYNTH.TWIN", FirstName: "B", LastName: "Two", Email: null, IsActive: false },
+    ],
+  );
+  const twins = await findDirectoryEntries("synth.twin");
+  add(
+    "m14 sign-in read: two People rows stay two entries, each with its own key's answer (M13-D4)",
+    twins.length === 2 && twins[0].role === null && twins[1].role === "admin" && !twins[1].isActive && mixed().length === 0,
+    JSON.stringify(twins),
+  );
+
+  scriptClient(NO_ROWS, fails("people unreachable"));
+  const peopleDown = await settle(() => findDirectoryEntries("synth.one"));
+  add(
+    "m14 sign-in read: People unreachable -> it throws, never [] (an outage is not 'nobody'), and Events is not asked",
+    peopleDown.error instanceof Error && peopleDown.error.message === "people unreachable" && m14Sent.every(({ side }) => side === "people"),
+  );
+  scriptClient(fails("events unreachable"), () => [{ UserName: "synth.one", FirstName: "S", LastName: "O", Email: null, IsActive: true }]);
+  const eventsDown = await settle(() => findDirectoryEntries("synth.one"));
+  add(
+    "m14 sign-in read: Events unreachable after People -> it throws, never an entry without its role",
+    eventsDown.error instanceof Error && eventsDown.error.message === "events unreachable",
+  );
+}
+
+// The People search (P2).
+{
+  const rows = Array.from({ length: 501 }, (_, index) => ({
+    UserName: `synth.${String(index).padStart(3, "0")}`,
+    FirstName: `F${String(index).padStart(3, "0")}`,
+    LastName: "L",
+    PeopleEmail: null,
+    PeopleMatches: 1,
+  }));
+  scriptClient(
+    (_statement, inputs) =>
+      namesOf(inputs).map((name, K) => ({
+        K,
+        MappingId: name === "synth.003" || name === "synth.500" ? sid(Number(name.slice(6))) : null,
+        Role: name === "synth.500" ? "organizer" : null,
+      })),
+    () => rows,
+  );
+  const found = await searchDirectory("synth");
+  const eventsBatches = m14Sent.filter(({ side }) => side === "events").map(({ inputs }) => namesOf(inputs).length);
+  add(
+    "m14 search: one People statement, then the 501 candidates' identities in batches of 500 and 1, People's order kept",
+    found.length === 501 && found.every((row, index) => row.UserName === rows[index].UserName) &&
+      eventsBatches.join() === "500,1" && m14Sent[0].side === "people" && m14Sent[0].inputs.pattern === "synth%" &&
+      found[3].Id === sid(3) && found[4].Id === "" && found[500].Id === sid(500) && found[500].DirectoryRole === "organizer" &&
+      found[0].DirectoryRole === null && found.every((row) => row.IsActive === true) && mixed().length === 0,
+    JSON.stringify({ eventsBatches, first: found[0], last: found[500] }),
+  );
+  scriptClient(NO_ROWS, fails("people unreachable"));
+  const down = await settle(() => searchDirectory("synth"));
+  add("m14 search: People unreachable -> it throws, never an empty result", down.error instanceof Error && down.value === undefined);
+}
+
+// The user read (P3) and the fixtures' search (P4).
+{
+  const FIXTURE = { Id: sid(101), UserName: null, Name: "Synth Fixture", Email: "f@example.invalid", Title: "T", Role: "organizer", DirectoryRole: null };
+  process.env.EVENTS_PEOPLE_TABLE = "not a valid name";
+  scriptClient(() => [FIXTURE], fails("People must not be asked"));
+  const fixtures = await getUsers([sid(101)]);
+  const local = await searchLocalUsers("synth");
+  process.env.EVENTS_PEOPLE_TABLE = "dbo.People";
+  add(
+    "m14 users: fixtures only -> no People statement, and no People setting is even read",
+    fixtures.length === 1 && fixtures[0].standing === "fixture" && local.length === 1 && local[0].standing === "fixture" &&
+      m14Sent.every(({ side }) => side === "events"),
+    JSON.stringify(m14Sent.map(({ side }) => side)),
+  );
+
+  const employee = (n: number, userName: string, role: string | null = null) => ({
+    Id: sid(n), UserName: userName, Name: null, Email: null, Title: null, Role: null, DirectoryRole: role,
+  });
+  const people: Record<string, Array<{ FirstName: string; LastName: string; Email: string | null; IsActive: boolean }>> = {
+    "synth.active": [{ FirstName: "Ada", LastName: "Active", Email: "ada@example.invalid", IsActive: true }],
+    "synth.twin": [
+      { FirstName: "First", LastName: "ByPersonId", Email: null, IsActive: true },
+      { FirstName: "Second", LastName: "Row", Email: null, IsActive: true },
+    ],
+    "synth.inactive": [{ FirstName: "Ian", LastName: "Inactive", Email: null, IsActive: false }],
+    "synth.admin": [{ FirstName: "Ann", LastName: "Admin", Email: null, IsActive: true }],
+  };
+  scriptClient(
+    () => [
+      FIXTURE,
+      employee(102, "synth.active"),
+      employee(103, "synth.twin"),
+      employee(104, "synth.inactive", "organizer"),
+      employee(105, "synth.missing"),
+      employee(106, "synth.admin", "admin"),
+    ],
+    (_statement, inputs) => namesOf(inputs).flatMap((name, K) => (people[name] ?? []).map((row) => ({ K, ...row }))),
+  );
+  const resolved = await getUsers([sid(101), sid(102), sid(103), sid(104), sid(105), sid(106)]);
+  const by = new Map(resolved.map((person) => [person.user.id, person]));
+  const peopleSent = m14Sent.filter(({ side }) => side === "people");
+  add(
+    "m14 users: one Events statement, then one People statement for the batch's distinct usernames only",
+    m14Sent.map(({ side }) => side).join() === "events,people" && peopleSent.length === 1 &&
+      namesOf(peopleSent[0].inputs).join() === "synth.active,synth.twin,synth.inactive,synth.missing,synth.admin" && mixed().length === 0,
+    JSON.stringify(m14Sent.map(({ side, inputs }) => [side, namesOf(inputs)])),
+  );
+  add(
+    "m14 users: active, ambiguous, inactive, missing and fixture resolve exactly as before",
+    by.get(sid(101))?.standing === "fixture" && by.get(sid(101))?.user.role === "organizer" &&
+      by.get(sid(102))?.standing === "active" && by.get(sid(102))?.user.name === "Ada Active" && by.get(sid(102))?.user.role === "member" &&
+      by.get(sid(103))?.standing === "unavailable" &&
+      by.get(sid(104))?.standing === "inactive" && by.get(sid(104))?.user.role === "member" &&
+      by.get(sid(105))?.standing === "unavailable" &&
+      by.get(sid(106))?.standing === "active" && by.get(sid(106))?.user.role === "admin" &&
+      resolved.every(({ user }) => user.email === ""),
+    JSON.stringify(resolved.map(({ user, standing }) => [user.id.slice(-3), standing, user.role, user.name])),
+  );
+  const merged = withPeople(
+    [employee(110, "synth.twin"), employee(111, "synth.solo")],
+    ["synth.twin", "synth.solo"],
+    [
+      { K: 0, FirstName: "First", LastName: "X", Email: null, IsActive: true },
+      { K: 0, FirstName: "Second", LastName: "Y", Email: null, IsActive: false },
+      { K: 1, FirstName: "Solo", LastName: "Z", Email: "s@example.invalid", IsActive: true },
+    ],
+  );
+  add(
+    "m14 users: the merge counts the matches per key and keeps the first row -- the lowest PersonID, by the statement's order",
+    merged[0].PeopleMatches === 2 && merged[0].FirstName === "First" && merged[0].IsActive === true &&
+      merged[1].PeopleMatches === 1 && merged[1].PeopleEmail === "s@example.invalid",
+    JSON.stringify(merged),
+  );
+
+  scriptClient(() => [employee(102, "synth.active")], (_statement, inputs) => namesOf(inputs).map((_, K) => ({ K, ...people["synth.active"][0] })));
+  const one = await getUser(sid(102));
+  add("m14 users: getUser keeps the People address, for the share route", one?.user.email === "ada@example.invalid" && one.standing === "active");
+
+  scriptClient(() => [employee(102, "synth.active", "admin")], fails("people unreachable"));
+  const down = await settle(() => getUser(sid(102)));
+  add(
+    "m14 users: People unreachable -> the read throws; nobody is shown as unavailable and no role is decided without People",
+    down.error instanceof Error && down.value === undefined,
+  );
+
+  const many = Array.from({ length: 1200 }, (_, index) => sid(1000 + index));
+  scriptClient(
+    (_statement, inputs) =>
+      Object.keys(inputs).filter((key) => /^id\d+$/.test(key)).map((key, index) => employee(5000 + index, `synth.${String(inputs[key]).slice(-6)}`)),
+    () => [],
+  );
+  await getUsers(many);
+  const sides = m14Sent.map(({ side, inputs }) => `${side}:${side === "people" ? namesOf(inputs).length : Object.keys(inputs).length}`);
+  add(
+    "m14 users: 1,200 ids are three Events statements of at most 500, each followed by one People statement of at most 500 names",
+    sides.join() === "events:500,people:500,events:500,people:500,events:200,people:200",
+    sides.join(),
+  );
+}
+
+if (savedPeopleTable === undefined) delete process.env.EVENTS_PEOPLE_TABLE;
+else process.env.EVENTS_PEOPLE_TABLE = savedPeopleTable;
+delete (globalThis as { __checkAuthClient?: unknown }).__checkAuthClient;
+
+// The source: no statement mixes the two servers, and People never meets a
+// transaction.
+{
+  const code = (path: string) =>
+    readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  // Every module in lib/data, today's and any added later, and every string
+  // form a statement can take there -- template, double- or single-quoted.
+  const { readdirSync } = await import("node:fs");
+  const dataFiles = readdirSync(new URL("../lib/data/", import.meta.url))
+    .filter((name) => /\.m?ts$/.test(name))
+    .map((name) => `lib/data/${name}`);
+  const literals = dataFiles.flatMap((path) =>
+    (code(path).match(/`[^`]*`|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g) ?? []).map((text) => ({ path, text })),
+  );
+  const mixing = literals.filter(({ text }) => /Events_/.test(text) && /\$\{people|peopleTable\(\)|People\b/.test(text));
+  add(
+    `m14 source: no SQL text in lib/data (${dataFiles.length} modules) names both People and an Events_ table`,
+    dataFiles.length >= 13 && mixing.length === 0,
+    JSON.stringify(mixing),
+  );
+  // SQL lives in lib/data only (CLAUDE.md "Data and permissions"), so the scan
+  // above sees every statement the application runs.
+  const sourceFiles = (dir: string): string[] =>
+    readdirSync(new URL(`../${dir}/`, import.meta.url), { withFileTypes: true }).flatMap((entry) =>
+      entry.isDirectory()
+        ? sourceFiles(`${dir}/${entry.name}`)
+        : /\.m?tsx?$/.test(entry.name)
+          ? [`${dir}/${entry.name}`]
+          : [],
+    );
+  const sqlOutside = ["app", "components", "lib"]
+    .flatMap(sourceFiles)
+    .filter((path) => !path.startsWith("lib/data/"))
+    .filter((path) => /\b(?:SELECT|INSERT|UPDATE|DELETE)\b[\s\S]{0,200}?\b(?:FROM|INTO|SET)\s+(?:\[?dbo\]?\.|\$\{)/.test(code(path)));
+  add("m14 source: no SQL statement outside lib/data", sqlOutside.length === 0, sqlOutside.join());
+  const transactional = dataFiles.filter((path) => /inTransaction|sql\.Transaction|\bTransaction\(/.test(code(path)) && path !== "lib/data/client.ts");
+  const reachesPeople = transactional.filter((path) => /readPeople|peopleTable|from "\.\/people"|from "\.\/users"/.test(code(path)));
+  add(
+    "m14 source: no module that opens an Events transaction can reach People",
+    transactional.length >= 3 && reachesPeople.length === 0,
+    JSON.stringify({ transactional, reachesPeople }),
+  );
+  const users = dataFiles.filter((path) => /readPeople[<(]/.test(code(path)) && path !== "lib/data/client.ts");
+  const client = code("lib/data/client.ts");
+  add(
+    "m14 source: readPeople is the only way to People -- used by people.ts and users.ts only; the People pool is not exported",
+    users.join() === "lib/data/people.ts,lib/data/users.ts" &&
+      /export async function readPeople<Row>\(statement: string, bind: \(request: Request\) => void\): Promise<Row\[\]>/.test(client) &&
+      !/export (async )?function (getPeoplePool|connectedPool)/.test(client) &&
+      !/Transaction/.test(client.slice(client.indexOf("export async function readPeople"), client.indexOf("export async function inTransaction"))),
+  );
+  add(
+    "m14 source: the Events-only CLIs never read the People connection",
+    ["lib/data/migrate.mts", "lib/data/seed.mts"].every((path) => !/EVENTS_PEOPLE|PEOPLE_CONNECTION|peopleTable/.test(code(path))),
+  );
+}
+
+// The real connection layer, with a fake driver pool.
+{
+  const sqlModule = (await import("mssql")).default as unknown as { ConnectionPool: unknown };
+  const realPool = sqlModule.ConnectionPool;
+  const created: FakePool[] = [];
+  const connect = { mode: "ok" as "ok" | "fail" };
+  class FakePool {
+    readonly connectionString: string;
+    readonly handlers: Record<string, (error: unknown) => void> = {};
+    closed = 0;
+    constructor(connectionString: string) {
+      if (connectionString.includes("MALFORMED")) throw new Error(`could not parse ${connectionString}`);
+      this.connectionString = connectionString;
+      created.push(this);
+    }
+    connect() {
+      const mode = connect.mode;
+      return new Promise<FakePool>((resolve, reject) =>
+        setTimeout(() => (mode === "ok" ? resolve(this) : reject(new Error("connect failed"))), 1),
+      );
+    }
+    on(event: string, handler: (error: unknown) => void) {
+      this.handlers[event] = handler;
+      return this;
+    }
+    close() {
+      this.closed += 1;
+      return Promise.resolve();
+    }
+    request() {
+      const request = { input: () => request, query: async () => ({ recordset: [{ ok: 1 }] }) };
+      return request;
+    }
+  }
+  sqlModule.ConnectionPool = FakePool;
+
+  const EVENTS_CS = "Server=tcp:events-synth.example.net,1433;Database=EvSynthDb;User Id=ev_synth;Password=EventsSynthPw-1111;Encrypt=true";
+  const PEOPLE_CS = "Server=people-synth.example.org;Database=PeSynthDb;User Id=pe_synth;Password=PeopleSynthPw-2222;Encrypt=true";
+  const saved = { events: process.env.EVENTS_DB_CONNECTION_STRING, people: process.env.EVENTS_PEOPLE_DB_CONNECTION_STRING };
+  const caches = globalThis as typeof globalThis & { __eventsBoardPool?: unknown; __eventsBoardPeoplePool?: unknown };
+  const resetCaches = () => {
+    delete caches.__eventsBoardPool;
+    delete caches.__eventsBoardPeoplePool;
+  };
+  resetCaches();
+  process.env.EVENTS_DB_CONNECTION_STRING = EVENTS_CS;
+  process.env.EVENTS_PEOPLE_DB_CONNECTION_STRING = PEOPLE_CS;
+  // A fresh evaluation, so the redactor it installs at load is built from
+  // these two synthetic strings.
+  const freshClient = "../lib/data/client.ts?m14";
+  const client = (await import(freshClient)) as typeof import("../lib/data/client.ts");
+  const { log, setLogRedactor } = await import("../lib/log.ts");
+
+  const { lines: maskedLines } = await captureLog(async () =>
+    log.error("db.pool_error", {
+      component: "db",
+      err: new Error(`login failed: PeopleSynthPw-2222 at people-synth.example.org; EventsSynthPw-1111 at events-synth.example.net:1433`),
+    }),
+  );
+  const masked = maskedLines.join("");
+  add(
+    "m14 client: the log masks both connection strings' passwords and hosts, installed when the module loads",
+    masked !== "" && !/PeopleSynthPw|EventsSynthPw|people-synth\.example\.org|events-synth\.example\.net/.test(masked),
+    masked,
+  );
+
+  const [a, b] = [client.getPool(), client.getPool()];
+  const [p1, p2] = await Promise.all([client.readPeople("SELECT 1", () => undefined), client.readPeople("SELECT 1", () => undefined)]);
+  await Promise.all([a, b]);
+  add(
+    "m14 client: concurrent first calls share one attempt per pool; the two pools are separate, each with its own string",
+    a === b && created.length === 2 && created.filter((pool) => pool.connectionString === EVENTS_CS).length === 1 &&
+      created.filter((pool) => pool.connectionString === PEOPLE_CS).length === 1 && p1.length === 1 && p2.length === 1,
+    JSON.stringify(created.map((pool) => pool.connectionString.slice(0, 12))),
+  );
+  const eventsPool = await client.getPool();
+  const peoplePool = created.find((pool) => pool.connectionString === PEOPLE_CS)!;
+  await client.readPeople("SELECT 1", () => undefined);
+  add("m14 client: later calls reuse each pool", created.length === 2 && (await client.getPool()) === eventsPool);
+
+  const { lines: errorLines } = await captureLog(async () => peoplePool.handlers.error?.(new Error("socket reset by people-synth.example.org")));
+  await client.readPeople("SELECT 1", () => undefined);
+  const errorLine = JSON.parse(errorLines.find((line) => line.includes("db.pool_error")) ?? "{}") as Record<string, unknown>;
+  add(
+    "m14 client: a People pool error closes and replaces only the People pool, logged with reason people and masked",
+    peoplePool.closed === 1 && created.length === 3 && created[2].connectionString === PEOPLE_CS &&
+      (await client.getPool()) === eventsPool && (eventsPool as unknown as FakePool).closed === 0 &&
+      errorLine.reason === "people" && errorLine.component === "db" && !errorLines.join("").includes("people-synth.example.org"),
+    errorLines.join(""),
+  );
+
+  const livePeople = created[2];
+  const failingEvents = eventsPool as unknown as FakePool;
+  const { lines: eventsErrorLines } = await captureLog(async () => failingEvents.handlers.error?.(new Error("socket reset")));
+  const replacedEvents = await client.getPool();
+  await client.readPeople("SELECT 1", () => undefined);
+  const eventsErrorLine = JSON.parse(eventsErrorLines.find((line) => line.includes("db.pool_error")) ?? "{}") as Record<string, unknown>;
+  add(
+    "m14 client: an Events pool error closes and replaces only the Events pool, and the People pool is kept",
+    failingEvents.closed === 1 && replacedEvents !== eventsPool && created.length === 4 &&
+      created[3].connectionString === EVENTS_CS && livePeople.closed === 0 && eventsErrorLine.reason === "events",
+    eventsErrorLines.join(""),
+  );
+
+  resetCaches();
+  connect.mode = "fail";
+  const failedPeople = await settle(() => client.readPeople("SELECT 1", () => undefined));
+  const cachedAfterFailure = caches.__eventsBoardPeoplePool;
+  connect.mode = "ok";
+  const recovered = await settle(() => client.readPeople("SELECT 1", () => undefined));
+  add(
+    "m14 client: a People connection that fails is not cached, and the next call connects again",
+    failedPeople.error instanceof Error && cachedAfterFailure === undefined && recovered.value?.length === 1 && caches.__eventsBoardPool === undefined,
+  );
+
+  resetCaches();
+  const before = created.length;
+  delete process.env.EVENTS_PEOPLE_DB_CONNECTION_STRING;
+  const missing = await settle(() => client.readPeople("SELECT 1", () => undefined));
+  const eventsStillWork = await settle(() => client.getPool());
+  add(
+    "m14 client: no People string -> PeopleConfigError, no pool built, no fallback to the Events string, Events unaffected (M14-D2)",
+    missing.error instanceof PeopleConfigError && missing.error.problem === "people_connection_missing" &&
+      created.length === before + 1 && created[created.length - 1].connectionString === EVENTS_CS &&
+      eventsStillWork.value !== undefined && caches.__eventsBoardPeoplePool === undefined,
+  );
+  process.env.EVENTS_PEOPLE_DB_CONNECTION_STRING = "   ";
+  const blank = await settle(() => client.readPeople("SELECT 1", () => undefined));
+  add("m14 client: a blank People string is missing too", blank.error instanceof PeopleConfigError);
+
+  resetCaches();
+  process.env.EVENTS_PEOPLE_DB_CONNECTION_STRING = PEOPLE_CS;
+  delete process.env.EVENTS_DB_CONNECTION_STRING;
+  const noEvents = await settle(async () => client.getPool());
+  const peopleWithoutEvents = await settle(() => client.readPeople("SELECT 1", () => undefined));
+  add(
+    "m14 client: no Events string fails Events only; People still works",
+    noEvents.error instanceof Error && /EVENTS_DB_CONNECTION_STRING is not set/.test(String(noEvents.error)) &&
+      !String(noEvents.error).includes("PeopleSynthPw") && peopleWithoutEvents.value?.length === 1,
+  );
+
+  resetCaches();
+  process.env.EVENTS_DB_CONNECTION_STRING = EVENTS_CS;
+  process.env.EVENTS_PEOPLE_DB_CONNECTION_STRING = "MALFORMED;Password=PeopleSynthPw-2222";
+  const malformed = await settle(() => client.readPeople("SELECT 1", () => undefined));
+  add(
+    "m14 client: a People string the driver cannot parse throws to the caller and leaves nothing cached",
+    malformed.error instanceof Error && caches.__eventsBoardPeoplePool === undefined,
+  );
+
+  resetCaches();
+  process.env.EVENTS_PEOPLE_DB_CONNECTION_STRING = PEOPLE_CS;
+  const opened = await client.getPool();
+  const beforeClose = created.length;
+  await client.closePool();
+  add(
+    "m14 client: closePool closes what is open and builds nothing to close it",
+    (opened as unknown as FakePool).closed === 1 && created.length === beforeClose &&
+      caches.__eventsBoardPool === undefined && caches.__eventsBoardPeoplePool === undefined,
+  );
+
+  sqlModule.ConnectionPool = realPool;
+  resetCaches();
+  setLogRedactor((text) => text);
+  if (saved.events === undefined) delete process.env.EVENTS_DB_CONNECTION_STRING;
+  else process.env.EVENTS_DB_CONNECTION_STRING = saved.events;
+  if (saved.people === undefined) delete process.env.EVENTS_PEOPLE_DB_CONNECTION_STRING;
+  else process.env.EVENTS_PEOPLE_DB_CONNECTION_STRING = saved.people;
 }
 
 /* ------------------------------------------------------------------ report */

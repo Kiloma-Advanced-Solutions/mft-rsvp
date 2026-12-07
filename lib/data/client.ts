@@ -1,10 +1,10 @@
 /**
- * The SQL Server connection pool. SERVER ONLY.
+ * The SQL Server connection pools. SERVER ONLY.
  *
  * `import "server-only"` on the line below is the database boundary. It is the
  * deepest point in the chain, so it protects everything above it transitively:
- * this is the only module that reads the connection string or owns the pool's
- * lifecycle, every module that reaches the database comes through it, and a
+ * this is the only module that reads the connection strings or owns the pools'
+ * lifecycle, every module that reaches a database comes through it, and a
  * Client Component that reached `lib/db.ts` would trip this import on the way
  * down. That is why the marker lives here and nowhere else.
  *
@@ -12,19 +12,42 @@
  * constants a parameter needs -- `sql.UniqueIdentifier` and the rest. That is
  * not a breach of the boundary: a type constant names a column type, carries no
  * connection and opens nothing. What belongs here alone is the configuration
- * and the pool.
+ * and the pools.
  *
  *   Server Component / Route Handler -> lib/db.ts -> lib/data/* -> mssql -> SQL Server
  *
- * Configuration is one environment variable holding a complete connection
- * string, so the server, database, credentials and encryption are described by
- * the environment rather than assembled in code. Nothing security-related is
- * set or overridden here: no `encrypt`, no `trustServerCertificate`, no TDS
- * version. If a deployment needs different settings, it says so in its own
- * connection string.
+ * TWO POOLS (M14-D1). The Events tables and the organization's People
+ * directory are on two different SQL Server instances in the organization, so
+ * each has its own connection string and its own pool:
  *
- * Nothing in this file logs the connection string, and the "not configured"
- * error names the variable without quoting its value.
+ *   EVENTS_DB_CONNECTION_STRING          `getPool()` -- every Events read and
+ *                                        write, and `inTransaction`. Unchanged.
+ *   EVENTS_PEOPLE_DB_CONNECTION_STRING   `readPeople()` -- one SELECT at a time
+ *                                        against People, read-only, never in a
+ *                                        transaction. The pool itself is not
+ *                                        exported.
+ *
+ * Both are required wherever they are used, with no fallback from one to the
+ * other (M14-D2): DEV sets the two to the same value. No SQL statement names
+ * both People and an `Events_*` table -- the two servers cannot join -- so the
+ * reads that need both run one statement on each and combine them by a key the
+ * database matched (`./people.ts`, `./users.ts`).
+ *
+ * The pools are independent: separate caches, separate configuration, created
+ * lazily on first use, and a failure of one -- a bad string, an unreachable
+ * server, an `error` event -- never touches the other. The database
+ * administration CLIs (`migrate.mts`, `seed.mts`) read only the Events string,
+ * and only `db:check` reads both.
+ *
+ * Configuration is one complete connection string per pool, so the server,
+ * database, credentials, encryption and the driver's pool and timeout options
+ * are described by the environment rather than assembled in code. Nothing
+ * security-related is set or overridden here: no `encrypt`, no
+ * `trustServerCertificate`, no TDS version. If a deployment needs different
+ * settings, it says so in its own connection string.
+ *
+ * Nothing in this file logs a connection string, and the "not configured"
+ * errors name the variable without quoting its value.
  *
  * The database administration CLIs -- `migrate.mts`, `seed.mts` -- do not come
  * through here. They cannot: `server-only` is a specifier that only Next's
@@ -36,14 +59,16 @@
 import "server-only";
 
 import sql from "mssql";
-import type { ConnectionPool, Transaction } from "mssql";
+import type { ConnectionPool, Request, Transaction } from "mssql";
 
 import { log, setLogRedactor } from "../log";
 import { outsideRequestContext } from "../requestContext";
+import { PEOPLE_CONNECTION_STRING_VAR, PeopleConfigError } from "./peopleTable.mts";
 import { createRedactor } from "./redact.mts";
 
 /**
- * Anything that can hand out a request: the pool, or a transaction on it.
+ * Anything that can hand out an Events request: the Events pool, or a
+ * transaction on it.
  *
  * A function that takes one of these can be called from inside a transaction or
  * outside it, which is what lets a read be reused by a locked write path
@@ -58,14 +83,14 @@ import { createRedactor } from "./redact.mts";
 export type Runner = ConnectionPool | Transaction;
 
 /**
- * The single source of connection configuration.
+ * The Events connection's variable.
  *
  * Exported so the message that complains about it and the documentation in
  * `.env.example` cannot drift from the name actually read.
  */
 export const CONNECTION_STRING_VAR = "EVENTS_DB_CONNECTION_STRING";
 
-function readConnectionString(): string {
+function readEventsConnectionString(): string {
   const value = process.env[CONNECTION_STRING_VAR];
   if (value === undefined || value.trim() === "") {
     // Names the variable, never its value.
@@ -78,23 +103,46 @@ function readConnectionString(): string {
 }
 
 /**
- * The application log masks the connection string's credentials and host in
- * every line, the way the database CLIs mask their own output -- a driver error
- * can quote the text it was given, and the log is where such errors end up.
- *
- * Installed here, when this module loads, because this is the one module that
- * reads the connection string: the secret and the code that hides it stay in
- * the same place, and nothing else has to read the variable to protect it. A
- * missing value installs nothing; `getPool()` reports that on first use.
+ * The People connection string, or a `PeopleConfigError` -- never the Events
+ * string in its place (M14-D2). Sign-in reports the error as misconfiguration.
  */
-const connectionStringForRedaction = process.env[CONNECTION_STRING_VAR];
-if (connectionStringForRedaction !== undefined && connectionStringForRedaction.trim() !== "") {
-  setLogRedactor(createRedactor(connectionStringForRedaction));
+function readPeopleConnectionString(): string {
+  const value = process.env[PEOPLE_CONNECTION_STRING_VAR];
+  if (value === undefined || value.trim() === "") {
+    throw new PeopleConfigError("people_connection_missing");
+  }
+  return value;
 }
 
 /**
+ * The application log masks both connection strings' credentials and hosts in
+ * every line, the way the database CLIs mask their own output -- a driver
+ * error can quote the text it was given, and the log is where such errors end
+ * up.
+ *
+ * Installed here, when this module loads and before either pool can exist,
+ * because this is the one module that reads the connection strings: the
+ * secrets and the code that hides them stay in the same place, and nothing
+ * else has to read the variables to protect them. One redactor for both, so
+ * the longest-first masking holds across the two (`createRedactor`). A
+ * missing value contributes nothing; the pool that needs it reports that on
+ * first use, without opening anything.
+ */
+const connectionStringsForRedaction = [CONNECTION_STRING_VAR, PEOPLE_CONNECTION_STRING_VAR]
+  .map((name) => process.env[name])
+  .filter((value): value is string => value !== undefined && value.trim() !== "");
+if (connectionStringsForRedaction.length > 0) {
+  const [first, ...rest] = connectionStringsForRedaction;
+  setLogRedactor(createRedactor(first, ...rest));
+}
+
+/** Which pool a line or a cache entry is about; the log's `reason`. */
+type PoolName = "events" | "people";
+
+/**
  * `next dev` re-evaluates modules on every edit, so a module-scoped pool would
- * leak a fresh one on every save. Hence `globalThis`, which survives that.
+ * leak a fresh one on every save. Hence `globalThis`, which survives that --
+ * one key per pool, so the two caches never share an entry.
  *
  * The **promise** is cached rather than the pool, so callers that arrive while
  * the first connection is still opening share that attempt instead of racing to
@@ -102,27 +150,39 @@ if (connectionStringForRedaction !== undefined && connectionStringForRedaction.t
  */
 const globalForPool = globalThis as typeof globalThis & {
   __eventsBoardPool?: Promise<ConnectionPool>;
+  __eventsBoardPeoplePool?: Promise<ConnectionPool>;
 };
 
+const CACHE_KEY = {
+  events: "__eventsBoardPool",
+  people: "__eventsBoardPeoplePool",
+} as const satisfies Record<PoolName, keyof typeof globalForPool>;
+
 /**
- * The pool, connected. Safe to call on every request: the first call opens it
- * and every later one gets the same connection.
+ * The pool `name` names, connected. Safe to call on every request: the first
+ * call opens it and every later one gets the same connection. Both pools are
+ * built by this one function, so they behave identically and differ only in
+ * where their connection string comes from.
  */
-export function getPool(): Promise<ConnectionPool> {
-  const existing = globalForPool.__eventsBoardPool;
+function connectedPool(name: PoolName, readConnectionString: () => string): Promise<ConnectionPool> {
+  const key = CACHE_KEY[name];
+  const existing = globalForPool[key];
   if (existing) return existing;
 
+  // Read, and constructed, before anything is cached: a missing or malformed
+  // string throws here, to this caller, and leaves the cache empty -- so the
+  // next caller tries again rather than inheriting the failure.
   const pool = new sql.ConnectionPool(readConnectionString());
   const pending = pool.connect();
-  globalForPool.__eventsBoardPool = pending;
+  globalForPool[key] = pending;
 
   /**
    * Drop this attempt from the cache, but only if it is still the current one --
-   * a later `getPool()` may already have replaced it.
+   * a later call may already have replaced it.
    */
   const forget = () => {
-    if (globalForPool.__eventsBoardPool === pending) {
-      delete globalForPool.__eventsBoardPool;
+    if (globalForPool[key] === pending) {
+      delete globalForPool[key];
     }
   };
 
@@ -145,9 +205,10 @@ export function getPool(): Promise<ConnectionPool> {
   //
   // Logged here because nothing else will see it: no request is waiting on an
   // idle connection. Outside any request context, because the socket that
-  // failed carries the context of whichever request opened it.
+  // failed carries the context of whichever request opened it. The reason
+  // names the pool, so a People outage is told apart from an Events one.
   pool.on("error", (error: unknown) => {
-    outsideRequestContext(() => log.error("db.pool_error", { component: "db", err: error }));
+    outsideRequestContext(() => log.error("db.pool_error", { component: "db", reason: name, err: error }));
     forget();
     void pool.close().catch(() => undefined);
   });
@@ -163,7 +224,38 @@ export function getPool(): Promise<ConnectionPool> {
 }
 
 /**
- * Runs `work` in a transaction, all of it or none.
+ * The Events pool, connected. Every Events read and write, and
+ * `inTransaction`, use it; nothing about People does.
+ */
+export function getPool(): Promise<ConnectionPool> {
+  return connectedPool("events", readEventsConnectionString);
+}
+
+/**
+ * Runs one read-only statement against People and returns its rows.
+ *
+ * The only way into the People pool, and deliberately narrow: one request,
+ * bound by `bind`, on a pooled connection -- never a transaction, so no People
+ * read can sit inside an Events transaction or hold anything open between
+ * statements. The statement is a SELECT built by `./people.ts` or `./users.ts`
+ * from the validated table name; `check:tsql` refuses a write to anything not
+ * named `Events_*`, and the login is SELECT-only (M14-D5).
+ *
+ * A missing People connection string is a `PeopleConfigError`; an unreachable
+ * server or a failing statement is the driver's error. Either way it throws --
+ * a People read that could not run is never an empty answer.
+ */
+export async function readPeople<Row>(statement: string, bind: (request: Request) => void): Promise<Row[]> {
+  const pool = await connectedPool("people", readPeopleConnectionString);
+  const request = pool.request();
+  bind(request);
+  const result = await request.query<Row>(statement);
+  return result.recordset;
+}
+
+/**
+ * Runs `work` in a transaction on the Events pool, all of it or none. There is
+ * no People transaction: People is only ever read, one statement at a time.
  *
  * Lives here rather than beside any one table because more than one module now
  * needs it: events are written across three tables, and a seat claim has to
@@ -205,20 +297,26 @@ export async function inTransaction<T>(
 }
 
 /**
- * Close the pool, if one is open.
+ * Close both pools, whichever are open.
  *
  * For scripts and one-shot processes that need the event loop to drain. The
- * application never calls this: its pool is meant to live as long as the server,
- * and closing it would only add reconnection cost to the next request.
+ * application never calls this: its pools are meant to live as long as the
+ * server, and closing them would only add reconnection cost to the next
+ * request. A pool that was never asked for is not opened in order to be
+ * closed: only cached attempts are looked at.
  */
 export async function closePool(): Promise<void> {
-  const existing = globalForPool.__eventsBoardPool;
-  if (!existing) return;
+  await Promise.all(
+    (Object.values(CACHE_KEY) as Array<(typeof CACHE_KEY)[PoolName]>).map(async (key) => {
+      const existing = globalForPool[key];
+      if (!existing) return;
 
-  delete globalForPool.__eventsBoardPool;
+      delete globalForPool[key];
 
-  // A pool that never connected has nothing to close, and its rejection has
-  // already been reported to whoever called `getPool()`.
-  const pool = await existing.catch(() => null);
-  await pool?.close();
+      // A pool that never connected has nothing to close, and its rejection has
+      // already been reported to whoever asked for it.
+      const pool = await existing.catch(() => null);
+      await pool?.close();
+    }),
+  );
 }

@@ -1,32 +1,43 @@
 /**
- * Where the organization's People directory is (M13-D2): one setting,
- * validated here and nowhere else, turned into the only text about People that
- * ever reaches SQL.
+ * Where the organization's People directory is (M13-D2, superseded in part by
+ * M14-D1): two settings, validated here and nowhere else.
  *
- *   EVENTS_PEOPLE_TABLE   `dbo.People` (DEV, the default when unset) or a
- *                         three-part `Database.dbo.People` (production, where
- *                         People lives in another database on the same
- *                         instance).
+ *   EVENTS_PEOPLE_DB_CONNECTION_STRING
+ *                         The connection to People's own SQL Server -- in the
+ *                         organization another instance than the Events
+ *                         database, through a SELECT-only login (M14-D1, D5).
+ *                         Required wherever People is read; there is no
+ *                         fallback to the Events connection (M14-D2). DEV sets
+ *                         it to the same value as `EVENTS_DB_CONNECTION_STRING`.
+ *   EVENTS_PEOPLE_TABLE   The table on that connection: `dbo.People` (the
+ *                         default when unset), or a three-part
+ *                         `Database.dbo.People` naming a database on the same
+ *                         People instance. Never a four-part name: no linked
+ *                         server is used.
  *
- * Every part must be a plain identifier -- a letter or underscore, then
- * letters, digits and underscores, at most 128 characters -- and is wrapped in
- * square brackets. Nothing else is accepted: no brackets, quotes, dots inside a
- * part, spaces, or a four-part name through a linked server. So the trusted
- * value can be placed in a statement as text, and every value a request
- * carries stays a parameter.
+ * Every part of the table name must be a plain identifier -- a letter or
+ * underscore, then letters, digits and underscores, at most 128 characters --
+ * and is wrapped in square brackets. Nothing else is accepted: no brackets,
+ * quotes, dots inside a part, spaces, or a four-part name through a linked
+ * server. So the trusted value can be placed in a statement as text, and every
+ * value a request carries stays a parameter.
  *
  * READ-ONLY BY CONTRACT. People belongs to the organization. The application
- * only ever SELECTs from the name this returns; `check:tsql` refuses any
- * INSERT, UPDATE, DELETE or DDL in `lib/data/` against a table not named
- * `Events_*`, which People is not.
+ * only ever SELECTs from the name this returns, and only through the People
+ * connection (`readPeople` in `./client.ts`); `check:tsql` refuses any INSERT,
+ * UPDATE, DELETE or DDL in `lib/data/` against a table not named `Events_*`,
+ * which People is not.
  *
- * Shared, like `./redact.mts`, by the application (`./people.ts`) and the
- * bare-Node `db:check` probe, so it imports nothing.
+ * Shared, like `./redact.mts`, by the application (`./client.ts`,
+ * `./people.ts`) and the bare-Node `db:check` probe, so it imports nothing.
  */
+
+/** The People connection string's variable (M14-D2). */
+export const PEOPLE_CONNECTION_STRING_VAR = "EVENTS_PEOPLE_DB_CONNECTION_STRING";
 
 export const PEOPLE_TABLE_VAR = "EVENTS_PEOPLE_TABLE";
 
-/** Used when the setting is absent: the DEV database's own table. */
+/** Used when the setting is absent: the table in the People connection's database. */
 export const DEFAULT_PEOPLE_TABLE = "dbo.People";
 
 const PART = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -43,6 +54,31 @@ export function parsePeopleTable(raw: string | undefined): PeopleTable {
     return { ok: false, problem: "people_table_invalid" };
   }
   return { ok: true, quoted: parts.map((part) => `[${part}]`).join(".") };
+}
+
+/** What is wrong with the People configuration; also the log's `reason`. */
+export type PeopleConfigProblem = "people_table_invalid" | "people_connection_missing";
+
+/**
+ * The People configuration is unusable: the table name is not a valid two- or
+ * three-part name, or the People connection string is not set. Sign-in
+ * reports it as misconfiguration (`/server-error`, `auth.misconfigured` with
+ * `problem` as the reason); any other read lets it fail the request like any
+ * database fault. Never a fallback, and never an empty answer: a People read
+ * that cannot run is not "nobody found".
+ */
+export class PeopleConfigError extends Error {
+  readonly problem: PeopleConfigProblem;
+
+  constructor(problem: PeopleConfigProblem) {
+    super(
+      problem === "people_connection_missing"
+        ? `${PEOPLE_CONNECTION_STRING_VAR} is not set. Set it in .env.local to the People connection string for this environment.`
+        : `${PEOPLE_TABLE_VAR} is not a valid two- or three-part table name.`,
+    );
+    this.name = "PeopleConfigError";
+    this.problem = problem;
+  }
 }
 
 /** `HAS_PERMS_BY_NAME` on the People name, one result per permission: 1, 0 or NULL. */

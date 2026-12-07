@@ -35,8 +35,15 @@ only because the fixtures supply them. A framework error page rendering is not t
 Data lives in SQL Server and survives a dev-server restart. It is a **shared
 organizational database**, not a disposable local one.
 
-- **Configuration** is one server-only variable for the database, set in the
-  untracked local env file; sharing and email have their own, below.
+- **Configuration** is two server-only variables for the database, set in
+  the untracked local env file: `EVENTS_DB_CONNECTION_STRING` and
+  `EVENTS_PEOPLE_DB_CONNECTION_STRING` (M14). **On DEV both hold the same
+  value** — People and the Events tables share one Azure SQL database — and
+  both must be set: there is no fallback, and without the People one sign-in
+  and every page showing an employee fail. The migration, seed and reset
+  CLIs read only the Events one. A worktree uses the main checkout's
+  `.env.local` through a symlink (git ignores it), so both variables are set
+  once, there. Sharing and email have their own variables, below.
   [.env.example](../.env.example) is authoritative for which variables exist
   and what they mean.
 - **Setup, migrate, seed, reset and the read-only status checks** — the workflow

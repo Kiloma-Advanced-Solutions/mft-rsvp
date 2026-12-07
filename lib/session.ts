@@ -157,5 +157,5 @@ export const signIn = createSignIn({
   writeAttempts: async (count) => {
     (await cookies()).set(SIGN_IN_ATTEMPTS_COOKIE, String(count), signInAttemptsCookieOptions());
   },
-  isDirectoryMisconfigured: (error) => error instanceof PeopleConfigError,
+  directoryMisconfiguration: (error) => (error instanceof PeopleConfigError ? error.problem : null),
 });

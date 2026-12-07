@@ -3,8 +3,8 @@
  * which is `server-only`.
  *
  * THE READS (M13 S4). Every user the application shows or reasons about is
- * read here, in one statement shape: the `Events_Users` row, the People row
- * its username names, and its `Events_UserRoles` row. `toResolvedUser()` in
+ * read here, by one read: the `Events_Users` row, the People row its
+ * username names, and its `Events_UserRoles` row. `toResolvedUser()` in
  * `./rows.ts` turns each into a `User` -- People for an employee's name,
  * email and active state, the role table for their role, the stored columns
  * for a development fixture -- so every page, list and route sees the same
@@ -25,15 +25,24 @@
  * Nothing reads every user any more: S4's whole-directory read for the
  * pickers was replaced by the People search in S5 (`./people.ts`).
  *
- * Per mapping row the People table is reached twice through its username
- * index: the first row by `PersonID`, and how many there are, so a username
- * more than one People row carries is seen and shown as nobody rather than as
- * whichever row came first (M13-D4, S4 C3). The joins compare in this
- * database's default collation, as sign-in's do (`./people.ts`). On DEV,
- * where People's `UserName` is `nvarchar` in that same collation, both are
- * index seeks on `IX_People_UserName` (plan checked 2026-11-25). A People
- * column in another collation, or `varchar`, would turn them into scans --
- * a deployment check, not something this code can see.
+ * TWO SERVERS (M14-D1). People is on another SQL Server instance than the
+ * Events tables, so the read is two statements per batch: the Events rows --
+ * `Events_Users` and its `Events_UserRoles` row, one server, one join -- and
+ * then, only when the batch holds an organizational username, the People rows
+ * for those usernames, matched by the database through the keyed derived
+ * table of `./people.ts` (`keyedNames`) and ordered by key and `PersonID`.
+ * `withPeople` combines them: how many People rows carry the username, so one
+ * more than one row carries is shown as nobody rather than as whichever came
+ * first (M13-D4, S4 C3), and the first by `PersonID` for the name, address and
+ * active state. A batch of fixtures only -- every development persona --
+ * reads no People at all, and needs no People configuration.
+ *
+ * COLLATION. The People statement compares `People.UserName` with the bound
+ * usernames in People's own column collation, so `IX_People_UserName` (or
+ * whatever index the organization has) can seek; the joins this replaces
+ * compared in the Events database's default collation. Runbook B3 and
+ * `db:check` require the two to be the same (M14-D4) -- `Hebrew_CI_AS` on both
+ * in the organization -- so the answer is the same.
  *
  * THE WRITE (M13 S3, M13-D1): an employee's first organizational sign-in
  * creates their mapping row -- an id the Events tables can point at, and the
@@ -45,38 +54,115 @@
 
 import sql from "mssql";
 
-import { getPool } from "./client";
+import { getPool, readPeople } from "./client";
 import { isDuplicateKey } from "./errors";
-import { peopleTable, prefixPattern } from "./people";
+import { bindNames, keyedNames, peopleTable, prefixPattern } from "./people";
 import { isUuid, toResolvedUser, type UserReadRow } from "./rows";
 import type { ResolvedUser } from "../types";
 
 /** The most ids one statement binds; well under SQL Server's 2,100 parameters. */
 export const ID_BATCH = 500;
 
+/** An `Events_Users` row and its role row: the Events half of a user read. */
+export type EventsUserRow = Pick<UserReadRow, "Id" | "UserName" | "Name" | "Email" | "Title" | "Role" | "DirectoryRole">;
+
+/** A People row for one of the usernames sent, by its position `K`. */
+export type PeopleUserRow = {
+  K: number;
+  FirstName: string | null;
+  LastName: string | null;
+  Email: string | null;
+  IsActive: boolean | null;
+};
+
 /**
- * The one user read, with `where` appended. The People name is the validated,
- * bracket-quoted setting (`./peopleTable.mts`); everything else in `where` is
- * a parameter.
+ * The Events half of the user read, with `where` appended: the mapping row and
+ * its role row, both Events tables on the one Events server. Everything in
+ * `where` is a parameter.
  */
-export function userReadStatement(people: string, where: string): string {
+export function userReadStatement(where: string): string {
   return `
 SELECT u.Id, u.UserName, u.Name, u.Email, u.Title, u.Role,
-       m.PeopleMatches,
-       p.FirstName, p.LastName, p.Email AS PeopleEmail, p.IsActive,
        r.Role AS DirectoryRole
 FROM   dbo.Events_Users AS u
-OUTER  APPLY (SELECT TOP 1 x.FirstName, x.LastName, x.Email, x.IsActive
-              FROM   ${people} AS x
-              WHERE  x.UserName = u.UserName COLLATE DATABASE_DEFAULT
-              ORDER  BY x.PersonID ASC) AS p
-OUTER  APPLY (SELECT COUNT(*) AS PeopleMatches
-              FROM   ${people} AS y
-              WHERE  y.UserName = u.UserName COLLATE DATABASE_DEFAULT) AS m
 LEFT   JOIN dbo.Events_UserRoles AS r
        ON r.UserName = u.UserName
 ${where};
 `;
+}
+
+/**
+ * The People half: every People row carrying one of `count` usernames, with
+ * the `K` of the username it matched, ordered by `K` and then `PersonID` --
+ * so the first row per key is the one the board shows. People only. The
+ * People name is the validated, bracket-quoted setting (`./peopleTable.mts`);
+ * the usernames are parameters.
+ */
+export function peopleForUsersStatement(people: string, count: number): string {
+  return `
+SELECT v.K, x.FirstName, x.LastName, x.Email, x.IsActive
+FROM   ${keyedNames(count)}
+JOIN   ${people} AS x
+       ON x.UserName = v.UserName
+ORDER  BY v.K ASC, x.PersonID ASC;
+`;
+}
+
+/**
+ * Combines the two halves into the rows `toResolvedUser` reads. `names` is
+ * what was sent, in order -- position `K` -- and `people` what came back. Per
+ * Events row: how many People rows matched its username (0 for a fixture, or
+ * a username People does not have), and the first of them, which is the
+ * lowest `PersonID` because the statement orders by it. Pure, so every case
+ * is checked without a database.
+ */
+export function withPeople(
+  rows: readonly EventsUserRow[],
+  names: readonly string[],
+  people: readonly PeopleUserRow[],
+): UserReadRow[] {
+  const byKey = new Map<number, { first: PeopleUserRow; count: number }>();
+  for (const row of people) {
+    const seen = byKey.get(row.K);
+    if (seen) seen.count += 1;
+    else byKey.set(row.K, { first: row, count: 1 });
+  }
+  const keyOf = new Map(names.map((name, index) => [name, index]));
+
+  return rows.map((row) => {
+    const key = row.UserName === null ? undefined : keyOf.get(row.UserName);
+    const match = key === undefined ? undefined : byKey.get(key);
+    return {
+      ...row,
+      PeopleMatches: match?.count ?? 0,
+      FirstName: match?.first.FirstName ?? null,
+      LastName: match?.first.LastName ?? null,
+      PeopleEmail: match?.first.Email ?? null,
+      IsActive: match?.first.IsActive ?? null,
+    };
+  });
+}
+
+/**
+ * The organizational usernames among `rows`, each once, in first-seen order --
+ * the names a People statement is sent. Exact strings: each is the username
+ * as `Events_Users` stores it, and the database does the matching.
+ */
+export function usernamesOf(rows: readonly EventsUserRow[]): string[] {
+  return [...new Set(rows.flatMap((row) => (row.UserName === null ? [] : [row.UserName])))];
+}
+
+/**
+ * The People half for one batch's Events rows, combined. No People statement,
+ * and no People configuration read, when the batch has no username.
+ */
+async function withDirectory(rows: readonly EventsUserRow[]): Promise<UserReadRow[]> {
+  const names = usernamesOf(rows);
+  if (names.length === 0) return withPeople(rows, [], []);
+  const people = await readPeople<PeopleUserRow>(peopleForUsersStatement(peopleTable(), names.length), (request) =>
+    bindNames(request, names),
+  );
+  return withPeople(rows, names, people);
 }
 
 /**
@@ -123,14 +209,13 @@ async function readUsers(ids: Iterable<string>): Promise<ResolvedUser[]> {
   const batches = idBatches(ids);
   if (batches.length === 0) return [];
 
-  const people = peopleTable();
   const pool = await getPool();
   const users: ResolvedUser[] = [];
   for (const batch of batches) {
     const request = pool.request();
     batch.forEach((id, index) => request.input(`id${index}`, sql.UniqueIdentifier, id));
-    const result = await request.query<UserReadRow>(userReadStatement(people, idFilter(batch)));
-    users.push(...result.recordset.map(toResolvedUser));
+    const result = await request.query<EventsUserRow>(userReadStatement(idFilter(batch)));
+    users.push(...(await withDirectory(result.recordset)).map(toResolvedUser));
   }
   return users;
 }
@@ -155,13 +240,13 @@ export async function searchLocalUsers(q: string): Promise<ResolvedUser[]> {
   const result = await pool
     .request()
     .input("pattern", sql.NVarChar(160), prefixPattern(q))
-    .query<UserReadRow>(
+    .query<EventsUserRow>(
       userReadStatement(
-        peopleTable(),
         "WHERE  u.UserName IS NULL\n  AND  (LTRIM(u.Name) LIKE @pattern OR u.Name LIKE N'% ' + @pattern)\nORDER  BY u.Name ASC, u.Id ASC",
       ),
     );
-  return result.recordset.map((row) => withoutEmail(toResolvedUser(row)));
+  // Fixtures only, by the filter: no username, so no People read.
+  return withPeople(result.recordset, [], []).map((row) => withoutEmail(toResolvedUser(row)));
 }
 
 const INSERT_MAPPING = `

@@ -3079,7 +3079,7 @@ Facts the decisions rest on, verified on DEV unless marked:
 | Id | Decision | Why | Status |
 |---|---|---|---|
 | M13-D1 | **`Events_Users` stays, as a minimal mapping** (the plan's "alternative B"): the UUID key and every foreign key are kept; a nullable `UserName` with a unique index over non-null values is added; the display columns become nullable, keeping their values for the fixtures and staying empty for employees; a row is created on demand, at an employee's first sign-in or first invitation. Nothing from People is copied, so nothing is synchronized. | Replacing the UUID with a People key ("C") needs destructive changes to keys and foreign keys, orphans the fixtures and the audit history, or requires writing to People. A full local copy ("A") duplicates personal data and needs a sync that can go stale. | Approved, not implemented (S1, S3, S4) |
-| M13-D2 | **People is reached through one configured name.** `dbo.People` on DEV; in production a configurable two- or three-part name. The setting is server-only, every part is validated against a strict identifier pattern and bracket-quoted, it is read in one module under `lib/data/`, and only that trusted value is ever placed in SQL text; every value stays a parameter. One connection, no synonym or view (both are refused by `check:tsql`). | Lets the same queries run in both environments by changing one setting, without a second connection and without any object in the organization's database. | Approved, not implemented (S3) |
+| M13-D2 | **People is reached through one configured name.** `dbo.People` on DEV; in production a configurable two- or three-part name. The setting is server-only, every part is validated against a strict identifier pattern and bracket-quoted, it is read in one module under `lib/data/`, and only that trusted value is ever placed in SQL text; every value stays a parameter. One connection, no synonym or view (both are refused by `check:tsql`). | Lets the same queries run in both environments by changing one setting, without a second connection and without any object in the organization's database. | Approved, not implemented (S3). *One connection* superseded on 2026-12-07 by M14-D2 (two instances); the rest stands |
 | M13-D3 | **`Events_UserRoles`**: `UserName` primary key, a text `Role` limited by a `CHECK` to `member`, `organizer` or `admin`, optional `UpdatedAt` and `UpdatedBy`. No row means `member`; a `member` row means the same. The external permissions application uses `INSERT` and `UPDATE`; `DELETE` is optional. No `IsActive` column, no foreign key, and not touched by `db:reset` or the seed. | A role can be granted before someone first opens the board, People stays the only authority on activity, and the organization's application needs no numeric role ids. | Approved, not implemented (S1, S3) |
 | M13-D4 | **Eligibility is `IsActive = 1` with a non-null `UserName`, nothing more.** No filter on `IsLegacyCopy` or `PersonType`. Sign-in refuses a username that matches more than one People row. | No authoritative definition exists for the other fields; the schema does not enforce one row per username. | Approved, not implemented (S3, S5) |
 | M13-D5 | **The organization's session pattern, hardened.** A cookie holding a JWT signed with HS256 by `jose` (a new, pinned dependency). The signing and verifying code lives in a `server-only` module and is never `"use server"`. Changes from the reference: claim types are validated, the secret must be at least 32 bytes, one setting drives both the token and the cookie lifetime, an `aud` claim, a secret and cookie name of the Events Board's own, and `log` instead of `console`. Fixed one-hour sessions. Claims: `uid` (`Events_Users.Id`), `sub` (the username), `name`, `role`, `iat`, `exp`, `aud`. | A `"use server"` export is a callable endpoint, so in the reference anyone could have a token signed for any user. Fewer claims mean less to go stale and less personal data in a token that is readable over HTTP. The claims let `getCurrentUser()` answer without a database query; staleness of role and activity up to an hour was accepted. | Approved, not implemented (S2) |
@@ -4255,3 +4255,61 @@ measured 3.77, 2.22, 5.25 and 3.22. typecheck, lint, build, `check:tsql`,
 organization's People name columns (V9). The owner accepted both corrections
 and this verification on 2026-12-01; they are committed with this entry and
 pushed to PR #57. M13 is not complete.
+
+## 2026-12-07 — M14: People and Events on two SQL Server instances
+
+Context: the organization confirmed that People and the board's tables are on
+**different SQL Server instances** — People on SQL Server 2008 R2 (database
+and `People.UserName` collation `Hebrew_CI_AS`, `UserName nvarchar(50)`,
+SELECT-only access), the Events tables in `EventsBoard` on SQL Server 2022
+(16.0.4135.4, `Hebrew_CI_AS`), a first installation with nothing applied; the
+permissions-management application can reach `EventsBoard`. M13 assumed one
+instance: sign-in, the search and the user read joined People to
+`Events_Users` and `Events_UserRoles` in one statement, which cannot work
+across instances. The owner approved D1–D9 after a planning-only
+investigation. Implemented on `yardenah/separate-database-connections`.
+
+| Id | Decision | Why |
+|---|---|---|
+| M14-D1 | **Two independent pools and split statements.** No linked server, replication, distributed transaction or copy of People. Each People statement names only People; each Events statement only Events tables; the application combines the rows. Usernames travel as a keyed `VALUES` row constructor, at most 500 per statement | Nothing to provision or administer in the organization; People stays the organization's |
+| M14-D2 | **`EVENTS_DB_CONNECTION_STRING` and `EVENTS_PEOPLE_DB_CONNECTION_STRING`, both required, no fallback**, in the one `.env.local`; `EVENTS_PEOPLE_TABLE` kept, resolved in the People connection's database. A missing People string is `people_connection_missing`. The Events-only CLIs (migrate, seed, reset) never read the People string. **Supersedes the one-connection part of M13-D2** (People reached through the Events connection, by a three-part name); M13-D2's People name, its validation and its quoting stand | A fallback would silently point People reads at the Events server in the organization |
+| M14-D3 | **Fail-closed.** An unreachable People or Events server is an error, distinct from "no match"; no degraded mode, no substitute data, no session change | An outage must never read as "not eligible" or "nobody matches" |
+| M14-D4 | **Matching collation stays a requirement**; `db:check`'s cross-target comparison of `People.UserName` and the Events database default is a FAIL on mismatch; it also checks that the Events username columns inherit the database collation. Matching stays in SQL, never JavaScript | Both steps must agree which spellings are one username |
+| M14-D5 | **People is SELECT-only through its own login**; the Events login needs no People access and stays one login for runtime and migrations (M13-D-S7-8 unchanged). Nothing in the board writes People | Least privilege on the organization's directory |
+| M14-D6 | **The runbook covers a fresh installation (0001–0005) and keeps the upgrade path.** `REFERENCES` on `Events_Users` and `Events_Events` is listed for 0001's foreign keys, documented by Microsoft; whether the creating login is spared it is not established and is for the DBA. No historical migration changed | The first organizational installation has nothing applied |
+| M14-D7 | **No new infrastructure.** DEV runs both pools against the one DEV database with equal strings, which is documented as **not** a two-server verification | Approved scope |
+| M14-D8 | **Pool defaults kept**; limits and timeouts only through connection-string keys the driver reads (`Connect Timeout` s, `Request Timeout` ms, `Max Pool Size`, `Min Pool Size`); no new variable, no PM2 change | Verified by parsing with `mssql` 12.7.1 |
+| M14-D9 | Memory Bank updated; M13's PR status corrected from Git: PR #57 merged as `2f4cdcf`, PR #58 as `13ee365` | s_status.md still said "not merged" |
+
+Verification (2026-12-07). Kept apart by what it proves:
+
+- **Executed on DEV** (Azure SQL, both strings equal — two pools on one
+  database, collation `SQL_Latin1_General_CP1_CI_AS`): a read-only probe ran
+  the pre-M14 joined statements and the new split reads side by side on the
+  same data — 51 sign-in reads (17 mapped usernames, each as stored, upper-
+  and lower-cased), 50 more for 25 inactive and 25 unmapped People rows,
+  seven searches (up to the 501-row window, split 500 + 1), and the user read
+  of 28 ids (upper-cased and unknown ones included): all identical, with
+  the keyed batch associating mixed-case, repeated, null and unknown names
+  correctly. Query counts: sign-in 1 statement for an unknown user and 2
+  otherwise, search 1 + ⌈rows/500⌉, the user read 2 per batch and 1 for
+  fixtures only. In the application on `next dev`: organizer, member and admin
+  boards and detail; registration and withdrawal (one row, withdrawn
+  again); invitation by username and by user id, each revoked again, an
+  upper-cased repeat answered "already invited"; sharing by username and by
+  user id up to `email_not_configured` (no mail configured, nothing sent).
+  On a local production build with simulated IIS identities: sign-in, and
+  fail-closed sign-in with People unreachable, People unset and **Events
+  unreachable** — `/server-error`, no session, nothing written, no secret
+  in the log, People still answering in the same process.
+- **Automated only** (`check:auth`, fakes): role resolution with a role row
+  (DEV has none) and ambiguous People rows (DEV has no duplicate usernames,
+  so the lowest-`PersonID` choice is not executed against data); the pool
+  lifecycle against a fake driver pool.
+- **Static only**: the SQL Server 2008 R2 floor (`check:tsql`), capacity
+  under contention (`seats.ts`, unchanged and Events-only).
+- **Not done**: two real servers, TLS to 2008 R2, the organization's
+  `Hebrew_CI_AS` executed, the real logins' permissions, a first migration
+  run on SQL Server 2022, IIS (V7, V8, V9, V33).
+
+Uncommitted, awaiting the owner's review.

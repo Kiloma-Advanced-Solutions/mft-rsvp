@@ -31,6 +31,26 @@ installed outside the network, on a compatible Windows computer, and carried
 in with the project ([A6](#a6-offline-package-connected-windows-computer));
 inside, the board is built and run without reaching the internet (D1, D2).
 
+**Two SQL Server instances, two connections (M14).** The organization's People
+directory and the board's own tables are on **different SQL Server
+instances**, not two databases on one (confirmed by the Owner, 2026-12-07):
+
+| | People | Events |
+| --- | --- | --- |
+| Server | SQL Server 2008 R2 | SQL Server 2022 (16.0.4135.4) |
+| Database | People's own (the organization's) | `EventsBoard` |
+| Collation | database and `People.UserName`: `Hebrew_CI_AS` | database default: `Hebrew_CI_AS` |
+| `People.UserName` | `nvarchar(50)` | — |
+| Board's access | **SELECT only**, through its own login (`EVENTS_PEOPLE_DB_CONNECTION_STRING`) | read and write, and every migration (`EVENTS_DB_CONNECTION_STRING`) |
+| State | the organization's; never created, migrated, seeded, reset or written by the board | **first installation**: no migration applied yet |
+
+The versions and collations were checked by hand in the organization; nothing
+in this repository has connected there. The board keeps one connection pool
+per instance and never joins the two in SQL; how it combines them is in
+[memory/a_system.md](../memory/a_system.md) "Two SQL Server instances". The
+database names are not written anywhere in the board: each comes from its
+connection string.
+
 ## Contents
 
 - [The four stages and who decides](#the-four-stages-and-who-decides)
@@ -38,7 +58,7 @@ inside, the board is built and run without reaching the internet (D1, D2).
 - [The environment file](#the-environment-file)
 - [A. Local preparation](#a-local-preparation)
 - [B. Organizational database pre-flight](#b-organizational-database-pre-flight)
-- [C. Migration 0005](#c-migration-0005)
+- [C. Migrations](#c-migrations)
 - [D. Application deployment](#d-application-deployment)
 - [E. Post-deployment verification](#e-post-deployment-verification)
 - [Go-live gate](#go-live-gate)
@@ -85,9 +105,9 @@ a ticket or a chat.
 | ORG-6 | The IIS site and application serving `/MFT_Events`, where it forwards, and whether access can be limited to named testers before go-live | Ops | D3, E |
 | ORG-7 | The exact identity IIS forwards: `DOMAIN\username` or a bare username, and the domain (→ `EVENTS_IIS_DOMAIN`) | Ops | A3, E2 |
 | ORG-8 | The origin employees open (→ `EVENTS_APP_BASE_URL`); [TASKS.md](../TASKS.md) M13 names the address, to be confirmed | Ops / Owner | A3 |
-| ORG-9 | The SQL Server instance and version, the Events database, and the connection string of the one SQL login the board uses for everything — the application and the database scripts, migrations included (→ `EVENTS_DB_CONNECTION_STRING`). No value may contain `$` | DBA | A3, B |
-| ORG-10 | People's three-part name (→ `EVENTS_PEOPLE_TABLE`) | DBA | A3, B |
-| ORG-11 | Which of the permissions in B2 that login already holds, which it is missing, and who grants them | DBA | B2, C |
+| ORG-9 | **Events:** the SQL Server 2022 instance holding `EventsBoard` (known), and the connection string of the one SQL login the board uses there for the application and every database script, migrations included (→ `EVENTS_DB_CONNECTION_STRING`). No value may contain `$` | DBA | A3, B |
+| ORG-10 | **People:** the SQL Server 2008 R2 instance and People's database (known), the connection string of a separate **SELECT-only** login there (→ `EVENTS_PEOPLE_DB_CONNECTION_STRING`), and the table's name if it is not `dbo.People` in that database (→ `EVENTS_PEOPLE_TABLE`). No value may contain `$`. That the deployment host can reach the instance (network, firewall, port) | DBA, Ops | A3, B |
+| ORG-11 | Which of the permissions in B2 each of the two logins already holds, which are missing, and who grants them | DBA | B2, C |
 | ORG-12 | The backup to take before C, and the restore procedure | DBA | B4, F |
 | ORG-13 | The mail service settings (optional for go-live) | Mail service owner | A3, E6 |
 | ORG-14 | What IIS (and any proxy) logs: URLs and query strings, request bodies, the `Authorization` header, and retention | Ops | E5 |
@@ -114,8 +134,8 @@ It is the only file that every tool reads (verified on 2026-11-30 against Next
 | Tool | Reads `.env.local` | Reads `.env.production.local` | Reads `.env.production` |
 | --- | --- | --- | --- |
 | `next build`, `next start` | yes | yes, **and it wins** over `.env.local` | yes, below `.env.local` |
-| `npm run db:check` | yes | no | no |
-| `npm run db:migrate` (and `-- --status`, `-- --dry-run`) | yes | no | no |
+| `npm run db:check` (reads both connection strings) | yes | no | no |
+| `npm run db:migrate` (and `-- --status`, `-- --dry-run`; the Events string only) | yes | no | no |
 | `npm run db:seed`, `npm run db:reset` | yes | no | no |
 | The reset guard's check that the opt-in is not parked in a file | inspects `.env.local` only | — | — |
 
@@ -196,10 +216,13 @@ scripts take the process environment first, then `.env.local`. So:
 1. In the application directory, copy the template:
    `cp .env.deployment.example .env.local` (or the host's equivalent).
 2. Fill in every empty REQUIRED value from the information sheet (ORG-7 to
-   ORG-10): `EVENTS_DB_CONNECTION_STRING`, `EVENTS_SESSION_SECRET` (generated
-   fresh as [.env.example](../.env.example) describes, never reused from DEV),
-   `EVENTS_PEOPLE_TABLE`, `EVENTS_APP_BASE_URL`, and `EVENTS_IIS_DOMAIN` if IIS
-   sends a domain. Leave `NODE_ENV`, `NEXT_TELEMETRY_DISABLED` and
+   ORG-10): `EVENTS_DB_CONNECTION_STRING`, `EVENTS_PEOPLE_DB_CONNECTION_STRING`
+   (the two are different strings, for different logins on different
+   servers — never the same value in the organization), `EVENTS_SESSION_SECRET`
+   (generated fresh as [.env.example](../.env.example) describes, never reused
+   from DEV), `EVENTS_APP_BASE_URL`, `EVENTS_PEOPLE_TABLE` only if People is
+   not `dbo.People` in the People connection's database, and
+   `EVENTS_IIS_DOMAIN` if IIS sends a domain. Leave `NODE_ENV`, `NEXT_TELEMETRY_DISABLED` and
    `NEXT_PUBLIC_EVENTS_BASE_PATH` as pre-filled. Leave the mail values empty
    unless ORG-13 is ready.
 3. Restrict the file so only the account that builds and runs the board, and
@@ -222,7 +245,7 @@ scripts take the process environment first, then `.env.local`. So:
 
    | Output | Exit code | Meaning |
    | --- | --- | --- |
-   | `OK: <n> setting lines, none contains $` | 0 | Passed. A copy of the template gives 14; a much smaller number means a file that is empty or incomplete |
+   | `OK: <n> setting lines, none contains $` | 0 | Passed. A copy of the template gives 15; a much smaller number means a file that is empty or incomplete |
    | `FAIL: <k> of <n> setting lines contain $ (values not shown)` | 1 | At least one value has a `$` — quoted, single-quoted or escaped as `\$`, all refused |
    | `ERROR: .env.local is missing, not a file, or unreadable` | 2 | Nothing was checked; this is not a pass |
 
@@ -237,15 +260,23 @@ scripts take the process environment first, then `.env.local`. So:
 
 ### Database commands with this file
 
-There is **one SQL login and one connection string**,
-`EVENTS_DB_CONNECTION_STRING` in `.env.local`, used by the application and
-by every database script, migration 0005 included (decision M13-D-S7-8). No
-second connection string, second environment file or override on the command
-line is needed or wanted. From the application directory, the npm scripts read
-`.env.local` by themselves (`package.json` runs each with
+There are **two connection strings, both in the one `.env.local`** (M14):
+
+| Variable | Login | Read by |
+| --- | --- | --- |
+| `EVENTS_DB_CONNECTION_STRING` | the board's one Events login (M13-D-S7-8): application and migrations | the application, `db:check`, `db:migrate` (every form), `db:seed`, `db:reset` |
+| `EVENTS_PEOPLE_DB_CONNECTION_STRING` | a separate SELECT-only login on People's instance | the application and `db:check` only |
+
+No second environment file and no override on the command line is needed or
+wanted. The migration runner, the seed and the reset never read the People
+string, so they can neither reach nor change People, and a migration runs
+whether or not the People string is set. From the application directory, the
+npm scripts read `.env.local` by themselves (`package.json` runs each with
 `node --env-file-if-exists=.env.local`):
 
-- `npm run db:check` — read-only; reports the target and People (B1–B3).
+- `npm run db:check` — read-only; reports the Events target, the People
+  target and the comparison of the two, under three headings (B1–B3). It runs
+  before the Events tables exist.
 - `npm run db:migrate -- --status` — read-only; lists applied and pending
   migrations. **Write the `--`**: without it npm swallows the flag and the
   command *applies* migrations.
@@ -256,8 +287,27 @@ line is needed or wanted. From the application directory, the npm scripts read
   demonstration fixtures and empty the tables.
 
 The runner accepts at most one argument (`--status` or `--dry-run`); anything
-else prints its usage and exits without connecting. What the one login must be
+else prints its usage and exits without connecting. What each login must be
 allowed to do for all of this is B2.
+
+### Pool and timeout options
+
+Each connection string may carry the driver's pool and timeout options; the
+board sets none in code and has no separate variable for them. The installed
+driver (`mssql` 12.7.1) reads exactly these keys, checked by parsing a
+connection string with it (2026-12-07):
+
+| Key | Unit | Default when absent |
+| --- | --- | --- |
+| `Connect Timeout` | seconds | 15 seconds |
+| `Request Timeout` | **milliseconds** | 15,000 ms |
+| `Max Pool Size` | connections | 10 |
+| `Min Pool Size` | connections | 0 |
+
+Each PM2 process owns its own two pools, so with the defaults one process
+holds at most 10 connections to each server, and *N* processes at most
+10 × *N* to each. Leave them unset unless the DBA asks for limits (ORG-11).
+The audit write's own short deadline is set per request and is not affected.
 
 ## A. Local preparation
 
@@ -310,7 +360,9 @@ allowed to do for all of this is B2.
   **"no established rollback candidate"**.
 - **Today:** none is established. For the first M13 deployment there is no
   earlier M13 build in the organization, and every M13 build before S6 lacks
-  the base path. The recovery is roll-forward (F2).
+  the base path. The recovery is roll-forward (F2). On the fresh installation
+  there is no earlier board at all: "rolling back" means stopping the PM2
+  processes (F1) while the cause is fixed.
 
 ### A5. Pre-PR DEV integration checks (separately approved)
 
@@ -373,80 +425,117 @@ send; it is never evidence that sharing by email works.
 ## B. Organizational database pre-flight
 
 Every check here is read-only, but each **connects to the production
-database**, which needs the Owner's approval. A grant or revocation in B2 is a
-change, approved separately.
+databases** — the Events database and People — which needs the Owner's
+approval. A grant or revocation in B2 is a change, approved separately.
 
 ### B1. Identify the target
 
-- **Purpose:** be sure which server and database the configuration points at
-  before anything else runs against it.
+- **Purpose:** be sure which servers and databases the two connection strings
+  point at before anything else runs against them.
 - **Prerequisites:** `.env.local` populated on the host (or a machine the DBA
   approves), ORG-9, ORG-10.
 - **Who:** DBA, or Ops with the DBA. **Approval:** Owner (production
   connection).
-- **Procedure:** `npm run db:check`. It prints the server product and version,
-  edition, database, current user, collation, isolation flavour and the
-  People checks, and never prints the connection string. It is strictly
-  read-only.
-- **Expected:** the server is the SQL Server 2008 R2 instance named in ORG-9
-  and the database is the Events database, not People's; and **`db:check`
-  exits 0 with no `FAIL` line.** Lines marked `ok`, `info` and `skip` do not
+- **Procedure:** `npm run db:check`. It opens one connection per string and
+  prints three sections: **Events** (server product and version, database,
+  collation, user, isolation flavour, permissions, round trips, the username
+  columns' collation), **People** (the same about its server, then the People
+  checks) and **Cross-target** (whether the two reach the same server, and
+  the username collation comparison). It never prints a connection string or
+  a credential, and it is strictly read-only on both. On a fresh
+  installation it runs before any Events table exists: "Events username
+  collation" is then a `skip`.
+- **Expected:** under **Events**, SQL Server 2022 (16.0.4135.4) and the
+  database `EventsBoard`; under **People**, SQL Server 2008 R2 (product
+  version 10.50) and People's database; under **Cross-target**, "different
+  servers"; and **`db:check` exits 0 with no `FAIL` line.** Lines marked `ok`, `info` and `skip` do not
   stop it by themselves, but an `info` can still be a blocker named in this
   runbook (B3's collation).
 - **Failure:** **any `FAIL` line or a non-zero exit stops the deployment
-  here**, whatever the line is — the connection, the transport encryption,
-  the collation's case sensitivity, a round-trip check, the People columns or
-  `IsActive`'s type. It is not passed by re-running until it goes away; the
+  here**, whatever the line is — either connection, the transport encryption,
+  the collation's case sensitivity, a round-trip check, the People columns,
+  `IsActive`'s or `UserName`'s type, the People connection not set, or the
+  username collations differing. It is not passed by re-running until it goes away; the
   DBA (with Dev, for a check that is not about the server) resolves the cause
   first. A connection error (login, TLS, TDS negotiation, firewall) is the
-  DBA's. Note that `db:check` against Azure SQL DEV says nothing about TLS,
-  certificates or TDS on 2008 R2.
+  DBA's; the People connection to a SQL Server 2008 R2 is the likelier to need
+  attention ([sql-server-2008r2-compatibility.md](sql-server-2008r2-compatibility.md)
+  "Deployment preflight"). Never weaken encryption or certificate checks to
+  make it pass. Note that `db:check` against Azure SQL DEV says nothing about
+  TLS, certificates or TDS on 2008 R2 or 2022.
 
 ### B2. Permissions
 
-The board uses **one SQL login** — the one in `EVENTS_DB_CONNECTION_STRING` —
-for the running application and for the database scripts, migration 0005
-included (M13-D-S7-8). It exists already in the organization; **do not assume
-it already holds everything below.** Which of these it has, and who grants
-what is missing, is ORG-11, and checking it is V8 in the matrix.
+The board uses **two SQL logins**, one per server (M14-D5). **Do not assume
+either already holds everything below.** Which each has, and who grants what
+is missing, is ORG-11, and checking it is V8 in the matrix.
 
-| Used by | The one login needs | Derived from |
+**The Events login** — the one in `EVENTS_DB_CONNECTION_STRING` — serves the
+running application and every database script, every migration included
+(M13-D-S7-8, unchanged). It needs **no access to People** any more.
+
+| Used by | The Events login needs | Derived from |
 | --- | --- | --- |
-| The application | `SELECT` on People, and nothing else there. On the Events tables: `SELECT` on `Events_Events`, `Events_Registrations`, `Events_EventCoHosts`, `Events_EventInvites`, `Events_Users` and `Events_UserRoles`; `INSERT` and `UPDATE` on `Events_Events` and `Events_Registrations`; `DELETE` on `Events_Registrations`; `INSERT` and `DELETE` on `Events_EventCoHosts` and `Events_EventInvites`; `INSERT` on `Events_Users` and `Events_AuditLog` | The statements in `lib/data/`, on 2026-11-30 |
-| The migration runner (`npm run db:migrate`, every form that connects) | `SELECT` and `INSERT` on `dbo.Events_SchemaMigrations`. Only if that table does not exist yet: `CREATE TABLE` in the Events database and `ALTER` on schema `dbo` (the runner creates it before the first migration) | [lib/data/migrate.mts](../lib/data/migrate.mts) |
-| Migration 0005 itself (step C1 only) | `ALTER` on `dbo.Events_Users` (drop and re-add two CHECK constraints, `ALTER COLUMN` six columns, add `UserName`, two CHECK constraints and the filtered index; it also reads that table's column metadata); `CREATE TABLE` in the Events database and `ALTER` on schema `dbo`, to create `dbo.Events_UserRoles` | [migrations/0005_add_user_name_and_user_roles.sql](../migrations/0005_add_user_name_and_user_roles.sql) |
+| The application | On the Events tables: `SELECT` on `Events_Events`, `Events_Registrations`, `Events_EventCoHosts`, `Events_EventInvites`, `Events_Users` and `Events_UserRoles`; `INSERT` and `UPDATE` on `Events_Events` and `Events_Registrations`; `DELETE` on `Events_Registrations`; `INSERT` and `DELETE` on `Events_EventCoHosts` and `Events_EventInvites`; `INSERT` on `Events_Users` and `Events_AuditLog` | The statements in `lib/data/`, on 2026-12-07 |
+| The migration runner (`npm run db:migrate`, every form that connects) | `SELECT` and `INSERT` on `dbo.Events_SchemaMigrations`. While that table does not exist yet — always, on a fresh installation: `CREATE TABLE` in the Events database and `ALTER` on schema `dbo` (the runner creates it before the first migration) | [lib/data/migrate.mts](../lib/data/migrate.mts) |
+| Migrations 0001–0004 (fresh installation only, C-fresh) | `CREATE TABLE` in the database and `ALTER` on schema `dbo` — six tables, their CHECK constraints and the audit table's four indexes (an index needs `ALTER` on its table, which `ALTER` on the schema covers), and 0002 and 0003 alter two of them. **And `REFERENCES` on `dbo.Events_Users` and `dbo.Events_Events`** (or `REFERENCES` on schema `dbo`): 0001 declares nine foreign keys to those two tables | [migrations/](../migrations/) |
+| Migration 0005 | `ALTER` on `dbo.Events_Users` (drop and re-add two CHECK constraints, `ALTER COLUMN` six columns, add `UserName`, two CHECK constraints and the filtered index; it also reads that table's column metadata); `CREATE TABLE` in the database and `ALTER` on schema `dbo`, to create `dbo.Events_UserRoles` | [migrations/0005_add_user_name_and_user_roles.sql](../migrations/0005_add_user_name_and_user_roles.sql) |
 
-The login **must not** have: any `INSERT`, `UPDATE` or `DELETE` on People —
+**What is documented and what is not about `REFERENCES`.** Microsoft's
+permissions reference states that `REFERENCES` on a table is needed to create
+a `FOREIGN KEY` constraint to it, and its permission hierarchy shows that
+`ALTER` on a schema implies `ALTER` — not `REFERENCES` — on the objects in it
+([Permissions (Database Engine)](https://learn.microsoft.com/en-us/sql/relational-databases/security/permissions-database-engine),
+read 2026-12-07). What is **not** established here is whether the login is
+spared it because it created the referenced tables a moment earlier: a table
+created in schema `dbo` belongs to the schema's owner unless something says
+otherwise, not to the login that ran `CREATE TABLE`, so this runbook does not
+count on it. Never tested — DEV's login is `db_owner`. So the DBA either grants
+`REFERENCES` as listed, or confirms on the target, before C, that the login
+will not need it; a missing permission fails 0001, which then rolls back (C3).
+
+**The People login** — the one in `EVENTS_PEOPLE_DB_CONNECTION_STRING` — is
+used by the running application and by `db:check`, nothing else.
+
+| Used by | The People login needs |
+| --- | --- |
+| The application and `db:check` | `SELECT` on the People table, as an object-level grant (`db:check` asks `HAS_PERMS_BY_NAME` about the table; a grant on columns only is reported as "could not be determined"). Nothing else on that server, and no access to the Events database |
+
+Neither login **may** have: any `INSERT`, `UPDATE` or `DELETE` on People —
 People stays SELECT-only; `UPDATE` or `DELETE` on `Events_AuditLog`
-(append-only); `sysadmin`, `db_owner` or `db_ddladmin`. Do not grant those
-roles to make a step pass: they carry far more than the list above —
-`db_owner` can change or delete audit rows, and write People wherever People
-is in the same database (as on DEV); `db_ddladmin` can alter or drop any
-table in the database.
+(append-only); `sysadmin`, `db_owner` or `db_ddladmin` on either database. Do
+not grant those roles to make a step pass: they carry far more than the lists
+above — `db_owner` can change or delete audit rows, and write People wherever
+the People login holds it; `db_ddladmin` can alter or drop any table in the
+database.
 
 A separate login, the permissions-management application's, needs `INSERT`
 and `UPDATE` on `Events_UserRoles` (`DELETE` optional, M13-D3) and nothing
-else in the Events database. It is that application's, not the board's.
+else in the Events database. It is that application's, not the board's; the
+organization has confirmed that application can reach `EventsBoard`.
 
-**The trade-off of one login, accepted by the Owner (M13-D-S7-8).** One login
-and one connection string match the organization's existing setup and keep
-deployment simple. The cost: the permissions migration 0005 needs — `ALTER` on
-`Events_Users`, `CREATE TABLE`, `ALTER` on schema `dbo` — belong to the same
-login the application runs as, so if they stay granted, the running board
-holds schema-change rights it never uses, and a flaw in it, or a leaked
-connection string, could alter or create tables in the Events database. The
-application itself issues no schema-changing statement, but that is a
-property of its code, not a database permission. The DBA and Owner may choose to grant the
-migration permissions just for the C1 window and revoke them afterwards; that
+**The trade-off of one Events login, accepted by the Owner (M13-D-S7-8).** One
+login and one connection string for the Events database match the
+organization's existing setup and keep deployment simple. The cost: the
+permissions the migrations need — `CREATE TABLE`, `ALTER` on schema `dbo`,
+`REFERENCES`, `ALTER` on `Events_Users` — belong to the same login the
+application runs as, so if they stay granted, the running board holds
+schema-change rights it never uses, and a flaw in it, or a leaked connection
+string, could alter or create tables in the Events database. The application
+itself issues no schema-changing statement, but that is a property of its
+code, not a database permission. The DBA and Owner may choose to grant the
+migration permissions just for the C window and revoke them afterwards; that
 is their call, not a requirement of this runbook. Separate runtime and
 migration logins remain a possible later security improvement (V29), not a
-deployment requirement.
+deployment requirement. The People login is separate because People is on
+another server, and it reaches nothing of the board's.
 
 - **Who:** DBA. **Approval:** Owner, for any grant or revocation.
 - **Evidence:** the DBA's record of the login's effective permissions against
   the table above, and these `npm run db:check` lines, read for this
   configuration:
-  - **"People permissions"** must read **"SELECT only"**: SELECT explicitly
+  - **"People permissions"** (under **People**, so asked of the People login
+    in People's own database) must read **"SELECT only"**: SELECT explicitly
     granted and INSERT, UPDATE and DELETE explicitly not. The two other
     results stop the deployment too:
     - **"this login can also INSERT, …"** — confirmed write permission. The
@@ -457,11 +546,12 @@ deployment requirement.
       a permission, or did not confirm SELECT on a table it has just read
       (Azure SQL answers 0, not NULL, for a name it cannot resolve). Unknown
       is never treated as SELECT-only: the DBA establishes the effective
-      permissions on People in its own database before B2 can pass. How
-      SQL Server 2008 R2 answers for a People table in another database is
-      not verified yet (V8).
-  - **"CREATE TABLE permission"** must be **OK**: the one login has to create
-    `Events_UserRoles` in C1. A FAIL means the migration will fail; stop at B2.
+      permissions on People in its own database before B2 can pass. Since
+      M14 the question is asked in People's own database, over its own
+      connection; how SQL Server 2008 R2 answers is still not observed (V8).
+  - **"CREATE TABLE permission"** (under **Events**) must be **OK**: the
+    Events login has to create the runner's history table and the board's
+    tables (C). A FAIL means the migration will fail; stop at B2.
     OK is necessary, not sufficient: the line checks `CREATE TABLE` (or
     membership of `db_owner` or `db_ddladmin`), not `ALTER` on schema `dbo` or
     on `Events_Users`, which the DBA confirms from the grants. If the line shows
@@ -472,43 +562,48 @@ deployment requirement.
     production's permissions.
 
   The functional checks in E4 exercise the application's part of the list.
-- **Failure:** missing People `SELECT` fails *every page*, not only sign-in,
-  with a generic 500; a missing Events grant fails the action that needs it; a
+- **Failure:** missing People `SELECT` on the People login fails sign-in and
+  every page that shows an employee, with a generic 500; a missing Events grant fails the action that needs it; a
   missing migration permission fails C1, which then rolls back (C3).
 
-### B3. People, collation and existing data
+### B3. People, collation and the migration state
 
-- **Purpose:** the facts the sign-in and every user read depend on.
+- **Purpose:** the facts the sign-in and every user read depend on, and which
+  migration path C takes.
 - **Who:** DBA. **Approval:** Owner.
-- **Procedure:** the People section of `npm run db:check`, and
-  `npm run db:migrate -- --status`.
+- **Procedure:** the **People** and **Cross-target** sections of
+  `npm run db:check`, and `npm run db:migrate -- --status`.
 - **Expected:**
-  - "People readable" OK, with the three-part name and the six columns the
-    board reads (`UserName`, `FirstName`, `LastName`, `Email`, `IsActive`,
-    `PersonID`), and "People.IsActive type" OK (`bit`: the driver hands any
+  - "People readable" OK, with the table name and the six columns the board
+    reads (`UserName`, `FirstName`, `LastName`, `Email`, `IsActive`,
+    `PersonID`); "People.IsActive type" OK (`bit`: the driver hands any
     integer type over as a number, and the board would take everyone as
-    inactive);
-  - **"People.UserName collation" equal to the Events database collation.**
-    `db:check` reports a difference only as information, but a mismatch is a
-    **blocker**. The joins do not fail: every comparison of a People username
-    with one stored by the board names the Events database's collation
-    (`COLLATE DATABASE_DEFAULT`) and is made in it. With two collations,
-    though, the board compares usernames by two sets of rules: finding the
-    person signing in (`People.UserName = @userName`) follows People's, while
-    matching them to their role and their `Events_Users` row follows the
-    Events database's — so case or accent sensitivity can differ between the
-    two steps. And SQL Server cannot seek an index on `People.UserName` for a
-    comparison in another collation, so reading users — every page does — may
-    scan People instead. Whether the collation is case-insensitive also decides
-    whether usernames differing only in case match;
+    inactive); "People.UserName type" OK (`nvarchar(50)`, as the board binds
+    it; already verified by hand in the organization);
+  - **"username collation" OK under Cross-target**: `People.UserName`'s
+    collation equal to the Events database's default collation. Both were
+    verified by hand as `Hebrew_CI_AS`; `db:check` confirms it with each
+    login, and a mismatch is a `FAIL` (M14-D4). Why it matters: no statement
+    joins the two servers. The board finds a person in People in
+    `People.UserName`'s collation, and matches that username to their role
+    and their `Events_Users` row in the Events database's — the collation
+    migration 0005 gives `Events_Users.UserName` and `Events_UserRoles.UserName`
+    ("Events username collation" under Events, once 0005 has run). With two
+    collations the two steps could disagree about whether two spellings are
+    one username. The board does not work around a mismatch, and neither
+    database's collation is changed for it;
   - "People duplicate usernames" and "usernames the sign-in accepts" recorded
     (each such person is refused at sign-in);
-  - `--status`: what is applied. **0005 must be the only pending migration**;
-    if earlier ones are pending too, stop — each needs its own review and
-    approval.
-- **Also record:** whether the five fixture people exist in production (they
-  can be shown where they already appear but can never sign in outside
-  `next dev`), and People's size, for the search's performance.
+  - `--status` decides the path in C — **exactly one of these two**, anything
+    else stops here:
+    - **fresh installation:** nothing applied — the history table
+      `dbo.Events_SchemaMigrations` does not exist yet (`--status` reports
+      it as absent) and 0001–0005 are all pending, and the Events database
+      holds no `Events_*` table. This is the organization's first
+      installation;
+    - **upgrade:** 0001–0004 applied and 0005 the only pending migration.
+- **Also record:** People's size, for the search's performance. (No fixture
+  person exists in a fresh installation: `db:seed` refuses to run there.)
 
 ### B4. Backup
 
@@ -516,18 +611,68 @@ deployment requirement.
 - **Who:** DBA. **Approval:** Owner.
 - **Expected and evidence:** a restorable backup of the Events database taken
   immediately before C1, its identifier recorded, and the restore procedure
-  (ORG-12) known. People is not ours and is not touched.
+  (ORG-12) known. On a fresh installation the database holds nothing of the
+  board's yet, so the DBA may record instead that no backup is needed (or
+  what else the database holds that one protects). People is not ours and is
+  not touched — no step of this runbook writes to it.
 
-## C. Migration 0005
+## C. Migrations
 
-[migrations/0005_add_user_name_and_user_roles.sql](../migrations/0005_add_user_name_and_user_roles.sql)
-is applied by the runner, [lib/data/migrate.mts](../lib/data/migrate.mts),
-whose operating contract is in
-[memory/u_environment.md](../memory/u_environment.md) "Migration operating
-contract". It was applied to Azure SQL DEV on 2026-11-23 and verified there
+The runner, [lib/data/migrate.mts](../lib/data/migrate.mts), applies every
+pending file in `migrations/` once, in order, **one transaction per
+migration**, and records each in `dbo.Events_SchemaMigrations`; its operating
+contract is in [memory/u_environment.md](../memory/u_environment.md)
+"Migration operating contract". It reads only `EVENTS_DB_CONNECTION_STRING`:
+no migration reads, names or changes People. B3 decided which of the two
+paths below applies; take only that one.
+
+### C-fresh. A fresh installation: 0001–0005
+
+The organization's first installation (B3: nothing applied).
+
+| File | What it creates or changes |
+| --- | --- |
+| 0001 | `Events_Users`, `Events_Events`, `Events_Registrations`, `Events_EventCoHosts`, `Events_EventInvites`: keys, CHECK constraints and nine foreign keys |
+| 0002 | Replaces one CHECK constraint on `Events_Registrations` (adds the `removed` status) |
+| 0003 | Adds `DeletedAt` to `Events_Events` |
+| 0004 | `Events_AuditLog` and its four indexes |
+| 0005 | The `UserName` mapping on `Events_Users` and `Events_UserRoles` (below) |
+
+- **Prerequisites:** B1–B4 recorded, B3 showing the fresh path; the Events
+  login holding what B2 lists for the runner and for 0001–0005 —
+  `REFERENCES` included, or the DBA's confirmation that it is not needed.
+- **Who:** DBA, or an operator the DBA and Owner approve. **Approval:**
+  Owner, explicitly, for this run.
+- **Procedure,** from the application directory, with the populated
+  `.env.local`:
+  1. `npm run db:migrate -- --status` — the fresh state of B3;
+  2. `npm run db:migrate -- --dry-run` — lists 0001–0005 and their batches,
+     without connecting;
+  3. `npm run db:migrate` — creates the history table, then applies 0001 to
+     0005 in order, each in its own transaction.
+
+  **Write the `--`** in steps 1 and 2: without it npm swallows the flag and
+  the command *applies* migrations. One operator only; no automatic retry.
+  The application is not running yet, so nothing is blocked.
+- **Expected:** exit 0; the output lists 0001–0005 as applied.
+- **If it stops part-way:** each migration commits on its own, so the ones
+  before the failure stay applied and the failing one rolls back. Read the
+  error (a missing permission is the likeliest, B2), fix the cause with the
+  Owner's approval, run `-- --status`, and run `npm run db:migrate` again: it
+  applies only what is still pending. Nothing is to be dropped by hand.
+- **Never:** `npm run db:seed` or `npm run db:reset` — both refuse here
+  (`NODE_ENV=production`), and both load demonstration fixtures.
+
+### C-upgrade. An existing installation: 0005 only
+
+Where 0001–0004 are already applied (B3: upgrade). Migration
+[0005](../migrations/0005_add_user_name_and_user_roles.sql) was applied to
+Azure SQL DEV on 2026-11-23 and verified there
 ([memory/dec_log.md](../memory/dec_log.md), 2026-11-23); **it has never run on
-SQL Server 2008 R2**. It is additive in intent, but that does not make it free
-of risk.
+a real SQL Server — neither 2008 R2 nor 2022**. It is additive in intent, but
+that does not make it free of risk. The sections below describe it for both
+paths; the locking and existing-data concerns apply to an upgrade, where the
+table holds rows and the board may be running.
 
 ### What it changes
 
@@ -550,23 +695,25 @@ history row.
 The runner applies each pending migration in order, **one transaction per
 migration**: every batch of the file and its row in
 `dbo.Events_SchemaMigrations` commit or roll back together. On DEV, 0005 ran
-as 16 batches. If several migrations are pending, each commits on its own; a
-later failure does not undo an earlier one (B3 requires 0005 to be the only
-one).
+as 16 batches. If several migrations are pending — always, on a fresh
+installation — each commits on its own; a later failure does not undo an
+earlier one (C-fresh, "If it stops part-way").
 
 ### Preconditions
 
 - The file's own check: all six display columns are `nvarchar` with their
   0001 lengths and the database's default collation, or it raises an error
-  and nothing changes. This refusal path has never been exercised against a
-  real target.
+  and nothing changes. On a fresh installation 0001 has just created them
+  that way, in `EventsBoard`'s `Hebrew_CI_AS`. This refusal path has never
+  been exercised against a real target.
 - No other index, statistic created by hand, computed column or other object
   depends on those six columns: `ALTER COLUMN` would fail, and the migration
   roll back. The DBA checks before C1.
 - No object named `IX_Events_Users_UserName`, `CK_Events_Users_UserName`,
   `CK_Events_Users_LocalComplete` or `Events_UserRoles` already exists.
-- SQL Server 2008 R2 accepts every construct (filtered indexes arrived in
-  2008); `check:tsql` enforces the feature floor statically, which is not
+- The Events server is SQL Server 2022, which accepts every construct of the
+  2008 R2 floor the migrations are written to (filtered indexes arrived in
+  2008); `check:tsql` enforces that floor statically, which is not
   execution. A filtered index requires the SET options listed in
   [sql-server-2008r2-compatibility.md](sql-server-2008r2-compatibility.md) for
   every later write to `Events_Users`; the application's driver sessions have
@@ -584,22 +731,24 @@ request timeout of its own, so the driver's default request timeout applies; a
 batch that waits longer fails and the migration rolls back.
 
 **So:** run C1 in the agreed window (ORG-17) with the application stopped or
-not yet started, and with no other session using the Events tables.
+not yet started, and with no other session using the Events tables. On a
+fresh installation the tables are empty and nothing else uses them yet.
 
-### C1. Apply
+### C1. Apply (the upgrade path)
 
 - **Prerequisites:** B1–B4 done and recorded; 0005 the only pending
-  migration; the window agreed and the people concerned told.
+  migration; the window agreed and the people concerned told. (A fresh
+  installation follows C-fresh instead.)
 - **Who:** DBA, or an operator the DBA and Owner approve. **Approval:** Owner,
   explicitly, for this run.
 - **Procedure:** from the application directory, with the populated
-  `.env.local` and the one login (B2):
+  `.env.local` and the Events login (B2):
   1. `npm run db:migrate -- --status` — 0005 the only pending migration;
   2. `npm run db:migrate -- --dry-run` — optional; reports the plan without
      connecting;
   3. `npm run db:migrate` — applies it.
 
-  No other connection string or environment file is used (see
+  Only `EVENTS_DB_CONNECTION_STRING` is used; no other environment file (see
   [Database commands with this file](#database-commands-with-this-file)). One
   operator only: the runner has no lock against a second, concurrent run.
   Do not retry automatically.
@@ -607,14 +756,18 @@ not yet started, and with no other session using the Events tables.
 
 ### C2. Verify the catalog
 
-- **Who:** DBA. **Evidence:** `npm run db:migrate -- --status` shows
-  0001–0005 applied and none pending, 0005 recorded once; and catalog queries
-  show what the DEV record lists ([memory/dec_log.md](../memory/dec_log.md),
+- **Both paths.** **Who:** DBA. **Evidence:** `npm run db:migrate -- --status`
+  shows 0001–0005 applied and none pending, each recorded once;
+  `npm run db:check` now shows "Events username collation" OK (both
+  `UserName` columns in `Hebrew_CI_AS`) and still exits 0; and catalog
+  queries show what the DEV record lists ([memory/dec_log.md](../memory/dec_log.md),
   2026-11-23): `UserName nvarchar(50) NULL`; the six display columns nullable
   with their original types, lengths and collation; the filtered unique index;
   all six CHECK constraints on the two tables enabled and trusted;
   `Events_UserRoles` with its primary key and zero rows; every existing row
-  count and every object outside `Events_*` unchanged.
+  count and every object outside `Events_*` unchanged (on a fresh
+  installation: every `Events_*` table empty but the history table, and
+  every foreign key of 0001 present and trusted).
 
 ### C3. When it fails, and after it succeeds
 
@@ -687,6 +840,10 @@ not yet started, and with no other session using the Events tables.
     `pm2-logrotate` is installed, with its size, retention and compression);
   - whether PM2 adds a timestamp or prefix to each line, which affects reading
     the JSON lines with `jq`.
+- **Database connections:** each process opens its two pools — Events and
+  People — on first use and keeps them for its lifetime; nothing about PM2
+  changes for that. Their sizes are the connection strings' (see
+  [Pool and timeout options](#pool-and-timeout-options)).
 - **Expected and evidence:** each process logs `app.started` once and no
   `config.base_path_mismatch`; from the host,
   `http://<address>:<port>/MFT_Events/unauthorized?reason=identity_unavailable`
@@ -759,6 +916,9 @@ before go-live. Each result is recorded in the verification matrix in
   - a role granted in the permissions-management application takes effect at
     the tester's next session, and its revocation likewise;
   - an employee made inactive in People is refused at their next session;
+  - the board shows hosts and attendees by their People names, and a host
+    sees an invited employee's name in the invite list — the user read across
+    the two servers;
   - a host searches People, invites an employee who has never opened the
     board, and shares an event by username up to the mail step;
   - every action leaves an audit row whose `RequestId` matches the
@@ -798,13 +958,39 @@ The Owner opens the board to employees only when the verification matrix in
 [memory/s_status.md](../memory/s_status.md) shows:
 
 - every **deployment blocker** closed with recorded evidence (A6, B1–B4,
-  C1–C2, D1–D3, E1–E3, E5);
+  C-fresh or C1, C2, D1–D3, E1–E3, E5) — B1–B3 for **both** connections,
+  each to its own server;
 - E4 done, or each open part explicitly accepted by the Owner;
 - the rollback position recorded (A4): a validated candidate, or "none —
   roll forward";
 - `AllowEmails` (M13-D13) settled or explicitly carried forward by the Owner.
 
 Email delivery (E6) is not part of the gate.
+
+### What only the organization can verify (M14)
+
+Everything about the two-instance split was verified on Azure SQL DEV with
+two pools pointed at **the same database** — the same server, login and
+collation (`SQL_Latin1_General_CP1_CI_AS`) on both sides. That proves the
+code keeps the two connections apart, never joins them in SQL, and returns
+what the former joined statements returned on the same data; it is **not**
+a verification with two servers, and SQL Server 2008 R2 compatibility is
+static evidence only (`check:tsql`). These remain open, and are checked in B
+and E:
+
+- TLS and TDS from the deployment host to the **SQL Server 2008 R2** People
+  instance with the board's driver (B1). Encryption is never weakened to pass;
+- that SQL Server 2008 R2 accepts the People statements as executed — the
+  `VALUES` row constructor in the user read and the search's `TOP (n)` and
+  subquery (both inside the 2008 R2 floor, executed only on DEV so far);
+- the two logins' permissions as B2 lists them, `REFERENCES` for 0001's
+  foreign keys included (V8);
+- `People.UserName`'s collation and type, and `EventsBoard`'s default
+  collation, as read by `db:check` with the board's own logins (verified by
+  hand as `Hebrew_CI_AS` and `nvarchar(50)`);
+- a fresh-installation migration run, 0001–0005, on SQL Server 2022 (C-fresh);
+- an IIS sign-in end to end, and the user reads across the two servers (E3,
+  E4).
 
 ## F. Rollback and troubleshooting
 
@@ -850,10 +1036,12 @@ cause; the log never carries the person's identity.
 | The sign-in loops until the browser gives up | — | The browser keeps no cookies at all (the loop guard cannot detect this) | Browser policy |
 | Every page and sign-in go to the server error page | `auth.misconfigured` (`secret_missing`, `secret_too_short`, `secret_low_variety`, `secret_placeholder` or `domain_invalid`) | `EVENTS_SESSION_SECRET` or `EVENTS_IIS_DOMAIN` missing or invalid | Fix it in `.env.local`, restart |
 | Sign-in goes to the server error page | `auth.misconfigured` `people_table_invalid` | `EVENTS_PEOPLE_TABLE` is not a valid two- or three-part name | Fix it in `.env.local`, restart; board pages fail with a 500 too |
+| Sign-in goes to the server error page | `auth.misconfigured` `people_connection_missing` | `EVENTS_PEOPLE_DB_CONNECTION_STRING` is empty — there is no fallback to the Events string | Set it in `.env.local` (ORG-10), restart; board pages that show an employee fail with a 500 too |
+| Sign-in goes to the server error page, or pages fail with a 500, while `db:check`'s Events section passes | at sign-in `auth.sign_in_failed` `unexpected`; possibly `db.pool_error` with `reason` `people` | People's server unreachable (network, firewall, TLS with 2008 R2), its login refused, or its `SELECT` grant missing — sign-in never treats this as "not eligible" | `npm run db:check`, People section (B1–B3) |
 | Sign-in goes to the server error page | `auth.session_self_check_failed` | The token just signed did not verify with the same configuration | Not expected with a valid secret; keep the log line and report it to Dev |
-| Board pages fail with a 500, sign-in may work | `db.pool_error` or none specific | The Events connection, or People unreadable (name or `SELECT` grant) | B1–B3 |
-| `npm run db:migrate` reports a permission error | On the console: `FAILED   0005_…` with the database's message, or `db:migrate aborted` | The one login lacks a migration permission (B2) | C3: it rolled back; the DBA grants what B2 lists, with the Owner's approval, then C1 again |
-| `db:check` or the migration works, but the application cannot connect or connects differently | `db.pool_error` | A `$` in `EVENTS_DB_CONNECTION_STRING`, read differently by Next.js and the scripts | [Rule 3](#precedence-and-the-rules-that-follow-from-it): a value without `$` |
+| Board pages fail with a 500, sign-in may work | `db.pool_error` with `reason` `events`, or none specific | The Events connection | `npm run db:check`, Events section (B1–B3) |
+| `npm run db:migrate` reports a permission error | On the console: `FAILED   000n_…` with the database's message, or `db:migrate aborted` | The Events login lacks a migration permission (B2) — on a fresh installation, `REFERENCES` for 0001's foreign keys is the likeliest | That migration rolled back, earlier ones stay applied; the DBA grants what B2 lists, with the Owner's approval, then `npm run db:migrate` again (C-fresh or C1) |
+| `db:check` or the migration works, but the application cannot connect or connects differently | `db.pool_error` | A `$` in `EVENTS_DB_CONNECTION_STRING` or `EVENTS_PEOPLE_DB_CONNECTION_STRING`, read differently by Next.js and the scripts | [Rule 3](#precedence-and-the-rules-that-follow-from-it): a value without `$` |
 | A signed-in person is sent to sign in again | `auth.session_rejected` (`expired`, `identity_mismatch`, …) | The hour passed, or the cookie arrived with another person's identity | Expected behaviour |
 | Every URL is a 404 | — | IIS strips the prefix or changes its case | D3 |
 | "Sharing unavailable" in the Share menu | — | `EVENTS_APP_BASE_URL` empty or not a bare origin | A3 |
@@ -894,10 +1082,12 @@ table in operation".
   2026-11-30). If that ever changes, the identity model is reassessed first —
   [memory/a_system.md](../memory/a_system.md) "Sessions and sign-in" says
   what depends on it.
-- **People is read-only to the board**; the board's one SQL login holds
-  `SELECT` on it and nothing more (B2).
-- **One SQL login for the application and migrations** (M13-D-S7-8, accepted
-  by the Owner). If the migration permissions stay granted, the running board
+- **People is read-only to the board**, on its own server, through its own
+  login that holds `SELECT` on the People table and nothing more (B2, M14-D5).
+  No migration, seed, reset or check reads its connection string except
+  `db:check`, which only reads. The Events login has no access to People.
+- **One SQL login for the application and migrations on the Events database**
+  (M13-D-S7-8, accepted by the Owner). If the migration permissions stay granted, the running board
   holds schema-change rights it never uses — a wider reach for a flaw or a
   leaked connection string. `sysadmin`, `db_owner` and `db_ddladmin` are never
   granted for convenience. Separate logins are a possible later improvement
