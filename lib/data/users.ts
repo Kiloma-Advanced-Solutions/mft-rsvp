@@ -66,9 +66,13 @@ export const ID_BATCH = 500;
 /** An `Events_Users` row and its role row: the Events half of a user read. */
 export type EventsUserRow = Pick<UserReadRow, "Id" | "UserName" | "Name" | "Email" | "Title" | "Role" | "DirectoryRole">;
 
-/** A People row for one of the usernames sent, by its position `K`. */
+/**
+ * The People summary for one of the usernames sent, by its position `K`: how
+ * many People rows carry it, and the fields of the lowest-`PersonID` one.
+ */
 export type PeopleUserRow = {
   K: number;
+  PeopleMatches: number;
   FirstName: string | null;
   LastName: string | null;
   Email: string | null;
@@ -92,40 +96,50 @@ ${where};
 }
 
 /**
- * The People half: every People row carrying one of `count` usernames, with
- * the `K` of the username it matched, ordered by `K` and then `PersonID` --
- * so the first row per key is the one the board shows. People only. The
- * People name is the validated, bracket-quoted setting (`./peopleTable.mts`);
- * the usernames are parameters.
+ * The People half: **at most one row per username sent** (PR #59 review),
+ * however many People rows carry it -- the count of every matching row,
+ * active or not, and the lowest-`PersonID` row's fields, both computed on the
+ * People server, as the pre-M14 read did with the same two `APPLY`s. A
+ * username no People row carries returns no row. `CROSS APPLY` over an
+ * aggregate always yields exactly one row and `OUTER APPLY ... TOP 1` at most
+ * one, so the result is bounded by `count`. People only. The People name is
+ * the validated, bracket-quoted setting (`./peopleTable.mts`); the usernames
+ * are parameters, matched in `People.UserName`'s own collation.
  */
 export function peopleForUsersStatement(people: string, count: number): string {
   return `
-SELECT v.K, x.FirstName, x.LastName, x.Email, x.IsActive
+SELECT v.K, m.PeopleMatches, p.FirstName, p.LastName, p.Email, p.IsActive
 FROM   ${keyedNames(count)}
-JOIN   ${people} AS x
-       ON x.UserName = v.UserName
-ORDER  BY v.K ASC, x.PersonID ASC;
+CROSS  APPLY (SELECT COUNT(*) AS PeopleMatches
+              FROM   ${people} AS y
+              WHERE  y.UserName = v.UserName) AS m
+OUTER  APPLY (SELECT TOP 1 x.FirstName, x.LastName, x.Email, x.IsActive
+              FROM   ${people} AS x
+              WHERE  x.UserName = v.UserName
+              ORDER  BY x.PersonID ASC) AS p
+WHERE  m.PeopleMatches > 0
+ORDER  BY v.K ASC;
 `;
 }
 
 /**
  * Combines the two halves into the rows `toResolvedUser` reads. `names` is
- * what was sent, in order -- position `K` -- and `people` what came back. Per
- * Events row: how many People rows matched its username (0 for a fixture, or
- * a username People does not have), and the first of them, which is the
- * lowest `PersonID` because the statement orders by it. Pure, so every case
- * is checked without a database.
+ * what was sent, in order -- position `K` -- and `people` what came back: one
+ * summary per key that People has. Per Events row: the count of People rows
+ * with its username (0 for a fixture, or a username People does not have),
+ * and the lowest-`PersonID` row's fields, both as the People server computed
+ * them. Pure, so every case is checked without a database.
  */
 export function withPeople(
   rows: readonly EventsUserRow[],
   names: readonly string[],
   people: readonly PeopleUserRow[],
 ): UserReadRow[] {
-  const byKey = new Map<number, { first: PeopleUserRow; count: number }>();
+  const byKey = new Map<number, PeopleUserRow>();
   for (const row of people) {
-    const seen = byKey.get(row.K);
-    if (seen) seen.count += 1;
-    else byKey.set(row.K, { first: row, count: 1 });
+    // One summary per key by the statement's construction; should a second
+    // ever arrive, the first stands.
+    if (!byKey.has(row.K)) byKey.set(row.K, row);
   }
   const keyOf = new Map(names.map((name, index) => [name, index]));
 
@@ -134,11 +148,11 @@ export function withPeople(
     const match = key === undefined ? undefined : byKey.get(key);
     return {
       ...row,
-      PeopleMatches: match?.count ?? 0,
-      FirstName: match?.first.FirstName ?? null,
-      LastName: match?.first.LastName ?? null,
-      PeopleEmail: match?.first.Email ?? null,
-      IsActive: match?.first.IsActive ?? null,
+      PeopleMatches: match?.PeopleMatches ?? 0,
+      FirstName: match?.FirstName ?? null,
+      LastName: match?.LastName ?? null,
+      PeopleEmail: match?.Email ?? null,
+      IsActive: match?.IsActive ?? null,
     };
   });
 }

@@ -1992,16 +1992,19 @@ const PROD_BUILD = { development: false };
   );
   const peopleHalf = peopleForUsersStatement("[dbo].[People]", 2);
   add(
-    "sql: the People half is reached by username through the keyed derived table, ordered by key then PersonID, never a guess",
-    /^\s*SELECT v\.K, x\.FirstName, x\.LastName, x\.Email, x\.IsActive\s+FROM\s+\(VALUES \(0, @name0\), \(1, @name1\)\) AS v \(K, UserName\)\s+JOIN\s+\[dbo\]\.\[People\] AS x\s+ON x\.UserName = v\.UserName\s+ORDER\s+BY v\.K ASC, x\.PersonID ASC;\s*$/.test(peopleHalf) &&
-      !/Events_/.test(peopleHalf) && !/\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|CREATE|TOP)\b/i.test(peopleHalf),
+    "sql: the People half is one summary per key: the count of every matching row and the lowest-PersonID row, on the People server (PR #59 review)",
+    /^\s*SELECT v\.K, m\.PeopleMatches, p\.FirstName, p\.LastName, p\.Email, p\.IsActive\s+FROM\s+\(VALUES \(0, @name0\), \(1, @name1\)\) AS v \(K, UserName\)\s+CROSS\s+APPLY \(SELECT COUNT\(\*\) AS PeopleMatches\s+FROM\s+\[dbo\]\.\[People\] AS y\s+WHERE\s+y\.UserName = v\.UserName\) AS m\s+OUTER\s+APPLY \(SELECT TOP 1 x\.FirstName, x\.LastName, x\.Email, x\.IsActive\s+FROM\s+\[dbo\]\.\[People\] AS x\s+WHERE\s+x\.UserName = v\.UserName\s+ORDER\s+BY x\.PersonID ASC\) AS p\s+WHERE\s+m\.PeopleMatches > 0\s+ORDER\s+BY v\.K ASC;\s*$/.test(peopleHalf) &&
+      !/Events_/.test(peopleHalf) && !/\b(INSERT|UPDATE|DELETE|MERGE|EXEC|DROP|ALTER|CREATE|JOIN)\b/i.test(peopleHalf) &&
+      // Bounded by the keys: the only row sources besides v are an aggregate
+      // (exactly one row) and TOP 1 (at most one); neither filters on IsActive.
+      (peopleHalf.match(/\bTOP\b/g) ?? []).length === 1 && !/IsActive\s*=/.test(peopleHalf),
     peopleHalf,
   );
   const users = readFileSync(new URL("../lib/data/users.ts", import.meta.url), "utf8");
   const builder = users.slice(users.indexOf("export function userReadStatement"), users.indexOf("export function withPeople"));
   add(
     "sql: the only interpolations are the id filter, the validated People name and the keyed names",
-    (builder.match(/\$\{[^}]*\}/g) ?? []).sort().join() === "${keyedNames(count)},${people},${where}" &&
+    (builder.match(/\$\{[^}]*\}/g) ?? []).sort().join() === "${keyedNames(count)},${people},${people},${where}" &&
       (users.match(/userReadStatement\(/g) ?? []).length === 3 && users.includes("userReadStatement(idFilter(batch))") &&
       users.includes("peopleForUsersStatement(peopleTable(), names.length)") &&
       users.includes(
@@ -3370,7 +3373,13 @@ add(
       employee(105, "synth.missing"),
       employee(106, "synth.admin", "admin"),
     ],
-    (_statement, inputs) => namesOf(inputs).flatMap((name, K) => (people[name] ?? []).map((row) => ({ K, ...row }))),
+    // As the People server answers: one summary per key it has -- the count
+    // and the lowest-PersonID row (each list below is in PersonID order).
+    (_statement, inputs) =>
+      namesOf(inputs).flatMap((name, K) => {
+        const rows = people[name] ?? [];
+        return rows.length === 0 ? [] : [{ K, PeopleMatches: rows.length, ...rows[0] }];
+      }),
   );
   const resolved = await getUsers([sid(101), sid(102), sid(103), sid(104), sid(105), sid(106)]);
   const by = new Map(resolved.map((person) => [person.user.id, person]));
@@ -3393,22 +3402,43 @@ add(
     JSON.stringify(resolved.map(({ user, standing }) => [user.id.slice(-3), standing, user.role, user.name])),
   );
   const merged = withPeople(
-    [employee(110, "synth.twin"), employee(111, "synth.solo")],
-    ["synth.twin", "synth.solo"],
     [
-      { K: 0, FirstName: "First", LastName: "X", Email: null, IsActive: true },
-      { K: 0, FirstName: "Second", LastName: "Y", Email: null, IsActive: false },
-      { K: 1, FirstName: "Solo", LastName: "Z", Email: "s@example.invalid", IsActive: true },
+      employee(110, "synth.twin"),
+      employee(111, "synth.solo"),
+      employee(112, "synth.none"),
+      employee(113, "synth.gone"),
+      employee(114, "synth.mixed"),
+      employee(115, "synth.three"),
+      FIXTURE,
+    ],
+    ["synth.twin", "synth.solo", "synth.none", "synth.gone", "synth.mixed", "synth.three"],
+    [
+      { K: 0, PeopleMatches: 2, FirstName: "First", LastName: "X", Email: null, IsActive: true },
+      { K: 1, PeopleMatches: 1, FirstName: "Solo", LastName: "Z", Email: "s@example.invalid", IsActive: true },
+      { K: 3, PeopleMatches: 1, FirstName: "Gone", LastName: "Q", Email: null, IsActive: false },
+      { K: 4, PeopleMatches: 2, FirstName: "Lowest", LastName: "Inactive", Email: null, IsActive: false },
+      { K: 5, PeopleMatches: 3, FirstName: "Low", LastName: "Id", Email: null, IsActive: true },
+      // A second summary for a key never comes from the statement; if one did, the first stands.
+      { K: 5, PeopleMatches: 1, FirstName: "Stray", LastName: "Row", Email: null, IsActive: true },
     ],
   );
+  const standing = merged.map((row) => toResolvedUser(row).standing);
   add(
-    "m14 users: the merge counts the matches per key and keeps the first row -- the lowest PersonID, by the statement's order",
-    merged[0].PeopleMatches === 2 && merged[0].FirstName === "First" && merged[0].IsActive === true &&
-      merged[1].PeopleMatches === 1 && merged[1].PeopleEmail === "s@example.invalid",
+    "m14 users: the merge takes each key's server-side count and lowest-PersonID row as they are",
+    merged[0].PeopleMatches === 2 && merged[0].FirstName === "First" &&
+      merged[1].PeopleMatches === 1 && merged[1].PeopleEmail === "s@example.invalid" &&
+      merged[4].PeopleMatches === 2 && merged[4].FirstName === "Lowest" && merged[4].IsActive === false &&
+      merged[5].PeopleMatches === 3 && merged[5].FirstName === "Low",
     JSON.stringify(merged),
   );
+  add(
+    "m14 users: no People row, one active, one inactive, duplicates (mixed too), and a fixture resolve as before",
+    merged[2].PeopleMatches === 0 && merged[2].FirstName === null && merged[6].PeopleMatches === 0 &&
+      standing.join() === "unavailable,active,unavailable,inactive,unavailable,unavailable,fixture",
+    standing.join(),
+  );
 
-  scriptClient(() => [employee(102, "synth.active")], (_statement, inputs) => namesOf(inputs).map((_, K) => ({ K, ...people["synth.active"][0] })));
+  scriptClient(() => [employee(102, "synth.active")], (_statement, inputs) => namesOf(inputs).map((_, K) => ({ K, PeopleMatches: 1, ...people["synth.active"][0] })));
   const one = await getUser(sid(102));
   add("m14 users: getUser keeps the People address, for the share route", one?.user.email === "ada@example.invalid" && one.standing === "active");
 

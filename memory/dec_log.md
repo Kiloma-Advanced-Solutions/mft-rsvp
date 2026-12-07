@@ -4343,3 +4343,39 @@ build, `check:tsql`, `check:logging` 222/222, `check:redaction` 201/201;
 `db:check` exit 0, 18 ok, 0 FAIL. **Not verified:** the read on SQL Server
 2008 R2 with the organization's SELECT-only login, or a cross-database
 three-part People name (V9, V33). Uncommitted, awaiting the owner's review.
+
+## 2026-12-07 — PR #59 Copilot review: one People summary row per username
+
+Context: Copilot (review thread `r4826529264`, on `lib/data/users.ts`) found
+that the user read's People half returned **every** People row carrying one
+of the batch's usernames (`JOIN` on the keyed `VALUES` list, ordered by key and
+`PersonID`) and counted them in Node (`withPeople`). **Confirmed**: the
+500-name batch bounds the keys, not the rows, so duplicate usernames in People
+were all transferred and held in memory although only a count and the first
+row were used. The pre-M14 read computed both on the server
+(`OUTER APPLY (SELECT TOP 1 … ORDER BY PersonID)` and
+`OUTER APPLY (SELECT COUNT(*) …)` per `Events_Users` row).
+
+| Id | Decision | Why |
+|---|---|---|
+| M14-D-PR59-2 | **The People half returns one summary row per key**: `FROM (VALUES …) AS v (K, UserName) CROSS APPLY (SELECT COUNT(*) AS PeopleMatches … WHERE y.UserName = v.UserName) AS m OUTER APPLY (SELECT TOP 1 FirstName, LastName, Email, IsActive … ORDER BY x.PersonID ASC) AS p WHERE m.PeopleMatches > 0 ORDER BY v.K` (`peopleForUsersStatement`). Every matching row is counted, active or not, and the representative is the lowest `PersonID` whatever its `IsActive` — both as before. `withPeople` takes each key's count and fields as given. The 500-name batch, the parameters, the collation-based match on People, the merge by key, the fixture-only path (no People statement) and the returned shapes are unchanged | The pre-M14 semantics, kept on the server; the result is bounded by the number of keys (an aggregate yields exactly one row, `TOP 1` at most one). `APPLY` is SQL Server 2005+. Still one People statement per batch. The other People reads were already bounded — sign-in `TOP 2`, search `TOP (501)` with a per-row count subquery — and the Events identity lookup returns one row per key (unique index and primary key), so nothing else changed |
+
+Verification (2026-12-07): `check:auth` 496/496 — the statement's exact
+shape (aggregate and `TOP 1` only, no `JOIN`, no `IsActive` filter) and the
+merge with no match, one active, one inactive, a duplicate, mixed active and
+inactive duplicates, three matches, a fixture, and a stray second summary;
+standings unavailable, active, unavailable, inactive, unavailable,
+unavailable, fixture. Read-only on DEV: the whole user read of all 22
+`Events_Users` ids identical to the committed version (2 statements, one
+People row per username); and both statements run over a synthetic People
+rowset built from `VALUES` (no table, nothing written) with three rows for one
+username in three cases, mixed active and inactive duplicates, single active,
+single inactive, a NULL username and an unknown key, looked up by seven
+mixed-case and repeated names: 13 rows came back before, 6 now (at most one
+per key), and the merged result is identical (count 3 with the
+lowest-`PersonID` row; mixed duplicates represented by their lowest, inactive
+row). On `next dev`: board, detail and invite search, no server error.
+typecheck, lint, build, `check:tsql`, `check:logging` 222/222,
+`check:redaction` 201/201; `db:check` exit 0, 18 ok, 0 FAIL. **Not
+verified:** execution on SQL Server 2008 R2 and against real duplicate People
+rows (DEV has none) (V33). Uncommitted, awaiting the owner's review.
