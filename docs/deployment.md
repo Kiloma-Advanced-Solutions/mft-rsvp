@@ -583,7 +583,10 @@ another server, and it reaches nothing of the board's.
   - **"username collation" OK under Cross-target**: `People.UserName`'s
     collation equal to the Events database's default collation. Both were
     verified by hand as `Hebrew_CI_AS`; `db:check` confirms it with each
-    login, and a mismatch is a `FAIL` (M14-D4). Why it matters: no statement
+    login, and a mismatch is a `FAIL` (M14-D4). People's side is read from
+    the catalog (`sys.columns` of the database holding the People table), so
+    it holds for an empty table too; if the People login cannot see that
+    column's metadata, "People.UserName collation" is a `FAIL`. Why it matters: no statement
     joins the two servers. The board finds a person in People in
     `People.UserName`'s collation, and matches that username to their role
     and their `Events_Users` row in the Events database's — the collation

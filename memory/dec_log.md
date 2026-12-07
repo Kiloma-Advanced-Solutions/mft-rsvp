@@ -4313,3 +4313,33 @@ Verification (2026-12-07). Kept apart by what it proves:
   run on SQL Server 2022, IIS (V7, V8, V9, V33).
 
 Uncommitted, awaiting the owner's review.
+
+## 2026-12-07 — PR #59 Copilot review: People.UserName collation from the catalog
+
+Context: Copilot (review thread `r4826154211`, on
+`scripts/check-target-compatibility.mts`) found that `db:check` read
+People's username collation by sampling the first non-NULL `UserName` with
+`SQL_VARIANT_PROPERTY`. **Confirmed**: an empty People table, or one whose
+usernames are all NULL, gave NULL, which the M14 rule turned into a FAIL
+and a blocked deployment although the column's collation was right. Run on
+DEV: the sampled read returns NULL for the empty `Events_UserRoles` (0 rows)
+and for a People read with no qualifying row, while the column has a
+collation.
+
+| Id | Decision | Why |
+|---|---|---|
+| M14-D-PR59-1 | **Read the column's collation from the catalog**: `SELECT c.collation_name FROM sys.columns AS c WHERE c.object_id = OBJECT_ID(@name) AND c.name = N'UserName'`, on the People connection, with `@name` the validated, bracketed People name; a three-part name reads `[database].sys.columns`, a two-part one the connection's own database (`peopleUserNameCollationStatement` in `lib/data/peopleTable.mts`). No row (metadata not visible, or no such table or column), a NULL collation (not a character column) or an error is a `FAIL` — never the database default in its place, since a column may carry its own collation (`classifyPeopleCollation`). The cross-target rule moved unchanged into `usernameCollationsMatch`. The eligible, duplicate and pattern counts are unchanged and still run if the catalog read fails | The comparison is about the column, which exists whatever the rows hold. `sys.columns`, `collation_name` and a three-part `OBJECT_ID` are SQL Server 2005+; catalog rows are visible to a login with any permission on the object, so SELECT-only on People suffices (M14-D5). Read-only. The Events-side check already read `sys.columns`; no other collation check sampled data |
+
+Verification (2026-12-07): `check:auth` 495/495, with eight new checks
+covering the two- and three-part statements, metadata only, the verdict for
+an empty, all-NULL and populated table (one catalog row, same answer), no
+visible metadata, a non-character column, a genuine mismatch and an unknown
+collation, and the source of `db:check`. Read-only on DEV: the catalog
+statement returns the column's collation for People with a two- and a
+three-part name and for the empty `Events_UserRoles`; a missing table is
+`metadata_not_visible`; a three-part name in another database throws on Azure
+SQL (no cross-database references there) and is a `FAIL`. typecheck, lint,
+build, `check:tsql`, `check:logging` 222/222, `check:redaction` 201/201;
+`db:check` exit 0, 18 ok, 0 FAIL. **Not verified:** the read on SQL Server
+2008 R2 with the organization's SELECT-only login, or a cross-database
+three-part People name (V9, V33). Uncommitted, awaiting the owner's review.

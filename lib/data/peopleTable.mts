@@ -122,3 +122,53 @@ export function classifyPeoplePermissions(results: PeoplePermissionResults): Peo
   const writes = checks.slice(1).filter(([, value]) => value === 1).map(([name]) => name);
   return writes.length === 0 ? { kind: "select_only" } : { kind: "writes", writes };
 }
+
+/**
+ * `People.UserName`'s collation, read from the catalog of the database that
+ * holds the configured table (PR #59 review). Never from a data row: a
+ * People table with no row, or with no username yet, still has a column
+ * collation, and that is what the cross-target comparison (M14-D4) needs.
+ *
+ * `quoted` is `parsePeopleTable`'s output, so every part is a validated,
+ * bracketed identifier. A three-part name reads `[database].sys.columns`; a
+ * two-part one the People connection's own database. `OBJECT_ID` takes the
+ * same name, bound as `@name`. SQL Server 2005 and later (2008 R2 included):
+ * `sys.columns`, `collation_name` and a three-part `OBJECT_ID`. Read-only,
+ * and visible to a login that holds only SELECT on the table -- catalog rows
+ * are shown for objects the login has any permission on.
+ */
+export function peopleUserNameCollationStatement(quoted: string): string {
+  const parts = quoted.match(/\[[^\]]+\]/g) ?? [];
+  const catalog = parts.length === 3 ? `${parts[0]}.sys.columns` : "sys.columns";
+  return `SELECT c.collation_name AS collation FROM ${catalog} AS c WHERE c.object_id = OBJECT_ID(@name) AND c.name = N'UserName';`;
+}
+
+/**
+ * What `db:check` may conclude from that catalog read. Pure, like
+ * `classifyPeoplePermissions`.
+ *
+ *   known       exactly one row with a collation: the column's own collation.
+ *   unreadable  no row -- the table or column is not visible to this login,
+ *               or does not exist -- or a row without a collation (not a
+ *               character type). Never a pass, and never replaced by the
+ *               database default: a column may carry its own collation.
+ */
+export type PeopleCollationVerdict =
+  | { kind: "known"; collation: string }
+  | { kind: "unreadable"; reason: "metadata_not_visible" | "not_character_type" };
+
+export function classifyPeopleCollation(rows: readonly { collation: string | null }[]): PeopleCollationVerdict {
+  if (rows.length !== 1) return { kind: "unreadable", reason: "metadata_not_visible" };
+  const [row] = rows;
+  if (row.collation === null || row.collation.trim() === "") return { kind: "unreadable", reason: "not_character_type" };
+  return { kind: "known", collation: row.collation };
+}
+
+/**
+ * The cross-target rule (M14-D4): People's username column and the Events
+ * database must use the same collation. An unknown People collation is a
+ * mismatch, never a match.
+ */
+export function usernameCollationsMatch(people: string | null, events: string): boolean {
+  return people !== null && people === events;
+}

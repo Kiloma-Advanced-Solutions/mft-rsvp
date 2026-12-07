@@ -32,8 +32,11 @@ import type { ConnectionPool } from "mssql";
 import {
   PEOPLE_CONNECTION_STRING_VAR,
   PEOPLE_TABLE_VAR,
+  classifyPeopleCollation,
   classifyPeoplePermissions,
   parsePeopleTable,
+  peopleUserNameCollationStatement,
+  usernameCollationsMatch,
 } from "../lib/data/peopleTable.mts";
 import { createRedactor } from "../lib/data/redact.mts";
 
@@ -380,7 +383,7 @@ async function run(): Promise<number> {
     // collation, the Events lookups in the Events database's default -- the
     // collation migration 0005 gives Events_Users.UserName and
     // Events_UserRoles.UserName (checked above) -- so the two must be the same.
-    const matches = peopleCollation !== null && peopleCollation === eventsInfo.collation;
+    const matches = usernameCollationsMatch(peopleCollation, eventsInfo.collation);
     record(
       matches ? "ok" : "fail",
       "username collation",
@@ -495,20 +498,44 @@ async function checkPeople(pool: ConnectionPool, redact: (text: string) => strin
         );
       }
 
+      // The column's collation, from the catalog -- not from a row, so an
+      // empty People table or one with no username yet is still judged by
+      // its column (PR #59 review). Unreadable is a FAIL, never the
+      // database default in its place. Its own try: a catalog that cannot be
+      // queried at all fails this line and leaves the data checks below to run.
+      if (!missing.includes("UserName")) {
+        try {
+          const catalog = await pool
+            .request()
+            .input("name", sql.NVarChar(400), people.quoted)
+            .query<{ collation: string | null }>(peopleUserNameCollationStatement(people.quoted));
+          const collation = classifyPeopleCollation(catalog.recordset);
+          peopleCollation = collation.kind === "known" ? collation.collation : null;
+          record(
+            collation.kind === "known" ? "info" : "fail",
+            "People.UserName collation",
+            collation.kind === "known"
+              ? collation.collation
+              : collation.reason === "not_character_type"
+                ? "the catalog gives no collation -- UserName is not a character column"
+                : "could not be read from the catalog -- the login cannot see the column's metadata",
+          );
+        } catch (error) {
+          record("fail", "People.UserName collation", `could not be read from the catalog: ${describeError(error, redact)}`);
+        }
+      }
+
       // The facts below query `UserName` and `IsActive`; with a column
       // missing they would only repeat the failure above as a SQL error.
       if (missing.length > 0) {
         record("skip", "People data checks", "not run: required columns are missing");
       } else {
         const facts = await pool.request().query<{
-          peopleCollation: string | null;
           eligible: number;
           duplicateGroups: number;
           outsidePattern: number;
         }>(`
   SELECT
-  (SELECT TOP 1 CONVERT(nvarchar(128), SQL_VARIANT_PROPERTY(UserName, 'Collation'))
-   FROM ${people.quoted} WHERE UserName IS NOT NULL) AS peopleCollation,
   (SELECT COUNT(*) FROM ${people.quoted}
    WHERE IsActive = 1 AND UserName IS NOT NULL AND UserName <> N'') AS eligible,
   (SELECT COUNT(*) FROM (SELECT UserName FROM ${people.quoted} WHERE UserName IS NOT NULL
@@ -519,12 +546,6 @@ async function checkPeople(pool: ConnectionPool, redact: (text: string) => strin
           OR LEFT(UserName, 1) COLLATE Latin1_General_BIN LIKE N'[^A-Za-z0-9]'
           OR LEN(UserName) > 50)) AS outsidePattern`);
         const f = facts.recordset[0];
-        peopleCollation = f.peopleCollation;
-        record(
-          f.peopleCollation === null ? "fail" : "info",
-          "People.UserName collation",
-          f.peopleCollation ?? "could not be read -- no People row has a username",
-        );
         record("info", "People eligible for sign-in", `${f.eligible} active rows with a username (M13-D4)`);
         record(
           f.duplicateGroups === 0 ? "ok" : "info",

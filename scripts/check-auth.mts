@@ -1305,7 +1305,14 @@ const { fetchJson, RequestError } = await import("../lib/api.ts");
 /* -------------------------------------------- 13. organizational sign-in (S3) */
 
 const { createSignIn } = await import("../lib/auth/signIn.ts");
-const { PeopleConfigError, classifyPeoplePermissions, parsePeopleTable } = await import("../lib/data/peopleTable.mts");
+const {
+  PeopleConfigError,
+  classifyPeopleCollation,
+  classifyPeoplePermissions,
+  parsePeopleTable,
+  peopleUserNameCollationStatement,
+  usernameCollationsMatch,
+} = await import("../lib/data/peopleTable.mts");
 const { MAX_SIGN_IN_ATTEMPTS, SIGN_IN_ATTEMPTS_COOKIE, signInAttemptsCookieOptions } = await import("../lib/auth/cookie.ts");
 import type { DirectoryEntry } from "../lib/data/people.ts";
 import type { SessionSubject } from "../lib/auth/token.ts";
@@ -1323,6 +1330,69 @@ import type { SessionSubject } from "../lib/auth/token.ts";
     "people table: anything but plain identifiers is refused",
     refused.every((raw) => quoted(raw) === "people_table_invalid"),
     JSON.stringify(refused.filter((raw) => quoted(raw) !== "people_table_invalid")),
+  );
+}
+
+// db:check's People.UserName collation (M14-D4, PR #59 review): read from the
+// catalog of the database holding the configured table, never from a data row.
+{
+  const two = peopleUserNameCollationStatement("[dbo].[People]");
+  const three = peopleUserNameCollationStatement("[HR_Db].[dbo].[People]");
+  add(
+    "people collation: a two-part name reads the People connection's own sys.columns, by OBJECT_ID(@name)",
+    /FROM sys\.columns AS c WHERE c\.object_id = OBJECT_ID\(@name\) AND c\.name = N'UserName'/.test(two),
+    two,
+  );
+  add(
+    "people collation: a three-part name reads that database's sys.columns",
+    /FROM \[HR_Db\]\.sys\.columns AS c WHERE c\.object_id = OBJECT_ID\(@name\)/.test(three),
+    three,
+  );
+  add(
+    "people collation: the statement reads catalog metadata only -- no People row, no sampled value, no write",
+    [two, three].every(
+      (text) =>
+        !/\[People\]|SQL_VARIANT_PROPERTY|\bTOP\b|\b(?:INSERT|UPDATE|DELETE|MERGE|EXEC)\b/i.test(text) &&
+        /^SELECT c\.collation_name AS collation FROM /.test(text),
+    ),
+  );
+
+  const verdict = (rows: { collation: string | null }[]) => JSON.stringify(classifyPeopleCollation(rows));
+  // The catalog row does not depend on the table's rows, so an empty People
+  // table, one whose usernames are all NULL and a populated one give the same
+  // row and the same verdict -- the sampled read gave NULL for the first two.
+  const catalogRow = [{ collation: "Hebrew_CI_AS" }];
+  add(
+    "people collation: the column's collation, the same for an empty, an all-NULL and a populated People table",
+    verdict(catalogRow) === '{"kind":"known","collation":"Hebrew_CI_AS"}',
+  );
+  add(
+    "people collation: no visible metadata (no permission, no table, no column) is unreadable, never a pass",
+    verdict([]) === '{"kind":"unreadable","reason":"metadata_not_visible"}' &&
+      verdict([{ collation: "Hebrew_CI_AS" }, { collation: "Hebrew_CI_AS" }]) === '{"kind":"unreadable","reason":"metadata_not_visible"}',
+  );
+  add(
+    "people collation: a column without a collation (not a character type) is unreadable",
+    verdict([{ collation: null }]) === '{"kind":"unreadable","reason":"not_character_type"}' &&
+      verdict([{ collation: " " }]) === '{"kind":"unreadable","reason":"not_character_type"}',
+  );
+  add(
+    "people collation: equal collations match; a different or unknown People collation is a mismatch (no default substituted)",
+    usernameCollationsMatch("Hebrew_CI_AS", "Hebrew_CI_AS") &&
+      !usernameCollationsMatch("Hebrew_CS_AS", "Hebrew_CI_AS") &&
+      !usernameCollationsMatch("SQL_Latin1_General_CP1_CI_AS", "Hebrew_CI_AS") &&
+      !usernameCollationsMatch(null, "Hebrew_CI_AS"),
+  );
+
+  const dbCheck = readFileSync(new URL("./check-target-compatibility.mts", import.meta.url), "utf8");
+  const peopleSection = dbCheck.slice(dbCheck.indexOf("async function checkPeople("));
+  add(
+    "people collation: db:check takes it from the catalog read on the People connection, binds the table name, and compares with usernameCollationsMatch",
+    !/SQL_VARIANT_PROPERTY/.test(dbCheck) &&
+      /\.input\("name", sql\.NVarChar\(400\), people\.quoted\)\s*\.query<\{ collation: string \| null \}>\(peopleUserNameCollationStatement\(people\.quoted\)\)/.test(peopleSection) &&
+      /peopleCollation = collation\.kind === "known" \? collation\.collation : null;/.test(peopleSection) &&
+      (peopleSection.match(/peopleCollation =/g) ?? []).length === 1 &&
+      /usernameCollationsMatch\(peopleCollation, eventsInfo\.collation\)/.test(dbCheck),
   );
 }
 
