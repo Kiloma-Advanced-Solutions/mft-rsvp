@@ -7,9 +7,11 @@
  * three, which is how all three came to have the same bug.
  *
  * The application uses it in exactly one place: `lib/data/client.ts`, the one
- * module that reads the connection string, builds a redactor from it and
- * installs it in the application log (`lib/log.ts`), so a driver error that
- * quotes the credentials is masked there as well. Nothing else under `app/`,
+ * module that reads the two connection strings -- Events and People -- builds
+ * one redactor from both and installs it in the application log
+ * (`lib/log.ts`), so a driver error that quotes the credentials of either is
+ * masked there as well. `db:check`, which holds both strings too, does the
+ * same. Nothing else under `app/`,
  * `components/` or `lib/*.ts` imports it. This lives beside its main callers
  * rather than in `scripts/` so that `lib/data/` does not have to import upwards
  * out of itself. It holds no SQL, so being inside a `check:tsql` scan root costs
@@ -234,18 +236,14 @@ function driverHost(server: string): string {
  * Longest first within each group, so a secret that contains another is masked
  * whole.
  */
-export function createRedactor(connectionString: string): (text: string) => string {
+export function createRedactor(
+  connectionString: string,
+  ...otherConnectionStrings: string[]
+): (text: string) => string {
   /** Masked wherever they occur, including inside a longer token. */
   const blind = new Set<string>();
   /** Masked only where they stand as their own token. */
   const delimited = new Set<string>();
-
-  // The whole string is always blind, whatever its length -- but not when it is
-  // empty. `"".split("")` splits a string into its characters, so an empty
-  // secret would put `***` between every letter of every message. The commands
-  // all refuse a blank connection string before they get here, which is why
-  // this is a guard rather than a code path.
-  if (connectionString !== "") blind.add(connectionString);
 
   const add = (value: string) => {
     if (value === "") return;
@@ -253,20 +251,33 @@ export function createRedactor(connectionString: string): (text: string) => stri
     else delimited.add(value);
   };
 
-  for (const { key, value } of splitPairs(connectionString)) {
-    if (value === "") continue;
+  // Every connection string the caller holds feeds the same two sets, so the
+  // longest-first ordering below holds across all of them. Applying one
+  // redactor per string in turn would not: the first pass could cut a secret
+  // of the second string apart before the second pass looked for it whole.
+  for (const current of [connectionString, ...otherConnectionStrings]) {
+    // The whole string is always blind, whatever its length -- but not when it is
+    // empty. `"".split("")` splits a string into its characters, so an empty
+    // secret would put `***` between every letter of every message. The commands
+    // all refuse a blank connection string before they get here, which is why
+    // this is a guard rather than a code path.
+    if (current !== "") blind.add(current);
 
-    if (CREDENTIAL_KEY.test(key)) add(value);
+    for (const { key, value } of splitPairs(current)) {
+      if (value === "") continue;
 
-    if (SERVER_KEY.test(key)) {
-      add(value);
-      // A connection string writes `host,port`; the driver reports `host:port`.
-      // Adding the bare host masks it in both forms.
-      const [host] = value.split(",");
-      if (host !== undefined && host.trim() !== "") add(host.trim());
-      // The driver also drops a `tcp:` prefix and a `\instance` before it
-      // connects, and its errors name what is left -- so mask that too.
-      add(driverHost(value));
+      if (CREDENTIAL_KEY.test(key)) add(value);
+
+      if (SERVER_KEY.test(key)) {
+        add(value);
+        // A connection string writes `host,port`; the driver reports `host:port`.
+        // Adding the bare host masks it in both forms.
+        const [host] = value.split(",");
+        if (host !== undefined && host.trim() !== "") add(host.trim());
+        // The driver also drops a `tcp:` prefix and a `\instance` before it
+        // connects, and its errors name what is left -- so mask that too.
+        add(driverHost(value));
+      }
     }
   }
 

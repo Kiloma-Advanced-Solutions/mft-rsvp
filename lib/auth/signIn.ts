@@ -23,7 +23,11 @@
  *      fix. Well-formed but in characters this application cannot represent:
  *      not eligible.
  *   5. One directory read (M13-D7): the People rows for that username, with
- *      the role row and the mapping row. None, more than one (M13-D4),
+ *      the role row and the mapping row -- two statements since People moved
+ *      to its own server (M14-D1), People first, then the Events rows for
+ *      what it found. A People configuration that is missing or invalid is
+ *      `/server-error`; a People server that cannot be reached throws, and is
+ *      never read as "nobody". None, more than one (M13-D4),
  *      inactive, or a People username a session cannot carry: not eligible.
  *      The name never decides it: `employeeDisplayName` shows a blank name
  *      as the username and shortens an over-long one.
@@ -69,8 +73,12 @@ export type SignInSources = {
   /** The loop guard's count for this browser; 0 when absent. */
   readAttempts: () => Promise<number>;
   writeAttempts: (count: number) => Promise<void>;
-  /** True when `error` means the People setting is unusable. */
-  isDirectoryMisconfigured: (error: unknown) => boolean;
+  /**
+   * What is wrong with the People configuration when `error` is a
+   * misconfiguration (`people_table_invalid`, `people_connection_missing`),
+   * or `null` for any other error -- which sign-in rethrows.
+   */
+  directoryMisconfiguration: (error: unknown) => string | null;
   /** Read on every call; `process.env` by default. */
   env?: Environment;
 };
@@ -115,8 +123,9 @@ export function createSignIn(sources: SignInSources): (request: { returnTo?: str
     try {
       entries = await sources.findPeople(identity.username);
     } catch (error) {
-      if (!sources.isDirectoryMisconfigured(error)) throw error;
-      log.error("auth.misconfigured", { component: "auth", reason: "people_table_invalid" });
+      const problem = sources.directoryMisconfiguration(error);
+      if (problem === null) throw error;
+      log.error("auth.misconfigured", { component: "auth", reason: problem });
       return SERVER_ERROR_PATH;
     }
 

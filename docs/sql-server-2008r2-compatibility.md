@@ -57,6 +57,7 @@ What M6 uses, and why each is safe at the floor.
 | `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `ORDER BY` | `ORDER BY` is the **only** ordering guarantee. A clustered index is not one. |
 | `@@ROWCOUNT` | Reflects only the *immediately preceding* statement — capture it into a variable before running anything else. |
 | `ROW_NUMBER()`, `RANK()`, `DENSE_RANK()`, `NTILE()` | Since 2005. The 2012 window functions are not available. |
+| Table value constructor in `FROM` (`(VALUES (0, @name0), (1, @name1)) AS v (K, UserName)`) | Introduced in SQL Server **2008** (row constructors as a derived table, not only after `INSERT`). Used since M14 by the keyed username lookups in `lib/data/people.ts` and `lib/data/users.ts`, which send a batch of usernames to the other server and get each row back with the key it matched, so the database -- not JavaScript -- does the collation-aware comparison. At most 500 rows (one bound parameter each) per statement; the 1,000-row limit applies only to `INSERT … VALUES`. The user read's People half applies `CROSS APPLY (SELECT COUNT(*) …)` and `OUTER APPLY (SELECT TOP 1 … ORDER BY PersonID)` to it, so each key returns one summary row (PR #59 review); `APPLY` is SQL Server **2005**, and the pre-M14 user read used `OUTER APPLY` already. Executed on Azure SQL DEV; **not yet executed on SQL Server 2008 R2** (People's server in the organization). |
 
 ### Ids have exactly one generator
 
@@ -282,6 +283,16 @@ parser-level guarantee.
 
 ## Deployment preflight — unverified
 
+**Two servers since M14.** In the organization the People directory is on a
+SQL Server 2008 R2 instance and the Events database (`EventsBoard`) on SQL
+Server 2022 (16.0.4135.4); the application has one connection to each
+(`docs/deployment.md`). Every statement the application writes stays at the
+2008 R2 floor: the People statements run on 2008 R2 itself, and the Events
+statements are kept there too, because modernizing them for 2022 is out of
+scope. Every risk below applies to the People connection in full; for the
+Events connection, a 2022 server removes the TLS, certificate and TDS rows
+but not the need to run `db:check` against it.
+
 A static guard does not address any of the following. None of it can be verified
 during M6, because there is no access to the real SQL Server 2008 R2 server.
 
@@ -292,7 +303,7 @@ during M6, because there is no access to the real SQL Server 2008 R2 server.
 | **Node / OpenSSL 3** | Same root cause. **Do not weaken TLS, cipher, or certificate settings to work around this.** If a secure connection is impossible, report it as a server-side update requirement and let the organization decide. |
 | **TDS negotiation** | Tedious defaults to TDS 7.4 (2012+); 2008 R2 speaks 7.3. `tdsVersion` is configuration, not a hard-coded value. |
 | **Driver compatibility** | That `mssql`/Tedious can talk to that specific deployment at all. |
-| **Collation** | A case-sensitive or binary collation would affect the lowercase status literals in the `CHECK` constraints. Since migration 0005 it also decides username identity: `Events_Users.UserName` and `Events_UserRoles.UserName` take the database's default collation, so on a case-insensitive default `Alice` and `alice` are one username to the unique index and the primary key, and on a case-sensitive one they are two. Before applying 0005 there, compare the Events database's default collation (`DATABASEPROPERTYEX(DB_NAME(), 'Collation')`) with the collation of `People.UserName`; if they differ, joins between the two need an explicit `COLLATE` (M13 S3), and a case-sensitive Events default needs a decision first. 0005 itself refuses to run unless `Events_Users`' six display columns still have their 0001 type, length and the database's default collation, because `ALTER COLUMN` without `COLLATE` would otherwise replace their collation silently. On Azure SQL DEV all of these are `SQL_Latin1_General_CP1_CI_AS`, case-insensitive. |
+| **Collation** | A case-sensitive or binary collation would affect the lowercase status literals in the `CHECK` constraints. Since migration 0005 it also decides username identity: `Events_Users.UserName` and `Events_UserRoles.UserName` take the database's default collation, so on a case-insensitive default `Alice` and `alice` are one username to the unique index and the primary key, and on a case-sensitive one they are two. Since M14 the two are on different servers and no statement joins them: the People lookups compare in `People.UserName`'s collation and the Events lookups in the Events default, so the two must be the same collation (M14-D4) -- `db:check` reports a difference as a FAIL under "Cross-target", and the board does not work around one. In the organization both have been verified as `Hebrew_CI_AS`, case-insensitive. A case-sensitive Events default would still need a decision first. 0005 itself refuses to run unless `Events_Users`' six display columns still have their 0001 type, length and the database's default collation, because `ALTER COLUMN` without `COLLATE` would otherwise replace their collation silently. On Azure SQL DEV all of these are `SQL_Latin1_General_CP1_CI_AS`, case-insensitive. |
 | **Permissions** | Whether the deployment account may create the application's tables. |
 | **Locking / runtime behaviour** | `UPDLOCK` semantics under that server's optimizer, and `@@ROWCOUNT` behaviour in its engine — including C5's soft delete racing edits, lifecycle transitions, seat claims and the event-locked registration transitions, verified so far only on Azure SQL DEV (see "Soft deletion (C5)"); and C6's attendance-aware seat claims, run on Azure SQL DEV over HTTP and checked statically by `check:tsql`, but likewise never on a real 2008 R2. M12's audit log adds one more: Azure SQL DEV runs with `READ_COMMITTED_SNAPSHOT`, so ordinary readers there do not block an audit `INSERT`. Under 2008 R2's default `READ COMMITTED` without it, a long-running query against `Events_AuditLog` can make audit writes wait and hit their 1,500 ms deadline, losing those rows (logged as `audit.write_failed`); the business result is unaffected. |
 

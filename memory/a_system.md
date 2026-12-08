@@ -204,8 +204,12 @@ never cached. In order, the first failing step deciding:
    not accept (a `#`, Hebrew letters) is `unsupported`: not eligible — the
    pattern is not widened;
 5. **one directory read** ([lib/data/people.ts](../lib/data/people.ts)): the
-   People rows for the username (`TOP 2`), each with its `Events_UserRoles`
-   row and `Events_Users` mapping row. The People name comes from
+   People rows for the username (`TOP 2`), read from People's server, then —
+   only if there is a row — each one's `Events_UserRoles` row and
+   `Events_Users` mapping row, read from the Events server (M14, "Two SQL
+   Server instances" below). Either server failing is an error, never "not
+   eligible", and a missing People connection is `auth.misconfigured`
+   `people_connection_missing`. The People name comes from
    `EVENTS_PEOPLE_TABLE` (default `dbo.People`), validated and bracket-quoted by
    [lib/data/peopleTable.mts](../lib/data/peopleTable.mts); the username is a
    parameter. None, two, inactive, or a People spelling a session cannot
@@ -470,11 +474,13 @@ repository). IIS, with Windows authentication, serves `/MFT_Events` and
 forwards to Next.js (`next start`) run by PM2; the application reads its
 settings from one `.env.local` in its directory, at build and at start
 ([docs/deployment.md](../docs/deployment.md) "The environment file"), and the
-database scripts read the same file. The Events tables and People are in
-different databases on the same SQL Server instance in production, and in one
-database on DEV. One SQL login, in `EVENTS_DB_CONNECTION_STRING`, serves the
-application and the migrations alike (M13-D-S7-8); its required permissions
-are docs/deployment.md B2, and People stays SELECT-only to it.
+database scripts read the same file. People is on a SQL Server 2008 R2 and the
+Events tables in `EventsBoard` on a SQL Server 2022 in production — two
+instances (M14) — and both are one database on DEV. One SQL login, in
+`EVENTS_DB_CONNECTION_STRING`, serves the application and the migrations on
+the Events database (M13-D-S7-8); a second, SELECT-only login in
+`EVENTS_PEOPLE_DB_CONNECTION_STRING` reads People. Their required permissions
+are docs/deployment.md B2.
 
 **Serving under a base path** (M13 S6, M13-D10 and its S6 correction in
 [dec_log.md](dec_log.md)). In the organization the board is
@@ -561,10 +567,45 @@ Server Component / Route Handler → lib/session, lib/events → lib/db.ts → l
   Server target by `npm run check:tsql`; the contract is
   [docs/sql-server-2008r2-compatibility.md](../docs/sql-server-2008r2-compatibility.md).
 - **Among application modules, [lib/data/client.ts](../lib/data/client.ts)
-  alone reads the connection string and owns the pool's lifecycle**, and it
+  alone reads the connection strings and owns the pools' lifecycle**, and it
   carries the `server-only` marker that protects the chain above it. The
   application's data modules get their connections from it; they import
   `mssql` only for parameter type constants.
+
+**Two SQL Server instances** (M14, [dec_log.md](dec_log.md) 2026-12-07,
+superseding the one-connection part of M13-D2). In the organization People
+is on a SQL Server 2008 R2 and the Events tables (`EventsBoard`) on a SQL
+Server 2022, so no statement may name both.
+
+- **Two pools, two variables, no fallback.** `EVENTS_DB_CONNECTION_STRING`
+  (the Events pool: `getPool()`, `inTransaction`) and
+  `EVENTS_PEOPLE_DB_CONNECTION_STRING` (the People pool, reached only through
+  `readPeople`, a single read with no transaction). Each pool is created on
+  first use, cached on `globalThis`, forgotten on a failed connect or a pool
+  `error` (logged `db.pool_error` with `reason` `events` or `people`) so the
+  next call reconnects; `closePool()` closes both. An unset People string is
+  `PeopleConfigError("people_connection_missing")`, never the Events string.
+  One log redactor masks both strings. On DEV both variables hold the same
+  value: that is two pools on one database, not a two-server test.
+- **Who may read People.** Only [lib/data/people.ts](../lib/data/people.ts)
+  (sign-in's read, the search) and [lib/data/users.ts](../lib/data/users.ts)
+  (the user read) call `readPeople`; no transaction, the migration runner,
+  the seed or the reset can reach it (`check:auth` section 17 pins this).
+  People is only ever read.
+- **How the two are combined.** In the application, after each read, never by
+  a join: People rows are fetched by username, then the Events rows for those
+  usernames (or the reverse for the user read). A batch of usernames is
+  sent as a `VALUES` row constructor with a key per name (at most 500 per
+  statement), so **the database, not JavaScript, decides which spellings are
+  one username**: People in its column's collation, Events with `COLLATE
+  DATABASE_DEFAULT`. That is only sound while the two collations are equal
+  — both `Hebrew_CI_AS` in the organization — which `db:check` verifies and
+  fails otherwise (M14-D4).
+- **What a failure means.** Fail-closed: a People or Events error is a thrown
+  error (500 or `/server-error`), never an empty answer; there is no
+  degraded mode and no substitute data. A user read whose batch carries no
+  username (fixtures only) does not touch People at all, not even its
+  configuration.
 - **The database administration CLIs** — the migration runner and the
   seed/reset tool under `lib/data/`, and the read-only target check under
   `scripts/` — are not part of the application. They read the connection
@@ -1936,7 +1977,7 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | The People search and acting on an employee by username | [lib/people.ts](../lib/people.ts) (server only), the search statement in [lib/data/people.ts](../lib/data/people.ts), the dialog part in [components/events/PeopleSearch.tsx](../components/events/PeopleSearch.tsx) |
 | Sending a share email, for both share routes | [lib/shareEmail.ts](../lib/shareEmail.ts) — server only |
 | Persistence boundary, ids and timestamps | [lib/db.ts](../lib/db.ts) — server only |
-| SQL and data access | [lib/data/](../lib/data/) — server only; connection string and pool in [lib/data/client.ts](../lib/data/client.ts) |
+| SQL and data access | [lib/data/](../lib/data/) — server only; both connection strings and pools in [lib/data/client.ts](../lib/data/client.ts) |
 | Soft deletion, the `DeletedAt IS NULL` read filter and the event-row lock (`lockEvent`) | [lib/data/events.ts](../lib/data/events.ts) |
 | Withdraw, reject and remove under the event-row lock (`transitionRegistration`) | [lib/data/registrations.ts](../lib/data/registrations.ts) |
 | The seat-claim protocol — the only runtime path that may produce `going` | [lib/data/seats.ts](../lib/data/seats.ts) |

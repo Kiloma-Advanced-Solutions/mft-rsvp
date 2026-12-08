@@ -142,8 +142,12 @@ handlers and `lib/events.ts` talk to `db` and know nothing about the driver.
 Server Component / Route Handler → lib/db.ts → lib/data/* → mssql → SQL Server
 ```
 
-The database needs one configuration variable, server-only:
-`EVENTS_DB_CONNECTION_STRING`. (Sharing and email have their own — see
+The database needs two configuration variables, server-only:
+`EVENTS_DB_CONNECTION_STRING` (the board's own tables) and
+`EVENTS_PEOPLE_DB_CONNECTION_STRING` (the read-only People directory; in the
+organization it is on another SQL Server). Both are required; in development
+they hold the same value. The migration, seed and reset commands read only
+the first. (Sharing and email have their own — see
 [Email](#email).) Copy `.env.example` to `.env.local` and fill it
 in; `.env.local` is git-ignored and is the only place a real connection string
 ever lives.
@@ -152,7 +156,7 @@ ever lives.
 
 ```bash
 npm install
-cp .env.example .env.local       # then set EVENTS_DB_CONNECTION_STRING and EVENTS_SESSION_SECRET
+cp .env.example .env.local       # then set both connection strings and EVENTS_SESSION_SECRET
 npm run db:check                 # read-only: can we reach the target at all?
 npm run db:migrate               # create this application's tables
 npm run db:seed                  # 12 events, 5 people — into an empty schema

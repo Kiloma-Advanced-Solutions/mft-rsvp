@@ -518,6 +518,35 @@ for (const [label, connectionString] of EXTRACTION) {
   }
 }
 
+/* ----------------------------------- 10. two connection strings (M14-D1) */
+
+/**
+ * The application and `db:check` hold two connection strings -- Events and
+ * People -- and build one redactor from both, so the longest-first rule holds
+ * across them. Applying two redactors one after the other would not: here the
+ * Events host is a piece of the People password, so masking the host first
+ * would cut the password apart and leave the rest of it readable.
+ */
+{
+  const events = "Server=tcp:events-host.example.net,1433;Database=EvDb;User Id=ev;Password=EventsSynthetic-Pw1";
+  const people = "Server=people-host.example.org;Database=PeDb;User Id=pe;Password=pre-events-host.example.net-post-Pw2";
+  const redact = createRedactor(events, people);
+  const line =
+    "events-host.example.net:1433 refused EventsSynthetic-Pw1; people-host.example.org refused pre-events-host.example.net-post-Pw2";
+  const masked = redact(line);
+  add(
+    "two strings: every password and host of both is masked",
+    !/EventsSynthetic-Pw1|pre-|-post-Pw2|events-host\.example\.net|people-host\.example\.org/.test(masked),
+    masked,
+  );
+  add(
+    "two strings: one redactor over both masks what two in sequence would cut apart",
+    !createRedactor(events, people)("x pre-events-host.example.net-post-Pw2 y").includes("post-Pw2") &&
+      createRedactor(people)(createRedactor(events)("x pre-events-host.example.net-post-Pw2 y")).includes("post-Pw2"),
+  );
+  add("two strings: one string alone behaves as before", createRedactor(events)(line) === createRedactor(events, "")(line));
+}
+
 /* ------------------------------------------------------------------ report */
 
 const failed = checks.filter((check) => !check.ok);
