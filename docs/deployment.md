@@ -659,10 +659,16 @@ The organization's first installation (B3: nothing applied).
   The application is not running yet, so nothing is blocked.
 - **Expected:** exit 0; the output lists 0001–0005 as applied.
 - **If it stops part-way:** each migration commits on its own, so the ones
-  before the failure stay applied and the failing one rolls back. Read the
-  error (a missing permission is the likeliest, B2), fix the cause with the
-  Owner's approval, run `-- --status`, and run `npm run db:migrate` again: it
-  applies only what is still pending. Nothing is to be dropped by hand.
+  listed as `applied` before the failure stay applied. What happened to the
+  failing one is the last line under its `FAILED` line, and it is not always
+  a rollback (C3): only "Rolled back; nothing was applied and nothing was
+  recorded for this migration." — or "Nothing was sent to the database for
+  this migration" — says nothing changed. If the line says the migration
+  "may or may not have been applied", the outcome is **unknown**: follow C3
+  before anything else, and do not re-run. Otherwise read the error (a
+  missing permission is the likeliest, B2), fix the cause with the Owner's
+  approval, run `-- --status`, and run `npm run db:migrate` again: it applies
+  only what is still pending. Nothing is to be dropped by hand.
 - **Never:** `npm run db:seed` or `npm run db:reset` — both refuse here
   (`NODE_ENV=production`), and both load demonstration fixtures.
 
@@ -774,13 +780,27 @@ fresh installation the tables are empty and nothing else uses them yet.
 
 ### C3. When it fails, and after it succeeds
 
-- **It fails before committing** (a batch error, the precondition, a
-  timeout): the runner rolls the transaction back, and the database is as
-  before, history included. Read the error, fix the cause, and get approval
-  again before re-running.
-- **The outcome is unknown** (the connection dropped while committing): the
-  runner says so and does not guess. Run `--status` before anything else; it
-  answers from the history table.
+The runner prints what it knows about the failing migration on the last line
+under its `FAILED` line, and claims a rollback only when one is confirmed.
+
+- **Confirmed rollback** — the line reads "Rolled back; nothing was applied
+  and nothing was recorded for this migration." (a batch error, the
+  precondition, a timeout, with the rollback acknowledged), or "Nothing was
+  sent to the database for this migration; it was not started.": the
+  database is as before, history included. Read the error, fix the cause,
+  and get approval again before re-running.
+- **Unknown outcome** — the line says the migration "may or may not have
+  been applied": either the commit was sent and never acknowledged (the
+  connection dropped while committing), or the work failed and the rollback
+  could not be confirmed. This is **not** a rollback, and nothing is re-run
+  on the strength of it. The DBA first confirms that no session of the
+  board's login is still open on the Events database, since an open
+  transaction still holds its changes and its locks. Then run
+  `npm run db:migrate -- --status`: each migration writes its history row in
+  the same transaction as its changes, so a migration the history lists is
+  applied and one it does not list is not. If it is listed, it is done; if
+  not, fix the cause and re-run with approval. If `--status` cannot answer,
+  stop: the DBA inspects the database before anything else.
 - **It committed.** There is **no down-migration**, and none is to be written
   in a hurry. Reversing it would need a new, separately reviewed migration, or
   a restore of the B4 backup by the DBA — which also discards every change made
@@ -1043,7 +1063,7 @@ cause; the log never carries the person's identity.
 | Sign-in goes to the server error page, or pages fail with a 500, while `db:check`'s Events section passes | at sign-in `auth.sign_in_failed` `unexpected`; possibly `db.pool_error` with `reason` `people` | People's server unreachable (network, firewall, TLS with 2008 R2), its login refused, or its `SELECT` grant missing — sign-in never treats this as "not eligible" | `npm run db:check`, People section (B1–B3) |
 | Sign-in goes to the server error page | `auth.session_self_check_failed` | The token just signed did not verify with the same configuration | Not expected with a valid secret; keep the log line and report it to Dev |
 | Board pages fail with a 500, sign-in may work | `db.pool_error` with `reason` `events`, or none specific | The Events connection | `npm run db:check`, Events section (B1–B3) |
-| `npm run db:migrate` reports a permission error | On the console: `FAILED   000n_…` with the database's message, or `db:migrate aborted` | The Events login lacks a migration permission (B2) — on a fresh installation, `REFERENCES` for 0001's foreign keys is the likeliest | That migration rolled back, earlier ones stay applied; the DBA grants what B2 lists, with the Owner's approval, then `npm run db:migrate` again (C-fresh or C1) |
+| `npm run db:migrate` reports a permission error | On the console: `FAILED   000n_…` with the database's message, or `db:migrate aborted` | The Events login lacks a migration permission (B2) — on a fresh installation, `REFERENCES` for 0001's foreign keys is the likeliest | Earlier ones stay applied; for the failing one, go by its outcome line (C3) — only "Rolled back; …" confirms a rollback, and "may or may not have been applied" means C3's unknown-outcome steps first. Then the DBA grants what B2 lists, with the Owner's approval, and `npm run db:migrate` runs again (C-fresh or C1) |
 | `db:check` or the migration works, but the application cannot connect or connects differently | `db.pool_error` | A `$` in `EVENTS_DB_CONNECTION_STRING` or `EVENTS_PEOPLE_DB_CONNECTION_STRING`, read differently by Next.js and the scripts | [Rule 3](#precedence-and-the-rules-that-follow-from-it): a value without `$` |
 | A signed-in person is sent to sign in again | `auth.session_rejected` (`expired`, `identity_mismatch`, …) | The hour passed, or the cookie arrived with another person's identity | Expected behaviour |
 | Every URL is a 404 | — | IIS strips the prefix or changes its case | D3 |
