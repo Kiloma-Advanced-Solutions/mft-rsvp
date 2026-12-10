@@ -95,7 +95,7 @@ function readEventsConnectionString(): string {
   if (value === undefined || value.trim() === "") {
     // Names the variable, never its value.
     throw new Error(
-      `${CONNECTION_STRING_VAR} is not set. Copy .env.example to .env.local and ` +
+      `${CONNECTION_STRING_VAR} is not set. Copy .env.example to .env and ` +
         `set it to the SQL Server connection string for your environment.`,
     );
   }

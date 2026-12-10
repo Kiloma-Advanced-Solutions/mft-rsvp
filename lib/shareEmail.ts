@@ -32,7 +32,7 @@ import "server-only";
 
 import { ApiError, jsonOk } from "./api";
 import { closedReason } from "./apiHandler";
-import { isDevelopment } from "./auth/routes";
+import { personasEnabled } from "./auth/mode";
 import { EMAIL_API_FETCH_TIMEOUT_MS } from "./emails/recipientEmail";
 import type { SendEventShareEmailResult } from "./emails/types";
 import { getEventForViewer } from "./events";
@@ -122,7 +122,7 @@ export async function shareEvent<Named>(
   // the answer does not say which it was.
   const resolved = await recipient.find(named, event);
   if (!resolved) throw ApiError.notFound();
-  if (!isAddressable(resolved, { development: isDevelopment() })) {
+  if (!isAddressable(resolved, { personas: personasEnabled() })) {
     throw ApiError.notFound(undefined, "recipient_unavailable");
   }
   const person = resolved.user;

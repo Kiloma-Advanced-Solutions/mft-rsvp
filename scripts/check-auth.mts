@@ -117,7 +117,10 @@ const { existsSync, readFileSync } = await import("node:fs");
 import type { AuditInput } from "../lib/audit.ts";
 import type { User } from "../lib/types.ts";
 const { isDevelopment, readSessionConfig } = await import("../lib/auth/config.ts");
-const { checkIdentity, isUsername, parseIisIdentity, sameIdentity } = await import("../lib/auth/identity.ts");
+const { checkIdentity, isLoopbackHost, isUsername, localModeRefusal, parseIisIdentity, sameIdentity } = await import(
+  "../lib/auth/identity.ts"
+);
+const { personasEnabled, readAuthSettings } = await import("../lib/auth/mode.ts");
 const { MAX_TOKEN_LENGTH, SESSION_AUDIENCE, SESSION_TTL_SECONDS, signSession, verifySession } = await import(
   "../lib/auth/token.ts"
 );
@@ -194,6 +197,37 @@ async function expectRejected(name: string, token: string | undefined, reasons: 
   add(name, !result.ok && reasons.includes(result.reason), JSON.stringify(result.ok ? "accepted" : result.reason));
 }
 
+/**
+ * Runs `work` as code from a production build would: `next build` replaces
+ * `process.env.NODE_ENV` inside `builtForDevelopment()` with "production",
+ * and setting it here stands in for that replacement. Whatever `env` the
+ * code is then handed -- `NODE_ENV=development` included -- is runtime only.
+ */
+function asProductionBuild<T>(work: () => T): T {
+  const processEnv = process.env as Record<string, string | undefined>;
+  const saved = processEnv.NODE_ENV;
+  processEnv.NODE_ENV = "production";
+  try {
+    return work();
+  } finally {
+    if (saved === undefined) delete processEnv.NODE_ENV;
+    else processEnv.NODE_ENV = saved;
+  }
+}
+
+/** `asProductionBuild` for async work: the build stays "production" until it settles. */
+async function asProductionBuildAsync<T>(work: () => Promise<T>): Promise<T> {
+  const processEnv = process.env as Record<string, string | undefined>;
+  const saved = processEnv.NODE_ENV;
+  processEnv.NODE_ENV = "production";
+  try {
+    return await work();
+  } finally {
+    if (saved === undefined) delete processEnv.NODE_ENV;
+    else processEnv.NODE_ENV = saved;
+  }
+}
+
 /* ------------------------------------------------------------ 1. configuration */
 
 {
@@ -248,19 +282,7 @@ async function expectRejected(name: string, token: string | undefined, reasons: 
   );
   add(
     "config: a production build is never a development server, whatever NODE_ENV it is started with",
-    (() => {
-      // `next build` replaces `process.env.NODE_ENV` inside isDevelopment with
-      // "production"; setting it here stands in for that replacement.
-      const processEnv = process.env as Record<string, string | undefined>;
-      const saved = processEnv.NODE_ENV;
-      processEnv.NODE_ENV = "production";
-      try {
-        return !isDevelopment({ NODE_ENV: "development" });
-      } finally {
-        if (saved === undefined) delete processEnv.NODE_ENV;
-        else processEnv.NODE_ENV = saved;
-      }
-    })(),
+    asProductionBuild(() => !isDevelopment({ NODE_ENV: "development" })),
   );
   add(
     "config: the source compares the build's own mode, which next build inlines",
@@ -271,6 +293,116 @@ async function expectRejected(name: string, token: string | undefined, reasons: 
         /return builtForDevelopment\(\) && env\.NODE_ENV === "development";/.test(routes)
       );
     })(),
+  );
+}
+
+/* ------------------------------------------------ 1b. authentication modes (M15) */
+
+{
+  const DEV_BUILD = { NODE_ENV: "development" };
+  const settings = (env: Record<string, string | undefined>) => {
+    const result = readAuthSettings(env);
+    return result.ok ? `${result.settings.mode}:${result.settings.localUsername ?? "-"}` : result.problem;
+  };
+
+  add(
+    "mode: unset or empty is iis, in development and production alike",
+    settings({}) === "iis:-" && settings({ EVENTS_AUTH_MODE: "" }) === "iis:-" && settings({ EVENTS_AUTH_MODE: "  " }) === "iis:-" &&
+      settings(DEV_BUILD) === "iis:-" && settings({ NODE_ENV: "production" }) === "iis:-",
+  );
+  add(
+    "mode: iis, local and personas are the only values; anything else fails closed",
+    settings({ ...DEV_BUILD, EVENTS_AUTH_MODE: "iis" }) === "iis:-" &&
+      settings({ ...DEV_BUILD, EVENTS_AUTH_MODE: "personas" }) === "personas:-" &&
+      ["IIS", "Local", "persona", "windows", "none", "true", "iis,local"].every(
+        (value) => settings({ ...DEV_BUILD, EVENTS_AUTH_MODE: value, EVENTS_LOCAL_USERNAME: USERNAME }) === "auth_mode_invalid",
+      ),
+  );
+  add(
+    "mode: local needs a username; the configured one is kept as written",
+    settings({ ...DEV_BUILD, EVENTS_AUTH_MODE: "local" }) === "local_username_missing" &&
+      settings({ ...DEV_BUILD, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: " " }) === "local_username_missing" &&
+      settings({ ...DEV_BUILD, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: " Synth.User " }) === "local:Synth.User",
+  );
+  add(
+    "mode: a local username with a domain, Bearer, @, a space or dev: fails closed",
+    [`${DOMAIN}\\${USERNAME}`, `Bearer ${USERNAME}`, "synth.user@example.invalid", "synth user", `dev:${UID}`, "u".repeat(51)].every(
+      (value) => settings({ ...DEV_BUILD, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: value }) === "local_username_invalid",
+    ),
+  );
+  add(
+    "mode: iis never reads the local username -- no fallback to it",
+    settings({ ...DEV_BUILD, EVENTS_LOCAL_USERNAME: USERNAME }) === "iis:-" &&
+      settings({ NODE_ENV: "production", EVENTS_AUTH_MODE: "iis", EVENTS_LOCAL_USERNAME: USERNAME }) === "iis:-",
+  );
+  add(
+    "mode: local and personas need NODE_ENV=development at runtime",
+    ["production", "test", undefined].every(
+      (nodeEnv) =>
+        settings({ NODE_ENV: nodeEnv, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME }) === "auth_mode_requires_development" &&
+        settings({ NODE_ENV: nodeEnv, EVENTS_AUTH_MODE: "personas" }) === "auth_mode_requires_development",
+    ),
+  );
+  add(
+    "mode: a production build refuses local and personas even when started with NODE_ENV=development",
+    asProductionBuild(
+      () =>
+        settings({ ...DEV_BUILD, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME }) === "auth_mode_requires_development" &&
+        settings({ ...DEV_BUILD, EVENTS_AUTH_MODE: "personas" }) === "auth_mode_requires_development" &&
+        settings({ ...DEV_BUILD, EVENTS_AUTH_MODE: "iis" }) === "iis:-" &&
+        !personasEnabled({ ...DEV_BUILD, EVENTS_AUTH_MODE: "personas" }),
+    ),
+  );
+  add(
+    "mode: personas are enabled only in personas mode on a development server",
+    personasEnabled({ ...DEV_BUILD, EVENTS_AUTH_MODE: "personas" }) &&
+      !personasEnabled(DEV_BUILD) &&
+      !personasEnabled({ ...DEV_BUILD, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME }) &&
+      !personasEnabled({ NODE_ENV: "production", EVENTS_AUTH_MODE: "personas" }) &&
+      !personasEnabled({ ...DEV_BUILD, EVENTS_AUTH_MODE: "Personas" }),
+  );
+  add(
+    "mode: the session configuration refuses a refused mode, naming the rule and never the value",
+    (() => {
+      const result = readSessionConfig({ EVENTS_SESSION_SECRET: SECRET_TEXT, NODE_ENV: "production", EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME });
+      return !result.ok && result.problem === "auth_mode_requires_development" && !JSON.stringify(result).includes(USERNAME);
+    })(),
+  );
+  add(
+    "mode: the session configuration carries the mode and the local username",
+    (() => {
+      const result = readSessionConfig({ EVENTS_SESSION_SECRET: SECRET_TEXT, ...DEV_BUILD, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME });
+      return result.ok && result.config.settings.mode === "local" && result.config.settings.localUsername === USERNAME;
+    })(),
+  );
+  add(
+    "mode: the mode module is proxy-safe -- not server-only, and its only imports are routes and username",
+    (() => {
+      const mode = readFileSync(new URL("../lib/auth/mode.ts", import.meta.url), "utf8");
+      const username = readFileSync(new URL("../lib/auth/username.ts", import.meta.url), "utf8");
+      const imports = [...mode.matchAll(/^import .* from "([^"]+)";$/gm)].map((match) => match[1]).sort().join(",");
+      return !mode.includes('"server-only"') && !username.includes('"server-only"') && !/^import /m.test(username) &&
+        imports === "./routes.ts,./username.ts";
+    })(),
+  );
+
+  add(
+    "local: loopback hosts are localhost, 127.0.0.1 and [::1], with or without a port",
+    ["localhost", "localhost:3000", "LOCALHOST:3000", "127.0.0.1", "127.0.0.1:8080", "[::1]", "[::1]:3000"].every(isLoopbackHost),
+  );
+  add(
+    "local: any other Host is not loopback",
+    [null, undefined, "", "events.example.invalid", "10.0.0.5:3000", "127.0.0.2", "localhost.example.invalid", "evil.localhost",
+      "localhost:3000@evil.example.invalid", "::1", "127.0.0.1:3000:1", "0.0.0.0:3000"].every((host) => !isLoopbackHost(host)),
+  );
+  add(
+    "local: an Authorization header trips first, then a non-loopback Host",
+    localModeRefusal({ authorization: `Bearer ${USERNAME}`, host: "localhost:3000" }) === "local_authorization_present" &&
+      localModeRefusal({ authorization: "Negotiate abc", host: "events.example.invalid" }) === "local_authorization_present" &&
+      localModeRefusal({ authorization: null, host: "events.example.invalid" }) === "local_host_refused" &&
+      localModeRefusal({ authorization: undefined, host: null }) === "local_host_refused" &&
+      localModeRefusal({ authorization: "  ", host: "127.0.0.1:3000" }) === null &&
+      localModeRefusal({ authorization: null, host: "localhost:3000" }) === null,
   );
 }
 
@@ -516,24 +648,44 @@ async function expectRejected(name: string, token: string | undefined, reasons: 
   add("identity: a different username does not match", !sameIdentity("synth.user", "synth.user2"));
   add("identity: a development subject never matches", !sameIdentity(`dev:${UID}`, "dev"));
 
-  const prod = { domain: DOMAIN, development: false };
-  const devServer = { domain: DOMAIN, development: true };
-  const check = (raw: string | null | undefined, sub: string, options = prod) => {
-    const result = checkIdentity(raw, sub, options);
-    return result.ok ? "ok" : result.reason;
+  // The mode decides, never the build (M15): `iis` is the same check under
+  // `next dev` and `next start`.
+  const iis = { domain: DOMAIN, settings: { mode: "iis", localUsername: null } } as const;
+  const personas = { domain: DOMAIN, settings: { mode: "personas", localUsername: null } } as const;
+  const local = { domain: DOMAIN, settings: { mode: "local", localUsername: USERNAME } } as const;
+  type CheckOptions = typeof iis | typeof personas | typeof local;
+  const check = (raw: string | null | undefined, sub: string, options: CheckOptions = iis, host: string | null = null) => {
+    const result = checkIdentity({ authorization: raw, host }, sub, options);
+    return result.ok ? "ok" : result.reason === "identity_unavailable" ? `${result.reason}:${result.detail}` : result.reason;
   };
-  add("check: a matching identity passes", check("Bearer SYNTHDOM\\Synth.User", USERNAME) === "ok");
-  add("check: a missing identity in production is unavailable", check(undefined, USERNAME) === "identity_unavailable");
-  add("check: a missing identity on a development server passes", check(undefined, `dev:${UID}`, devServer) === "ok");
-  add("check: a malformed identity is unavailable, in production", check("Basic abc", USERNAME) === "identity_unavailable");
+  add("check: iis, a matching identity passes", check("Bearer SYNTHDOM\\Synth.User", USERNAME) === "ok");
+  add("check: iis, a missing identity is unavailable -- on a development server too", check(undefined, USERNAME) === "identity_unavailable:identity_unavailable");
+  add("check: iis, a malformed identity is unavailable", check("Basic abc", USERNAME) === "identity_unavailable:identity_unavailable");
+  add("check: iis, somebody else's identity is a mismatch", check("SYNTHDOM\\other.user", USERNAME) === "identity_mismatch");
+  add("check: personas, a missing identity passes", check(undefined, `dev:${UID}`, personas) === "ok");
   add(
-    "check: a malformed identity is unavailable on a development server too",
-    check("Basic abc", USERNAME, devServer) === "identity_unavailable",
+    "check: personas, a malformed identity is unavailable",
+    check("Basic abc", USERNAME, personas) === "identity_unavailable:identity_unavailable",
   );
-  add("check: somebody else's identity is a mismatch", check("SYNTHDOM\\other.user", USERNAME) === "identity_mismatch");
   add(
-    "check: a development session under a real identity is a mismatch",
-    check("SYNTHDOM\\synth.user", `dev:${UID}`, devServer) === "identity_mismatch",
+    "check: personas, a development session under a real identity is a mismatch",
+    check("SYNTHDOM\\synth.user", `dev:${UID}`, personas) === "identity_mismatch",
+  );
+  add("check: local, the configured username on loopback passes", check(null, USERNAME, local, "localhost:3000") === "ok");
+  add("check: local, the username compares without regard to case", check(null, "SYNTH.USER", local, "127.0.0.1:3000") === "ok");
+  add(
+    "check: local, a session for somebody else is a mismatch -- the setting changed, or it came from iis",
+    check(null, "other.user", local, "localhost:3000") === "identity_mismatch" && check(null, `dev:${UID}`, local, "localhost:3000") === "identity_mismatch",
+  );
+  add(
+    "check: local, any Authorization header is refused, even the configured user's own",
+    check(`Bearer ${DOMAIN}\\${USERNAME}`, USERNAME, local, "localhost:3000") === "identity_unavailable:local_authorization_present" &&
+      check(USERNAME, USERNAME, local, "localhost:3000") === "identity_unavailable:local_authorization_present",
+  );
+  add(
+    "check: local, a non-loopback Host is refused",
+    check(null, USERNAME, local, "events.example.invalid") === "identity_unavailable:local_host_refused" &&
+      check(null, USERNAME, local, null) === "identity_unavailable:local_host_refused",
   );
 }
 
@@ -574,7 +726,8 @@ async function expectRejected(name: string, token: string | undefined, reasons: 
     }
     results.push(readSessionConfig({ EVENTS_SESSION_SECRET: "too-short-synthetic" }));
     results.push(parseIisIdentity("Basic c3ludGg6cHc=", DOMAIN));
-    results.push(checkIdentity("SYNTHDOM\\other.user", USERNAME, { domain: DOMAIN, development: false }));
+    results.push(checkIdentity({ authorization: "SYNTHDOM\\other.user", host: null }, USERNAME, { domain: DOMAIN, settings: { mode: "iis", localUsername: null } }));
+    results.push(checkIdentity({ authorization: null, host: "other.user.example.invalid" }, USERNAME, { domain: DOMAIN, settings: { mode: "local", localUsername: USERNAME } }));
   } finally {
     Object.assign(console, { log: originals.log, info: originals.info, warn: originals.warn, error: originals.error, debug: originals.debug });
     process.stdout.write = originals.out;
@@ -594,7 +747,7 @@ async function expectRejected(name: string, token: string | undefined, reasons: 
     // `reason` for a token or an identity, `problem` for the configuration.
     rejected.every((result) => {
       const keys = Object.keys(result as object).sort().join(",");
-      return keys === "ok,reason" || keys === "ok,problem";
+      return keys === "ok,reason" || keys === "ok,problem" || keys === "detail,ok,reason";
     }),
   );
   add("leaks: a refused token never carries the name", !refusals.includes(NAME));
@@ -607,7 +760,13 @@ const REQUEST_ID = "5e6f7a8b-1111-4222-8333-444455556666";
 /** A development fixture, for the persona tokens below (M13 S4: a development token must name one). */
 const PERSONA_ID = SEED_USER_IDS.daniel;
 const PERSONA = { kind: "development", uid: PERSONA_ID, name: NAME, role: "member" } as const;
-const DEV_ENV = { NODE_ENV: "development", EVENTS_SESSION_SECRET: SECRET_TEXT };
+/** A development server in personas mode, where every persona test runs (M15). */
+const DEV_ENV = { NODE_ENV: "development", EVENTS_SESSION_SECRET: SECRET_TEXT, EVENTS_AUTH_MODE: "personas" };
+/** A development server in the default mode, iis (M15). */
+const DEV_IIS_ENV = { NODE_ENV: "development", EVENTS_SESSION_SECRET: SECRET_TEXT, EVENTS_IIS_DOMAIN: DOMAIN };
+/** A development server in local mode, signed in as the synthetic user (M15). */
+const DEV_LOCAL_ENV = { NODE_ENV: "development", EVENTS_SESSION_SECRET: SECRET_TEXT, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME };
+const LOOPBACK = "localhost:3000";
 const PROD_ENV = { NODE_ENV: "production", EVENTS_SESSION_SECRET: SECRET_TEXT, EVENTS_IIS_DOMAIN: DOMAIN };
 const IIS_SELF = `Bearer ${DOMAIN}\\${USERNAME}`;
 
@@ -621,6 +780,7 @@ type Sources = {
   env: Record<string, string | undefined>;
   cookie?: string;
   authorization?: string | null;
+  host?: string | null;
 };
 
 /**
@@ -631,6 +791,7 @@ function resolverFor(options: Sources) {
   return createCurrentUserResolver({
     readSessionCookie: async () => options.cookie,
     readAuthorization: async () => options.authorization ?? null,
+    readHost: async () => options.host ?? null,
     env: options.env,
     now: () => NOW,
   });
@@ -790,6 +951,88 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
     outcome(gone),
   );
 
+  // M15: iis mode under `next dev` is the same check as under `next start`.
+  const devIis = await attempt({ env: DEV_IIS_ENV, cookie: org, authorization: IIS_SELF });
+  add("session: iis under next dev, a valid token and a matching identity resolve the user", outcome(devIis) === "ok" && devIis.user?.id === UID, outcome(devIis));
+  const devIisNoHeader = await attempt({ env: DEV_IIS_ENV, cookie: org });
+  add(
+    "session: iis under next dev, no IIS identity -> 401 identity_unavailable (no development exemption)",
+    outcome(devIisNoHeader) === "401 identity_unavailable identity_unavailable",
+    outcome(devIisNoHeader),
+  );
+  const devIisNoHeaderWithLocal = await attempt({ env: { ...DEV_IIS_ENV, EVENTS_LOCAL_USERNAME: USERNAME }, cookie: org, host: LOOPBACK });
+  add(
+    "session: iis under next dev never falls back to a configured username",
+    outcome(devIisNoHeaderWithLocal) === "401 identity_unavailable identity_unavailable",
+    outcome(devIisNoHeaderWithLocal),
+  );
+  const devIisPersona = await attempt({ env: DEV_IIS_ENV, cookie: dev });
+  add("session: iis under next dev, a persona token -> 401 dev_token", outcome(devIisPersona) === "401 session_expired dev_token", outcome(devIisPersona));
+
+  // M15: local mode -- the configured username, behind the two tripwires.
+  const localOk = await attempt({ env: DEV_LOCAL_ENV, cookie: org, host: LOOPBACK });
+  add(
+    "session: local, the configured user's token on loopback resolves, with no IIS header",
+    outcome(localOk) === "ok" && localOk.user?.id === UID && localOk.user?.role === "organizer",
+    outcome(localOk),
+  );
+  const localHeader = await attempt({ env: DEV_LOCAL_ENV, cookie: org, host: LOOPBACK, authorization: IIS_SELF });
+  add(
+    "session: local, a request with an Authorization header -> 401 identity_unavailable local_authorization_present",
+    outcome(localHeader) === "401 identity_unavailable local_authorization_present",
+    outcome(localHeader),
+  );
+  const localHost = await attempt({ env: DEV_LOCAL_ENV, cookie: org, host: "events.example.invalid" });
+  add(
+    "session: local, a non-loopback Host -> 401 identity_unavailable local_host_refused",
+    outcome(localHost) === "401 identity_unavailable local_host_refused",
+    outcome(localHost),
+  );
+  const localOther = await attempt({ env: { ...DEV_LOCAL_ENV, EVENTS_LOCAL_USERNAME: "other.user" }, cookie: org, host: LOOPBACK });
+  add(
+    "session: local, after the username changes the old session -> 401 session_expired identity_mismatch",
+    outcome(localOther) === "401 session_expired identity_mismatch",
+    outcome(localOther),
+  );
+  const localPersona = await attempt({ env: DEV_LOCAL_ENV, cookie: dev, host: LOOPBACK });
+  add("session: local, a persona token -> 401 dev_token", outcome(localPersona) === "401 session_expired dev_token", outcome(localPersona));
+  const localMissing = await attempt({ env: DEV_LOCAL_ENV, host: LOOPBACK });
+  add("session: local, no cookie -> 401 session_expired missing", outcome(localMissing) === "401 session_expired missing", outcome(localMissing));
+
+  // M15, D6: personas mode refuses an organizational session.
+  const personasOrg = await attempt({ env: DEV_ENV, cookie: org });
+  add(
+    "session: personas, an organizational token -> 401 session_expired not_persona",
+    outcome(personasOrg) === "401 session_expired not_persona",
+    outcome(personasOrg),
+  );
+
+  // M15: a production build never runs local or personas, even started with NODE_ENV=development.
+  for (const [label, env] of [
+    ["local, started with NODE_ENV=development", DEV_LOCAL_ENV],
+    ["personas, started with NODE_ENV=development", DEV_ENV],
+  ] as const) {
+    const refused = await asProductionBuildAsync(() => attempt({ env, cookie: label.startsWith("local") ? org : dev, host: LOOPBACK }));
+    add(
+      `session: a production build in ${label} -> 500 session_misconfigured, no fallback`,
+      outcome(refused) === "500 internal session_misconfigured" && refused.user === undefined,
+      outcome(refused),
+    );
+  }
+  for (const env of [
+    { ...PROD_ENV, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME },
+    { ...PROD_ENV, EVENTS_AUTH_MODE: "personas" },
+    { ...DEV_IIS_ENV, EVENTS_AUTH_MODE: "Windows" },
+    { ...DEV_LOCAL_ENV, EVENTS_LOCAL_USERNAME: `${DOMAIN}\\${USERNAME}` },
+  ]) {
+    const refused = await attempt({ env, cookie: org, authorization: IIS_SELF, host: LOOPBACK });
+    add(
+      `session: mode ${env.EVENTS_AUTH_MODE} with NODE_ENV=${env.NODE_ENV}${env.EVENTS_AUTH_MODE === "local" ? " and that username" : ""} -> 500, never iis`,
+      outcome(refused) === "500 internal session_misconfigured" && refused.user === undefined,
+      outcome(refused),
+    );
+  }
+
   for (const env of [{ NODE_ENV: "development" }, { NODE_ENV: "production", EVENTS_IIS_DOMAIN: DOMAIN }]) {
     const misconfigured = await attempt({ env, authorization: IIS_SELF });
     add(
@@ -847,10 +1090,23 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
       return error instanceof ApiError ? String(error.status) : "threw";
     }
   };
-  add("personas: the route is available on a development server", status({ NODE_ENV: "development" }) === "available");
   add(
-    "personas: the route is 404 in production, test, or with NODE_ENV unset",
-    status({ NODE_ENV: "production" }) === "404" && status({ NODE_ENV: "test" }) === "404" && status({}) === "404",
+    "personas: the route is available in personas mode on a development server",
+    status({ NODE_ENV: "development", EVENTS_AUTH_MODE: "personas" }) === "available",
+  );
+  add(
+    "personas: the route is 404 on a development server in iis or local mode",
+    status({ NODE_ENV: "development" }) === "404" &&
+      status({ NODE_ENV: "development", EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME }) === "404",
+  );
+  add(
+    "personas: the route is 404 in production, test, or with NODE_ENV unset -- personas mode included",
+    ["production", "test", undefined].every((nodeEnv) => status({ NODE_ENV: nodeEnv, EVENTS_AUTH_MODE: "personas" }) === "404") &&
+      status({}) === "404",
+  );
+  add(
+    "personas: the route is 404 in a production build started with NODE_ENV=development",
+    asProductionBuild(() => status({ NODE_ENV: "development", EVENTS_AUTH_MODE: "personas" }) === "404"),
   );
 
   const route = readFileSync(new URL("../app/api/session/route.ts", import.meta.url), "utf8");
@@ -864,8 +1120,8 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
 
   const session = readFileSync(new URL("../lib/session.ts", import.meta.url), "utf8");
   add(
-    "personas: listPersonas is empty outside development, reads just the five and filters to fixtures",
-    /if \(!isDevelopment\(\)\) return \[\];/.test(session) && session.includes("db.users.getMany(PERSONA_ORDER)") &&
+    "personas: listPersonas is empty outside personas mode, reads just the five and filters to fixtures",
+    /if \(!personasEnabled\(\)\) return \[\];/.test(session) && session.includes("db.users.getMany(PERSONA_ORDER)") &&
       session.includes('.filter(({ user, standing }) => standing === "fixture" && isPersonaId(user.id))') && !session.includes("db.users.list("),
   );
 }
@@ -981,7 +1237,13 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
   const rejected = parsed.filter((line) => line.event === "auth.session_rejected");
   const misconfigured = parsed.filter((line) => line.event === "auth.misconfigured");
   add("log: every line the resolver wrote is a JSON auth.* line", parsed.every((line) => String(line.event ?? "").startsWith("auth.")), JSON.stringify(parsed[0]));
-  add("log: one auth.session_rejected line per refusal (14 here)", rejected.length === 14, String(rejected.length));
+  // 14 before M15, and 9 more for the authentication modes.
+  add("log: one auth.session_rejected line per refusal (23 here)", rejected.length === 23, String(rejected.length));
+  add(
+    "log: the local-mode tripwires log their own reasons",
+    rejected.filter((line) => line.reason === "local_authorization_present").length === 1 &&
+      rejected.filter((line) => line.reason === "local_host_refused").length === 1,
+  );
   add(
     "log: each carries component auth, a reason code and the request id",
     rejected.every((line) => line.component === "auth" && typeof line.reason === "string" && line.requestId === REQUEST_ID),
@@ -993,7 +1255,21 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
   );
   add(
     "log: a missing secret is an error line naming the rule",
-    misconfigured.length === 2 && misconfigured.every((line) => line.level === "error" && line.reason === "secret_missing"),
+    misconfigured.filter((line) => line.reason === "secret_missing").length === 2 &&
+      misconfigured.every((line) => line.level === "error"),
+  );
+  add(
+    "log: a refused authentication mode is an error line naming the rule (M15)",
+    JSON.stringify(misconfigured.filter((line) => line.reason !== "secret_missing").map((line) => line.reason)) ===
+      JSON.stringify([
+        "auth_mode_requires_development",
+        "auth_mode_requires_development",
+        "auth_mode_requires_development",
+        "auth_mode_requires_development",
+        "auth_mode_invalid",
+        "local_username_invalid",
+      ]),
+    JSON.stringify(misconfigured.map((line) => line.reason)),
   );
   const text = authLines.join("\n");
   const forbiddenValues = [SECRET_TEXT, USERNAME, "other.user", NAME, UID, DEFAULT_ID, PERSONA_ID, "c3ludGg6cHc=", "eyJ"];
@@ -1052,8 +1328,8 @@ const { fetchJson, RequestError } = await import("../lib/api.ts");
 // The proxy's rule (M13 S3: sign-in in production, the persona choice in development).
 {
   const prod = (pathname: string, extra: Partial<{ method: string; hasSessionCookie: boolean; search: string }> = {}) =>
-    missingSessionRedirect({ method: "GET", pathname, hasSessionCookie: false, development: false, ...extra });
-  const dev = (pathname: string) => missingSessionRedirect({ method: "GET", pathname, hasSessionCookie: false, development: true });
+    missingSessionRedirect({ method: "GET", pathname, hasSessionCookie: false, personas: false, ...extra });
+  const dev = (pathname: string) => missingSessionRedirect({ method: "GET", pathname, hasSessionCookie: false, personas: true });
   add("proxy: production page with no cookie -> sign-in, back to the board", prod("/events") === "/api/user");
   add(
     "proxy: production keeps the page and query it was going to",
@@ -1119,8 +1395,8 @@ const { fetchJson, RequestError } = await import("../lib/api.ts");
 
 // A page's refusal.
 {
-  const PROD = { development: false };
-  const DEV = { development: true };
+  const PROD = { personas: false };
+  const DEV = { personas: true };
   const expired = pageRefusalFor(ApiError.unauthorized("session_expired", "expired"), PROD);
   add(
     "page: production, session_expired -> sign-in, 401, the check's reason",
@@ -1284,10 +1560,10 @@ const { fetchJson, RequestError } = await import("../lib/api.ts");
   add("frame: /server-error touches neither the session module nor the database", !/lib\/session|lib\/db/.test(read("app/server-error/page.tsx")));
   const shell = read("components/layout/AppShell.tsx");
   add(
-    "switcher: rendered only on a development server",
-    /isDevelopment\(\) \? \(\s*<PersonaSwitcher[^]*?\) : \(\s*<CurrentUser/.test(shell) && (shell.match(/<PersonaSwitcher/g) ?? []).length === 1,
+    "switcher: rendered only in personas mode",
+    /personasEnabled\(\) \? \(\s*<PersonaSwitcher[^]*?\) : \(\s*<CurrentUser/.test(shell) && (shell.match(/<PersonaSwitcher/g) ?? []).length === 1,
   );
-  add("switcher: /unauthorized offers personas only in development", /isDevelopment\(\) &&/.test(read("app/unauthorized/page.tsx")));
+  add("switcher: /unauthorized offers personas only in personas mode", /personasEnabled\(\) &&/.test(read("app/unauthorized/page.tsx")));
   const labels = read("lib/labels.ts");
   add("switcher: the footnote no longer says there is no sign-in", !labels.includes("אין התחברות בפרויקט הזה"));
   const session = read("lib/session.ts");
@@ -1443,6 +1719,7 @@ const PERSON: DirectoryEntry = {
 type SignInRun = {
   location: string;
   headerReads: number;
+  hostReads: number;
   lookups: string[];
   mappings: string[];
   issued: SessionSubject[];
@@ -1454,16 +1731,21 @@ type SignInRun = {
 async function signInWith(options: {
   env?: Record<string, string>;
   authorization?: string | null;
+  host?: string | null;
   people?: DirectoryEntry[] | (() => never);
   attempts?: number;
   returnTo?: string;
   issueFails?: unknown;
 }): Promise<SignInRun> {
-  const run: SignInRun = { location: "", headerReads: 0, lookups: [], mappings: [], issued: [], attemptsWritten: [], lines: [] };
+  const run: SignInRun = { location: "", headerReads: 0, hostReads: 0, lookups: [], mappings: [], issued: [], attemptsWritten: [], lines: [] };
   const signIn = createSignIn({
     readAuthorization: async () => {
       run.headerReads += 1;
       return options.authorization === undefined ? `Bearer ${DOMAIN}\\${SIGN_IN_USER}` : options.authorization;
+    },
+    readHost: async () => {
+      run.hostReads += 1;
+      return options.host === undefined ? "localhost:3000" : options.host;
     },
     findPeople: async (userName) => {
       run.lookups.push(userName);
@@ -1512,11 +1794,79 @@ const reasonOf = (run: SignInRun) => {
 const NOT_ELIGIBLE = "/unauthorized?reason=not_eligible";
 
 {
-  // 1. Development reads no identity at all (C3).
+  // 1. Personas mode reads no identity at all (C3; M15).
   const dev = await signInCase({ env: DEV_ENV, authorization: `Bearer ${SIGN_IN_USER}` });
   add(
-    "sign-in: under next dev -> the persona choice, the identity header never read",
-    dev.location === "/unauthorized?reason=no_session" && dev.headerReads === 0 && dev.issued.length === 0,
+    "sign-in: personas mode -> the persona choice, the identity header never read",
+    dev.location === "/unauthorized?reason=no_session" && dev.headerReads === 0 && dev.hostReads === 0 && dev.issued.length === 0,
+  );
+
+  // M15: iis mode under next dev signs in through IIS, exactly as a production build does.
+  const devIis = await signInCase({ env: { ...DEV_IIS_ENV, EVENTS_LOCAL_USERNAME: "someone.else" } });
+  add(
+    "sign-in: iis under next dev -> signs in whoever IIS names, never the configured local username",
+    devIis.location === "/events" && devIis.lookups.join() === SIGN_IN_USER && devIis.issued.length === 1 &&
+      devIis.issued[0].kind === "organizational" && devIis.hostReads === 0 && reasonOf(devIis) === "auth.sign_in:first_sign_in",
+    JSON.stringify({ location: devIis.location, lookups: devIis.lookups, reason: reasonOf(devIis) }),
+  );
+  const devIisNoHeader = await signInCase({ env: { ...DEV_IIS_ENV, EVENTS_LOCAL_USERNAME: SIGN_IN_USER }, authorization: null });
+  add(
+    "sign-in: iis under next dev with no IIS identity -> identity_unavailable, no fallback to the local username",
+    devIisNoHeader.location === "/unauthorized?reason=identity_unavailable" && devIisNoHeader.lookups.length === 0 && devIisNoHeader.issued.length === 0,
+  );
+
+  // M15: local mode -- the configured username through the same People steps.
+  const LOCAL_ENV = { ...DEV_LOCAL_ENV, EVENTS_LOCAL_USERNAME: SIGN_IN_USER };
+  const local = await signInCase({ env: LOCAL_ENV, authorization: null });
+  add(
+    "sign-in: local -> the configured username through People, an organizational session, logged as local",
+    local.location === "/events" && local.lookups.join() === SIGN_IN_USER && local.mappings.join() === "S3.Member" &&
+      local.issued.length === 1 && local.issued[0].kind === "organizational" &&
+      (local.issued[0] as { username?: string }).username === "S3.Member" && reasonOf(local) === "auth.sign_in:first_sign_in_local",
+    JSON.stringify({ location: local.location, reason: reasonOf(local) }),
+  );
+  const localHeader = await signInCase({ env: LOCAL_ENV });
+  add(
+    "sign-in: local, a request with an Authorization header -> identity_unavailable, nothing looked up",
+    localHeader.location === "/unauthorized?reason=identity_unavailable" && localHeader.lookups.length === 0 &&
+      localHeader.issued.length === 0 && reasonOf(localHeader) === "auth.sign_in_refused:local_authorization_present",
+  );
+  const localHost = await signInCase({ env: LOCAL_ENV, authorization: null, host: "events.example.invalid" });
+  add(
+    "sign-in: local, a non-loopback Host -> identity_unavailable, nothing looked up",
+    localHost.location === "/unauthorized?reason=identity_unavailable" && localHost.lookups.length === 0 &&
+      reasonOf(localHost) === "auth.sign_in_refused:local_host_refused",
+  );
+  for (const [label, people, expected] of [
+    ["unknown to People", [], "unknown_user"],
+    ["inactive", [{ ...PERSON, isActive: false }], "inactive"],
+    ["ambiguous", [PERSON, { ...PERSON, mappingId: SIGN_IN_ROW_ID }], "ambiguous_user"],
+  ] as const) {
+    const refused = await signInCase({ env: LOCAL_ENV, authorization: null, people: [...people] });
+    add(
+      `sign-in: local, a configured username ${label} -> not eligible, nothing written`,
+      refused.location === NOT_ELIGIBLE && refused.issued.length === 0 && refused.mappings.length === 0 &&
+        reasonOf(refused) === `auth.sign_in_refused:${expected}`,
+      reasonOf(refused),
+    );
+  }
+  for (const [label, env] of [
+    ["a production build", { ...LOCAL_ENV, NODE_ENV: "production" }],
+    ["a missing username", { ...LOCAL_ENV, EVENTS_LOCAL_USERNAME: "" }],
+    ["an invalid username", { ...LOCAL_ENV, EVENTS_LOCAL_USERNAME: `${DOMAIN}\\${SIGN_IN_USER}` }],
+  ] as const) {
+    const refused = await signInCase({ env, authorization: null });
+    add(
+      `sign-in: local with ${label} -> /server-error, nothing read or written`,
+      refused.location === "/server-error" && refused.lookups.length === 0 && refused.issued.length === 0 && refused.headerReads === 0,
+      reasonOf(refused),
+    );
+  }
+  const prodPersonasRun = await asProductionBuildAsync(() => signInCase({ env: DEV_ENV }));
+  add(
+    "sign-in: personas in a production build started with NODE_ENV=development -> /server-error",
+    prodPersonasRun.location === "/server-error" && prodPersonasRun.issued.length === 0,
+    prodPersonasRun.location,
   );
 
   // 2. Configuration.
@@ -1690,7 +2040,7 @@ const NOT_ELIGIBLE = "/unauthorized?reason=not_eligible";
     "sign-in log: refusals of people who simply are not users are info; the rest warn",
     authOnly
       .filter((line) => line.event === "auth.sign_in_refused")
-      .every((line) => (["development", "unknown_user", "inactive"].includes(String(line.reason)) ? line.level === "info" : line.level === "warn")),
+      .every((line) => (["personas_mode", "unknown_user", "inactive"].includes(String(line.reason)) ? line.level === "info" : line.level === "warn")),
   );
 }
 
@@ -1755,8 +2105,8 @@ function employeeRow(id: string, fields: Partial<UserReadRow> = {}): UserReadRow
   });
 }
 const sid = (n: number) => `5a5a5a5a-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const DEV_SERVER = { development: true };
-const PROD_BUILD = { development: false };
+const DEV_SERVER = { personas: true };
+const PROD_BUILD = { personas: false };
 
 // The resolver: one function, every kind of row.
 {
@@ -2180,7 +2530,7 @@ const PROD_BUILD = { development: false };
   const del = invite.slice(invite.indexOf("export const DELETE"));
   add(
     "invite route (id): refuses an unaddressable person -- fixtures outside development included (D2) -- before any rule or write; revoking does not",
-    /if \(!isAddressable\(resolved, \{ development: isDevelopment\(\) \}\)\) \{\s*throw ApiError\.notFound\(undefined, "invitee_unavailable"\);/.test(post) &&
+    /if \(!isAddressable\(resolved, \{ personas: personasEnabled\(\) \}\)\) \{\s*throw ApiError\.notFound\(undefined, "invitee_unavailable"\);/.test(post) &&
       appearsBefore(post, "isAddressable(resolved", "getInvitationAvailability(") &&
       appearsBefore(post, "isAddressable(resolved", "db.events.invite(") && !del.includes("isAddressable"),
   );
@@ -2188,7 +2538,7 @@ const PROD_BUILD = { development: false };
   const shareBody = share.slice(share.indexOf("export async function shareEvent"));
   add(
     "share (both routes): an unaddressable recipient is the same 404, before the visibility rule and the send; the address is the resolved one",
-    /if \(!isAddressable\(resolved, \{ development: isDevelopment\(\) \}\)\) \{\s*throw ApiError\.notFound\(undefined, "recipient_unavailable"\);/.test(shareBody) &&
+    /if \(!isAddressable\(resolved, \{ personas: personasEnabled\(\) \}\)\) \{\s*throw ApiError\.notFound\(undefined, "recipient_unavailable"\);/.test(shareBody) &&
       appearsBefore(shareBody, "isAddressable(resolved", "canViewEvent(event, person)") &&
       appearsBefore(shareBody, "isAddressable(resolved", "await sendEventShareEmail(") && shareBody.includes("recipientEmail: person.email") &&
       appearsBefore(shareBody, "ApiError.notFound()", "await recipient.read()") && appearsBefore(shareBody, "ApiError.forbidden(", "await recipient.read()") &&
@@ -2529,7 +2879,7 @@ const PROD_BUILD = { development: false };
   const fixture = { ...resolve(readRow({ Id: sid(77), Name: "Fixture Person", Email: "f@example.invalid", Title: "T", Role: "member" })) };
   asked.local = 0;
   const prodFixtures = await run({ rows: [PLAIN], fixtures: [fixture] }, event({ access: "open" }), "invite");
-  const devFixtures = await run({ rows: [PLAIN], fixtures: [fixture], env: { NODE_ENV: "development" } }, event({ access: "invite" }), "invite");
+  const devFixtures = await run({ rows: [PLAIN], fixtures: [fixture], env: { NODE_ENV: "development", EVENTS_AUTH_MODE: "personas" } }, event({ access: "invite" }), "invite");
   add(
     "search (D2): fixtures are read and offered only on a development server -- first, by user id",
     asked.local === 1 && !JSON.stringify(prodFixtures).includes(sid(77)) && devFixtures.people[0]?.userId === sid(77) &&
@@ -3062,10 +3412,10 @@ const throwsBasePathError = (work: () => unknown) => {
 // A page's refusal stays an app path: Next's redirect() in a page adds the prefix itself.
 {
   const refusals = await underBasePath(BP, () => [
-    pageRefusalFor(ApiError.unauthorized("session_expired", "expired"), { development: false })?.target,
-    pageRefusalFor(ApiError.unauthorized("identity_unavailable", "missing"), { development: false })?.target,
-    pageRefusalFor(ApiError.unauthorized("session_expired", "missing"), { development: true })?.target,
-    pageRefusalFor(new ApiError(500, "x", { code: "internal", reason: "session_misconfigured" }), { development: false })?.target,
+    pageRefusalFor(ApiError.unauthorized("session_expired", "expired"), { personas: false })?.target,
+    pageRefusalFor(ApiError.unauthorized("identity_unavailable", "missing"), { personas: false })?.target,
+    pageRefusalFor(ApiError.unauthorized("session_expired", "missing"), { personas: true })?.target,
+    pageRefusalFor(new ApiError(500, "x", { code: "internal", reason: "session_misconfigured" }), { personas: false })?.target,
   ]);
   add(
     "page refusals under a prefix: the targets stay unprefixed (prefixing them here would double it)",

@@ -98,7 +98,8 @@ call a pending request.
 
 ```bash
 npm run typecheck && npm run lint && npm run build && npm run check:tsql \
-  && npm run check:logging && npm run check:redaction && npm run check:auth
+  && npm run check:logging && npm run check:redaction && npm run check:auth \
+  && npm run check:env
 ```
 
 `check:tsql` holds application SQL to the SQL Server 2008 R2 feature floor —
@@ -106,8 +107,11 @@ see [docs/sql-server-2008r2-compatibility.md](docs/sql-server-2008r2-compatibili
 It passes trivially until there is SQL to check.
 `check:logging` and `check:redaction` hold the logging, audit and redaction
 rules above; neither needs a database. `check:auth` holds the session rules
-(signed tokens, the IIS identity check, development-only personas, page
-redirects, `fetchJson`'s reload); it needs no database or server either.
+(signed tokens, the authentication modes, the IIS identity check,
+development-only personas and local identity, page redirects, `fetchJson`'s
+reload); it needs no database or server either. `check:env` holds the
+three-file environment layout, the database scripts' loading, the seed and
+reset guards and Git's exclusion of real env files; it needs no database.
 
 Then click through the app as at least two personas — one organizer and one
 member. Most of the bugs in this project are visible only when you switch.

@@ -11,11 +11,13 @@
  * Treat `getCurrentUser()` as the trusted source of identity on the server.
  * Never let the client tell an API route who it is via the request body.
  *
- * A session starts in one of two places. In a production build, organizational
- * sign-in at `/api/user` (`signIn` below) starts one for whoever IIS
- * authenticated. Under `next dev`, where there is no IIS, the persona switcher
- * asks `/api/session` for one of the five development fixtures; in any other
- * build there are no personas.
+ * A session starts in one of two places, decided by the authentication mode
+ * (`lib/auth/mode.ts`, M15). In `iis` mode -- the default, under `next dev`
+ * and `next start` alike -- organizational sign-in at `/api/user` (`signIn`
+ * below) starts one for whoever IIS authenticated; in `local` mode, a
+ * development-only override, the same sign-in starts one for the configured
+ * username. In personas mode, also development-only, the persona switcher
+ * asks `/api/session` for one of the five development fixtures.
  */
 
 import { cookies, headers } from "next/headers";
@@ -23,7 +25,7 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 
 import { ApiError } from "./api";
-import { requireSessionConfig, isDevelopment } from "./auth/config";
+import { personasEnabled, requireSessionConfig } from "./auth/config";
 import {
   LEGACY_PERSONA_COOKIE,
   SESSION_COOKIE,
@@ -46,10 +48,12 @@ import { requestIdFrom } from "./requestId";
 import type { User } from "./types";
 
 const readAuthorization = async () => (await headers()).get("authorization");
+const readHost = async () => (await headers()).get("host");
 
 const resolveCurrentUser = createCurrentUserResolver({
   readSessionCookie: async () => (await cookies()).get(SESSION_COOKIE)?.value,
   readAuthorization,
+  readHost,
 });
 
 /**
@@ -68,7 +72,7 @@ const resolveForRender = cache(async (): Promise<User> => {
   try {
     return await resolveCurrentUser();
   } catch (error) {
-    const refusal = pageRefusalFor(error, { development: isDevelopment() });
+    const refusal = pageRefusalFor(error, { personas: personasEnabled() });
     if (refusal === null) throw error;
     notePageRefusal({ status: refusal.status, reason: refusal.reason });
     redirect(refusal.target);
@@ -82,8 +86,8 @@ const resolveForRender = cache(async (): Promise<User> => {
  *
  *   - in a route handler it throws the 401 `ApiError`, which
  *     `withErrorHandling` answers before the handler has written anything;
- *   - in a page or layout it redirects -- to sign-in in production, to the
- *     persona choice under `next dev`, to `/unauthorized` when IIS sent no
+ *   - in a page or layout it redirects -- to sign-in, or to the persona
+ *     choice in personas mode, to `/unauthorized` when IIS sent no
  *     usable identity, to `/server-error` when the server is misconfigured --
  *     never rendering the page.
  *
@@ -99,14 +103,14 @@ export function getCurrentUser(): Promise<User> {
 
 /**
  * The personas on offer, in the order the switcher should show them: the five
- * development fixtures, and nobody else. Empty outside a development server,
- * where there is no switching -- and nothing is read there.
+ * development fixtures, and nobody else. Empty outside personas mode, where
+ * there is no switching -- and nothing is read there.
  *
  * Reads just the five (M13 S4), never the directory; the filter keeps it to
  * fixtures even if an id were ever reused.
  */
 export async function listPersonas(): Promise<User[]> {
-  if (!isDevelopment()) return [];
+  if (!personasEnabled()) return [];
   const personas = await db.users.getMany(PERSONA_ORDER);
   return personas
     .filter(({ user, standing }) => standing === "fixture" && isPersonaId(user.id))
@@ -129,7 +133,7 @@ export async function listPersonas(): Promise<User[]> {
 export async function issueSession(subject: SessionSubject): Promise<void> {
   const { secret } = requireSessionConfig();
   const token = await signSession(subject, secret);
-  const check = await verifySession(token, secret, { allowDevTokens: isDevelopment() });
+  const check = await verifySession(token, secret, { allowDevTokens: personasEnabled() });
   if (!check.ok) {
     log.error("auth.session_self_check_failed", { component: "auth", reason: check.reason });
     throw new ApiError(500, API_ERRORS.internal, { code: "internal", reason: "session_self_check_failed" });
@@ -146,6 +150,7 @@ export async function issueSession(subject: SessionSubject): Promise<void> {
  */
 export const signIn = createSignIn({
   readAuthorization,
+  readHost,
   findPeople: (userName) => db.directory.find(userName),
   ensureMapping: (userName) => db.users.ensureMapping(userName),
   issueSession,

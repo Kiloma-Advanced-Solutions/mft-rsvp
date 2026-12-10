@@ -18,13 +18,15 @@
  *      M13-D-S2-1). A session that ran out arrives here too: the browser
  *      drops the cookie when it expires.
  *   3. The token (`verifySession`): signature, algorithm, audience, expiry,
- *      lifetime, every claim. A development token outside development fails
- *      here.
- *   4. The IIS identity against the token's subject (`checkIdentity`).
- *   5. A development token must name one of the five development fixtures
- *      (`isPersonaId`). Only the persona route issues one, and it issues one
- *      for nobody else; this states the rule where the token is used too, in
- *      place of the user-row read that used to refuse any other id.
+ *      lifetime, every claim. A development token outside personas mode fails
+ *      here (M15).
+ *   4. The request's identity against the token's subject (`checkIdentity`):
+ *      the IIS header in `iis` mode, the configured username behind the two
+ *      tripwires in `local` mode (`./mode.ts`).
+ *   5. In personas mode, the token must be a development token for one of
+ *      the five development fixtures (`isPersonaId`): an organizational
+ *      session is refused there (M15), and only the persona route issues a
+ *      development token, for nobody else.
  *
  * Every failure is a refusal in every environment. Nobody is ever resolved as
  * a default persona: someone whose session is missing or expired must not
@@ -61,7 +63,7 @@ import { log } from "../log.ts";
 import { noteActor } from "../requestContext.ts";
 import type { User } from "../types.ts";
 import { accentFor, initialsFor } from "../userDisplay.ts";
-import { isDevelopment, requireSessionConfig } from "./config.ts";
+import { requireSessionConfig } from "./config.ts";
 import { checkIdentity } from "./identity.ts";
 import { isPersonaId } from "./personas.ts";
 import { verifySession } from "./token.ts";
@@ -73,6 +75,8 @@ export type CurrentUserSources = {
   readSessionCookie: () => Promise<string | undefined>;
   /** The raw `Authorization` header, as IIS forwarded it. */
   readAuthorization: () => Promise<string | null>;
+  /** The raw `Host` header; asked only in `local` mode. */
+  readHost: () => Promise<string | null>;
   /** Read on every call; `process.env` by default. */
   env?: Environment;
   /** The clock; now by default. */
@@ -98,28 +102,33 @@ export function createCurrentUserResolver(sources: CurrentUserSources): () => Pr
     const token = await sources.readSessionCookie();
 
     const env = sources.env ?? process.env;
-    const development = isDevelopment(env);
     const config = requireSessionConfig(env);
+    const { settings } = config;
+    const personas = settings.mode === "personas";
 
     if (token === undefined || token === "") refuse("session_expired", "missing");
 
     const verified = await verifySession(token, config.secret, {
-      allowDevTokens: development,
+      allowDevTokens: personas,
       now: sources.now?.(),
     });
     if (!verified.ok) refuse("session_expired", verified.reason);
     const session = verified.session;
 
-    const identity = checkIdentity(await sources.readAuthorization(), session.sub, {
-      domain: config.domain,
-      development,
-    });
+    const identity = checkIdentity(
+      {
+        authorization: await sources.readAuthorization(),
+        host: settings.mode === "local" ? await sources.readHost() : null,
+      },
+      session.sub,
+      { domain: config.domain, settings },
+    );
     if (!identity.ok) {
-      if (identity.reason === "identity_unavailable") refuse("identity_unavailable", "identity_unavailable");
+      if (identity.reason === "identity_unavailable") refuse("identity_unavailable", identity.detail);
       refuse("session_expired", "identity_mismatch");
     }
 
-    if (session.dev && !isPersonaId(session.uid)) refuse("session_expired", "not_persona");
+    if (personas && !(session.dev && isPersonaId(session.uid))) refuse("session_expired", "not_persona");
 
     const user: User = {
       id: session.uid,

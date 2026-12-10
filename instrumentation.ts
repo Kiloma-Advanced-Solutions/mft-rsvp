@@ -7,6 +7,11 @@
  *     Before that it checks the base path (M13 S6): when the server is started
  *     with a different `NEXT_PUBLIC_EVENTS_BASE_PATH` from the one the app was
  *     built with, it logs `config.base_path_mismatch` and stops the process.
+ *     First of all it checks the env-file layout (M15): a `*.local` env file
+ *     or a database setting in a mode file logs `config.env_layout` and stops
+ *     the process too. After `app.started` it logs the authentication mode
+ *     (`auth.mode`; a warning in `local` mode), or `auth.misconfigured` when
+ *     the mode settings are refused (M15).
  *   - `onRequestError()` logs `next.request_error` for an error Next itself
  *     caught: a page or layout that threw while rendering, or anything that
  *     escaped a Route Handler. API handlers catch and log their own errors in
@@ -31,10 +36,16 @@ import type { Instrumentation } from "next";
 
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
-  const [{ log }, { stopOnBasePathMismatch }] = await Promise.all([
+  const [{ log }, { stopOnBasePathMismatch }, { stopOnEnvLayoutProblem }, { readAuthSettings }] = await Promise.all([
     import("./lib/log.ts"),
     import("./lib/basePathGuard.ts"),
+    import("./lib/envLayoutGuard.ts"),
+    import("./lib/auth/mode.ts"),
   ]);
+
+  // M15: a stray `*.local` env file, or a database setting in a mode file,
+  // means the app and the database scripts read different configuration.
+  if (stopOnEnvLayoutProblem()) return;
 
   // M13 S6: a server started with another base path than it was built with
   // cannot work; the guard logs why and ends the process.
@@ -42,6 +53,15 @@ export async function register(): Promise<void> {
 
   // Deliberately nothing about configuration: no versions, URLs or settings.
   log.info("app.started", { component: "app" });
+
+  // M15: which authentication mode this process runs -- the mode only, never
+  // the configured username. `local` is a warning every time: every request
+  // that reaches this server acts as one configured employee. A mode that is
+  // refused is logged here as well as on every request, which fails closed.
+  const auth = readAuthSettings();
+  if (!auth.ok) log.error("auth.misconfigured", { component: "auth", reason: auth.problem });
+  else if (auth.settings.mode === "local") log.warn("auth.mode", { component: "auth", reason: "local" });
+  else log.info("auth.mode", { component: "auth", reason: auth.settings.mode });
 }
 
 /**

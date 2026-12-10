@@ -34,18 +34,26 @@
  *     is the same afterwards -- but never written, because wiping it would make
  *     the schema state unknowable;
  *   - nothing here issues DDL. It cannot create, alter or drop anything;
- *   - reset needs two independent guards, and neither is the connection string.
+ *   - seed and reset both need `.env` to declare the target a disposable
+ *     fixture database (`EVENTS_FIXTURE_DATABASE=yes`, M15), and reset also
+ *     needs an opt-in stated on the command line. None of these is the
+ *     connection string.
  *
  * Written to the SQL Server 2008 R2 feature floor and statically enforced;
  * runtime execution has been verified against Azure SQL DEV only.
  */
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-
 import sql from "mssql";
 import type { ConnectionPool, Transaction } from "mssql";
 
+import {
+  ALL_ENV_FILES,
+  SHARED_ENV_FILE,
+  describeEnvLayoutProblems,
+  envLayoutProblems,
+  fileDeclares,
+  fileValue,
+} from "../envFiles.ts";
 import { createRedactor } from "./redact.mts";
 
 /**
@@ -62,48 +70,46 @@ const CONNECTION_STRING_VAR = "EVENTS_DB_CONNECTION_STRING";
  * `EVENTS_DB_ALLOW_RESET=false` is trying to turn this *off*, and a
  * presence-only check would read that as permission.
  *
- * It belongs on the command line, and **not** in `.env.local`: a value parked
- * in the env file would pre-authorise every future reset and turn the guard
- * into a one-time setup step. That is not left to discipline -- reset reads the
- * env file and refuses outright if the variable is declared there, because Node
- * merges it into `process.env` and keeps no record of where it came from.
+ * It belongs on the command line, and **not** in any env file: a value parked
+ * in one would pre-authorise every future reset and turn the guard into a
+ * one-time setup step. That is not left to discipline -- reset reads every env
+ * file Next.js could load and refuses outright if the variable is declared in
+ * any of them, because Node merges `.env` into `process.env` and keeps no
+ * record of where a variable came from.
  */
 const RESET_OPT_IN_VAR = "EVENTS_DB_ALLOW_RESET";
 const RESET_OPT_IN_VALUE = "yes";
 
 /**
- * The env file the npm scripts load, named the same way they name it.
+ * The first guard seed and reset need (M15): `.env` has to say that the
+ * Events database it points at is a disposable fixture database.
  *
- * `--env-file-if-exists=.env.local` resolves against the working directory, and
- * npm runs scripts from the package root, so this resolves to the same file
- * Node read.
+ * It replaces the role `NODE_ENV=production` in the env file used to play.
+ * That line protected only the hosts whose file carried it, and the three-file
+ * layout keeps `NODE_ENV` out of the files altogether, so an organizational
+ * database would otherwise be guarded by the reset opt-in alone. The default
+ * is now refusal: a database is fixture data only where somebody wrote so.
+ *
+ * Two conditions, both required:
+ *
+ *   - the value in the environment is exactly `yes` (presence is not enough --
+ *     `=no` is somebody saying no);
+ *   - `.env` itself declares it. It describes the database, so it lives beside
+ *     the connection string, and a value typed into the shell for one command
+ *     does not count: that would make the declaration a per-command opt-in,
+ *     which is what the reset guard already is.
+ *
+ * A mode file may not set it either; `lib/envFiles.ts` refuses that layout
+ * before this guard is reached.
  */
-const ENV_FILE = ".env.local";
+const FIXTURE_DECLARATION_VAR = "EVENTS_FIXTURE_DATABASE";
+const FIXTURE_DECLARATION_VALUE = "yes";
 
-/**
- * Does the env file declare the reset opt-in?
- *
- * Presence is the whole question, so this deliberately does not parse values:
- * an uncommented assignment to the variable, in any form, is refused. Being
- * stricter than a real `.env` parser is the right direction here -- the answer
- * to "is this ambiguous?" should be "then do not put it in the file".
- *
- * A missing or unreadable file is not an error. It means the opt-in is not
- * parked there, which is exactly the state this wants.
- */
-function envFileDeclaresOptIn(): boolean {
-  let contents: string;
-  try {
-    contents = readFileSync(resolve(process.cwd(), ENV_FILE), "utf8");
-  } catch {
-    return false;
-  }
-
-  return contents.split(/\r?\n/).some((line) => {
-    const text = line.trim();
-    if (text === "" || text.startsWith("#")) return false;
-    return new RegExp(`^(?:export\\s+)?${RESET_OPT_IN_VAR}\\s*=`).test(text);
-  });
+/** The env files that declare the reset opt-in, which none may. */
+function envFilesDeclaringOptIn(): string[] {
+  // An unreadable file counts as declaring it: this decides a guard, and the
+  // safe answer to "cannot tell" is to refuse.
+  return ALL_ENV_FILES.filter((file) => fileDeclares(file, RESET_OPT_IN_VAR) !== false);
 }
 
 /* -------------------------------------------------------------- the tables */
@@ -565,8 +571,21 @@ async function inTransaction<T>(
 /* ------------------------------------------------------------------- guards */
 
 /**
+ * The env files have to be in the supported layout (`lib/envFiles.ts`), or
+ * this script and the application could be pointed at different databases.
+ * Checked for every command, `--status` included, since all of them connect.
+ */
+function requireEnvLayout(): void {
+  const problems = envLayoutProblems();
+  if (problems.length > 0) throw new SeedError(describeEnvLayoutProblems(problems), 2);
+}
+
+/**
  * Neither command may run against a production database. Seeding one with
  * demonstration data is as unwelcome as clearing it.
+ *
+ * Kept from before M15 as a second line: the env files no longer set
+ * `NODE_ENV`, but a shell or service that does still stops both commands.
  */
 function refuseInProduction(command: string): void {
   if (process.env.NODE_ENV === "production") {
@@ -580,6 +599,68 @@ function refuseInProduction(command: string): void {
 }
 
 /**
+ * Seed and reset both need `.env` to declare a fixture database. The value is
+ * not echoed back, for the same reason as the reset opt-in's.
+ */
+function requireFixtureDeclaration(command: string): void {
+  // The file's own value decides, not `process.env`: `--env-file` never
+  // overrides a variable the shell already set, so a shell `yes` would
+  // otherwise outvote a `.env` that says `no`. The process value must agree
+  // too, so a shell `no` is not outvoted by the file either.
+  const inFile = fileValue(SHARED_ENV_FILE, FIXTURE_DECLARATION_VAR);
+  const inProcess = process.env[FIXTURE_DECLARATION_VAR];
+  const declared =
+    typeof inFile === "string" &&
+    inFile.trim() === FIXTURE_DECLARATION_VALUE &&
+    inProcess !== undefined &&
+    inProcess.trim() === FIXTURE_DECLARATION_VALUE;
+  if (declared) {
+    requireDeclaredConnection(command);
+    return;
+  }
+
+  throw new SeedError(
+    `${command} needs ${SHARED_ENV_FILE} to declare ` +
+      `${FIXTURE_DECLARATION_VAR}=${FIXTURE_DECLARATION_VALUE}.\n\n` +
+      `  These fixtures are development data. They may be written only to a ` +
+      `database that\n  has been declared disposable, and the declaration ` +
+      `lives in ${SHARED_ENV_FILE}, beside\n  ${CONNECTION_STRING_VAR}, so it ` +
+      `always describes the database that string points at.\n\n` +
+      `  Add the line to ${SHARED_ENV_FILE} only if that database is a ` +
+      `disposable fixture\n  database. Never add it where ${SHARED_ENV_FILE} ` +
+      `points at an organizational DEV, QA or\n  Production database: there ` +
+      `it is the only thing standing between this command\n  and the ` +
+      `organization's data. A value set on the command line does not count.`,
+    2,
+  );
+}
+
+/**
+ * The declaration describes the connection string beside it in `.env`, so
+ * that is the only one seed and reset may use. `--env-file` never overrides a
+ * variable the shell already set: an inherited `EVENTS_DB_CONNECTION_STRING`
+ * would otherwise be used under a fixture database's declaration. Refused
+ * before any connection, and neither value is shown -- not even whether they
+ * look alike.
+ */
+function requireDeclaredConnection(command: string): void {
+  const declared = fileValue(SHARED_ENV_FILE, CONNECTION_STRING_VAR);
+  const effective = process.env[CONNECTION_STRING_VAR];
+  if (typeof declared === "string" && declared.trim() !== "" && effective === declared) return;
+
+  throw new SeedError(
+    `${command} will only use the ${CONNECTION_STRING_VAR} written in ` +
+      `${SHARED_ENV_FILE}, beside\n  ${FIXTURE_DECLARATION_VAR}, and this ` +
+      `process has a different one (or ${SHARED_ENV_FILE} has none).\n\n` +
+      `  A value set in the shell outranks ${SHARED_ENV_FILE}, so the ` +
+      `declaration would\n  describe a database this command is not about ` +
+      `to touch. Unset it in the shell\n  (\`unset ${CONNECTION_STRING_VAR}\`) ` +
+      `and run the command again. The values are not shown.`,
+    2,
+  );
+}
+
+/**
  * The second guard, required only by reset because only reset destroys
  * anything. Being able to connect is not permission to empty the tables.
  *
@@ -588,13 +669,14 @@ function refuseInProduction(command: string): void {
  * set.
  */
 function requireResetOptIn(): void {
-  // The opt-in must be stated for *this* invocation, so a value parked in the
+  // The opt-in must be stated for *this* invocation, so a value parked in an
   // env file is refused before the value itself is even considered. Node loads
-  // `.env.local` into `process.env` and keeps no record of where a variable
-  // came from, so the file is the thing that has to be asked.
-  if (envFileDeclaresOptIn()) {
+  // `.env` into `process.env` and keeps no record of where a variable came
+  // from, so the files are the thing that has to be asked.
+  const parked = envFilesDeclaringOptIn();
+  if (parked.length > 0) {
     throw new SeedError(
-      `${RESET_OPT_IN_VAR} is set in ${ENV_FILE}, and reset will not accept ` +
+      `${RESET_OPT_IN_VAR} is set in ${parked.join(", ")}, and reset will not accept ` +
         `that.\n\n` +
         `  The opt-in has to mean "empty the database now", which a value ` +
         `sitting in a file\n  cannot: it would pre-authorise every future ` +
@@ -602,8 +684,8 @@ function requireResetOptIn(): void {
         `(or comment it out) and state the intent on the\n  command line ` +
         `instead:\n\n` +
         `      ${RESET_OPT_IN_VAR}=${RESET_OPT_IN_VALUE} npm run db:reset\n\n` +
-        `  ${ENV_FILE} is still where ${CONNECTION_STRING_VAR} belongs. It is ` +
-        `only this one\n  variable that may not live there.`,
+        `  ${SHARED_ENV_FILE} is still where ${CONNECTION_STRING_VAR} belongs. It is ` +
+        `only this one\n  variable that may not live in an env file.`,
       2,
     );
   }
@@ -616,7 +698,7 @@ function requireResetOptIn(): void {
         `the database\n  is not authorisation to empty it, so the intent has to ` +
         `be stated:\n\n` +
         `      ${RESET_OPT_IN_VAR}=${RESET_OPT_IN_VALUE} npm run db:reset\n\n` +
-        `  Supply it on the command line. It may not be set in ${ENV_FILE}: a ` +
+        `  Supply it on the command line. It may not be set in an env file: a ` +
         `value parked\n  there would pre-authorise every future reset, which ` +
         `is the opposite of what this\n  guard is for, and is refused ` +
         `separately.`,
@@ -857,7 +939,7 @@ function readConnectionString(): string {
   if (value === undefined || value.trim() === "") {
     throw new SeedError(
       `${CONNECTION_STRING_VAR} is not set.\n` +
-        `  Copy .env.example to .env.local and set it to the connection string ` +
+        `  Copy .env.example to .env and set it to the connection string ` +
         `for the target you want to work against.`,
       2,
     );
@@ -880,10 +962,13 @@ async function main(): Promise<number> {
     return usage();
   }
 
-  // Both guards are decided before a connection is opened, so a refusal never
+  // Every guard is decided before a connection is opened, so a refusal never
   // reaches the database at all.
+  requireEnvLayout();
   if (argument !== "--status") {
-    refuseInProduction(argument === "--reset" ? "db:reset" : "db:seed");
+    const command = argument === "--reset" ? "db:reset" : "db:seed";
+    refuseInProduction(command);
+    requireFixtureDeclaration(command);
   }
   if (argument === "--reset") requireResetOptIn();
 

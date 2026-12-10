@@ -12,9 +12,10 @@
  * It decides nothing about who may see what. Authorisation stays in the route
  * handlers and pages; a proxy is not an authorisation boundary. Since M13 it
  * does one more thing: a page request with no session cookie at all is
- * redirected -- to sign-in (`/api/user`) in production, to the persona choice
- * on `/unauthorized` under `next dev` -- see `missingSessionRedirect` in
- * `lib/auth/routes.ts`. The redirect carries the request id too.
+ * redirected -- to sign-in (`/api/user`), or to the persona choice on
+ * `/unauthorized` in personas mode (`lib/auth/mode.ts`, M15) -- see
+ * `missingSessionRedirect` in `lib/auth/routes.ts`. The redirect carries the
+ * request id too.
  *
  * WHICH REQUESTS. Everything except the build's static files
  * (`_next/static`, `_next/image`) and the favicon, which run no application
@@ -31,7 +32,8 @@
 
 import { NextResponse, type NextRequest } from "next/server";
 
-import { isDevelopment, missingSessionRedirect, SESSION_COOKIE } from "./lib/auth/routes";
+import { personasEnabled } from "./lib/auth/mode";
+import { missingSessionRedirect, SESSION_COOKIE } from "./lib/auth/routes";
 import { withBasePath } from "./lib/basePath";
 import { newRequestId, REQUEST_ID_HEADER } from "./lib/requestId";
 
@@ -39,8 +41,8 @@ export function proxy(request: NextRequest): NextResponse {
   const requestId = newRequestId();
 
   // M13-D6: a page request with no session cookie at all goes straight to
-  // where it would end up anyway, before any page code runs -- sign-in in
-  // production, the persona choice under `next dev`. It reads no cookie's
+  // where it would end up anyway, before any page code runs -- sign-in, or
+  // the persona choice in personas mode (M15). It reads no cookie's
   // contents -- a cookie that is present is verified by the page -- and never
   // touches /api, which answers 401 itself. A convenience, not a check: the
   // pages refuse without it.
@@ -49,7 +51,7 @@ export function proxy(request: NextRequest): NextResponse {
     pathname: request.nextUrl.pathname,
     search: request.nextUrl.search,
     hasSessionCookie: Boolean(request.cookies.get(SESSION_COOKIE)?.value),
-    development: isDevelopment(),
+    personas: personasEnabled(),
   });
   if (target !== null) {
     // `target` is an app path, built from Next's pathname, which never carries

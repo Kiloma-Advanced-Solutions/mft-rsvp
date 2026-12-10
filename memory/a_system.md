@@ -37,7 +37,7 @@ everything in `ToastProvider`. The board's pages sit in the route group
 `app/(board)/`, whose layout wraps them in `AppShell` (since M13 S2; a route
 group is not part of the URL). `AppShell` is a Server Component that asks
 [lib/session.ts](../lib/session.ts) for the current user (`getCurrentUser()`)
-and, on a development server, the switcher's personas (`listPersonas()`), which
+and, in personas mode, the switcher's personas (`listPersonas()`), which
 reads just the five fixtures through `db.users.getMany`. A render whose session is refused redirects instead —
 see "Sessions and sign-in" below. Pages are Server Components too, and load what they show
 through the shared server modules — `lib/session`, `lib/events` — which reach
@@ -123,20 +123,28 @@ Missing or weak, every session check fails closed with a 500
 **Each request** ([lib/auth/currentUser.ts](../lib/auth/currentUser.ts)), the
 first failing step deciding:
 
-1. read the cookie, then the configuration;
+1. read the cookie, then the configuration -- the secret, the IIS domain and
+   the authentication mode (`EVENTS_AUTH_MODE`, M15; see "Authentication
+   modes" below). A mode that is refused is a 500 like a missing secret;
 2. **no cookie at all:** a refusal (`missing`), in every environment. There
    is no default persona (M13 S3, C1, which replaced the development fallback
    of S2);
-3. verify the token; a persona token outside development is `dev_token`;
-4. compare the IIS identity with `sub` ([lib/auth/identity.ts](../lib/auth/identity.ts)):
-   the `Authorization` header, `Bearer ` stripped, `EVENTS_IIS_DOMAIN\` required
-   when that is set and refused when it is not, the username pattern checked,
-   compared case-insensitively. Missing or malformed is `identity_unavailable`
-   — except on a development server, where a missing header is accepted;
-   someone else is `identity_mismatch`;
-5. a development token must name one of the five fixtures (`isPersonaId`);
-   anyone else is `not_persona`. Only the persona route issues one, for
-   nobody else — this states the rule where the token is used too.
+3. verify the token; a persona token outside personas mode is `dev_token`;
+4. compare the request's identity with `sub` ([lib/auth/identity.ts](../lib/auth/identity.ts)).
+   In `iis` mode, the `Authorization` header, `Bearer ` stripped,
+   `EVENTS_IIS_DOMAIN\` required when that is set and refused when it is not,
+   the username pattern checked, compared case-insensitively; missing or
+   malformed is `identity_unavailable` -- under `next dev` too since M15. In
+   personas mode a missing header is accepted. In `local` mode the two
+   tripwires first (an `Authorization` header: `local_authorization_present`;
+   a `Host` other than `localhost`, `127.0.0.1` or `[::1]`:
+   `local_host_refused`, both `identity_unavailable`), then
+   `EVENTS_LOCAL_USERNAME` compared with `sub`. Someone else is
+   `identity_mismatch`;
+5. in personas mode the token must be a development token naming one of the
+   five fixtures (`isPersonaId`); an organizational token, or anyone else, is
+   `not_persona` (M15). Only the persona route issues a development token,
+   for nobody else — this states the rule where the token is used too.
 
 **The user is the token, and nothing else** (M13 S4, C1). Id, name and role
 come from the verified token; the initials and avatar accent are computed from
@@ -159,9 +167,9 @@ reason code and nothing else.
   `identity_mismatch`, `not_persona`, …) or `identity_unavailable` (it would
   not). A `403` stays what it was: the person is known and not allowed.
 - **In a page or layout render** `getCurrentUser()` redirects instead
-  ([lib/auth/pageRefusal.ts](../lib/auth/pageRefusal.ts)): in production a
-  `session_expired` refusal goes to sign-in (`/api/user`), which comes back
-  signed in; under `next dev` to the persona choice
+  ([lib/auth/pageRefusal.ts](../lib/auth/pageRefusal.ts)): in `iis` and
+  `local` mode a `session_expired` refusal goes to sign-in (`/api/user`),
+  which comes back signed in; in personas mode to the persona choice
   (`/unauthorized?reason=no_session` for no cookie, `?reason=session_expired`
   for a refused one); `identity_unavailable` to
   `/unauthorized?reason=identity_unavailable` everywhere, because signing in
@@ -188,8 +196,9 @@ reason code and nothing else.
 /api/user?returnTo=…` always answers with a `303` redirect, never JSON, and is
 never cached. In order, the first failing step deciding:
 
-1. under `next dev`: the persona choice, without reading any identity (C3);
-2. the session secret, else `/server-error`;
+1. the session configuration, the mode included, else `/server-error` --
+   so `local` or `personas` in a production build stops here;
+2. personas mode: the persona choice, without reading any identity (C3);
 3. the loop guard: the `eb_signin` cookie counts sessions issued to this
    browser, each within a minute of the previous one — the count expires a
    minute after the last sign-in (`HttpOnly`, never `Secure`, and since M13 S6
@@ -318,8 +327,8 @@ keep `hasEmail`; only `get`, which the share route sends with, keeps it.
 
 **New invitations and shares** go only to people `isAddressable()`
 ([lib/permissions.ts](../lib/permissions.ts)): an active employee, or a
-fixture **on a development server only** (C3, C4; S5, D2 — the same
-`isDevelopment()` rule that confines signing in as a persona). The People
+fixture **in personas mode only** (C3, C4; S5, D2; M15 — the same
+`personasEnabled()` rule that confines signing in as a persona). The People
 search leaves everyone else out — and share candidates also need `hasEmail` —
 and every invite (`POST`) and share route, by id or by username, answers
 anyone else with the same `404` as nobody at all (reason `invitee_unavailable` /
@@ -424,37 +433,56 @@ name the route by pattern.
 
 `/unauthorized` shows a fixed text per reason (`no_session`,
 `session_expired`, `identity_unavailable`, `not_eligible`,
-`session_not_stored`); under `next dev`, for the first two, it offers the five
+`session_not_stored`); in personas mode, for the first two, it offers the five
 personas (`PersonaPicker`), which issue a session through `/api/session`.
 
 **The proxy** ([proxy.ts](../proxy.ts)). A `GET` or `HEAD` page request that
 carries **no** `eb_session` cookie is redirected before any page code runs: to
-`/api/user?returnTo=<the page>` in production, to
-`/unauthorized?reason=no_session` under `next dev`. It checks only whether the
+`/api/user?returnTo=<the page>`, or to `/unauthorized?reason=no_session` in
+personas mode. It checks only whether the
 cookie exists, never whether it is valid, never touches `/api`,
 `/unauthorized` or `/server-error`, and writes no audit row. It is a shortcut,
 not a security boundary: every check above runs in server code whether or not
 the proxy redirected.
 
-**Development and production.** Only `next dev` counts as development:
-`isDevelopment()` ([lib/auth/routes.ts](../lib/auth/routes.ts)) needs
-`NODE_ENV === "development"` at run time *and* a build that is not a
+**Authentication modes** (M15, [lib/auth/mode.ts](../lib/auth/mode.ts)).
+`EVENTS_AUTH_MODE` decides where the identity comes from; how Next.js was
+started no longer does. `iis` (the default when unset) reads the IIS header,
+under `next dev` and `next start` alike. `local` signs in as
+`EVENTS_LOCAL_USERNAME` through the same People, eligibility, role and
+mapping steps -- a configured development override, not authentication of
+the browser user. `personas` offers the five fixtures. `readAuthSettings()`
+validates the mode and the username; `personasEnabled()` is the one
+predicate every persona and fixture affordance asks (the proxy, page
+refusals, the switcher and picker, the persona route, development tokens,
+fixtures in the People search and as invitees or recipients). Both live in a
+module the proxy can import (not `server-only`); `lib/auth/username.ts`
+holds the username pattern for the same reason. Each process logs
+`auth.mode` once at start (a warning in `local` mode); a local-mode sign-in
+logs `first_sign_in_local` / `repeat_sign_in_local`. The audit log cannot
+tell a local-mode actor from an IIS one.
+
+**Development and production.** `local` and `personas` need a genuine
+development server: `isDevelopment()` ([lib/auth/routes.ts](../lib/auth/routes.ts))
+needs `NODE_ENV === "development"` at run time *and* a build that is not a
 production build. The second is `process.env.NODE_ENV` written literally,
 which Next replaces with the build's own mode in every bundle — `"production"`
 for `next build` — so a production build started with `NODE_ENV=development`
-(which `next start` keeps, with only a warning) still refuses personas,
-persona tokens and requests without an IIS identity (M13 final review I1,
-verified on a local production build). Anything else, unset included, is
-production.
+(which `next start` keeps, with only a warning) still refuses both modes
+(M13 final review I1; for M15's modes, verified on a local production build
+2026-12-09). A production build configured with either is misconfigured
+(`auth_mode_requires_development`): every session and sign-in fails closed,
+and nothing falls back to `iis`.
 
-| | Development (`next dev`) | Any other build |
-| --- | --- | --- |
-| No cookie | Page: the persona choice. API: `401 session_expired` | Page: sign-in, then back. API: `401 session_expired` |
-| Invalid, tampered, expired or rejected cookie | Page: the persona choice. API: `401` | Page: sign-in. API: `401` |
-| Organizational sign-in (`/api/user`) | Not available; sends to the persona choice | Signs in whoever IIS authenticated, if People allows |
-| Persona switcher, `/api/session` | Rendered; issues persona sessions | Not rendered (`CurrentUser` shows who is signed in); the route answers 404 |
-| Persona (`dev: true`) token | Accepted | Refused (`dev_token`) |
-| Missing IIS header | Accepted on a request | Refused (`identity_unavailable`) |
+| | `iis` (any build) | `local` (`next dev` only) | `personas` (`next dev` only) |
+| --- | --- | --- | --- |
+| No cookie | Page: sign-in, then back. API: `401 session_expired` | The same | Page: the persona choice. API: `401 session_expired` |
+| Invalid, tampered, expired or rejected cookie | Page: sign-in. API: `401` | The same | Page: the persona choice. API: `401` |
+| Organizational sign-in (`/api/user`) | Signs in whoever IIS authenticated, if People allows | Signs in `EVENTS_LOCAL_USERNAME`, if People allows; refuses a request with an `Authorization` header or a non-loopback `Host` | Not available; sends to the persona choice |
+| Persona switcher, `/api/session` | Not rendered (`CurrentUser`); the route answers 404 | The same | Rendered; issues persona sessions |
+| Persona (`dev: true`) token | Refused (`dev_token`) | Refused (`dev_token`) | Accepted for a fixture |
+| Organizational token | Accepted if the header names its `sub` | Accepted if `EVENTS_LOCAL_USERNAME` is its `sub` | Refused (`not_persona`) |
+| Missing IIS header | Refused (`identity_unavailable`) | Required absent | Accepted |
 
 **The IIS trust boundary.** The identity comparison only means something if
 IIS replaces any `Authorization` header a browser sends with the identity it
@@ -472,9 +500,10 @@ verification matrix in [s_status.md](s_status.md).
 **Deployment shape** (as the owner described it; none of it is configured in this
 repository). IIS, with Windows authentication, serves `/MFT_Events` and
 forwards to Next.js (`next start`) run by PM2; the application reads its
-settings from one `.env.local` in its directory, at build and at start
-([docs/deployment.md](../docs/deployment.md) "The environment file"), and the
-database scripts read the same file. People is on a SQL Server 2008 R2 and the
+settings from `.env` and `.env.production` in its directory, at build and at
+start, and the database scripts read `.env`, the only file that may hold the
+database settings (M15; [docs/deployment.md](../docs/deployment.md) "The
+environment files"). People is on a SQL Server 2008 R2 and the
 Events tables in `EventsBoard` on a SQL Server 2022 in production — two
 instances (M14) — and both are one database on DEV. One SQL login, in
 `EVENTS_DB_CONNECTION_STRING`, serves the application and the migrations on
@@ -1994,7 +2023,7 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | Inviting a person and revoking an invitation | [app/api/events/\[id\]/invitations/\[userId\]/route.ts](../app/api/events/[id]/invitations/[userId]/route.ts) · writes in [lib/data/events.ts](../lib/data/events.ts) |
 | An event's share link, and its origin | [lib/shareLinks.ts](../lib/shareLinks.ts) — server only |
 | The base path the board is served under, and adding it to a URL | [lib/basePath.ts](../lib/basePath.ts) (the setting, `withBasePath`, the cookie path; client-safe); the start-up check in [lib/basePathGuard.ts](../lib/basePathGuard.ts) |
-| Deploying in the organization: the steps, owners, checks, rollback and troubleshooting | [docs/deployment.md](../docs/deployment.md); the production values template [.env.deployment.example](../.env.deployment.example); what has been verified: the matrix in [s_status.md](s_status.md) |
+| Deploying in the organization: the steps, owners, checks, rollback and troubleshooting | [docs/deployment.md](../docs/deployment.md); the templates [.env.example](../.env.example), [.env.development.example](../.env.development.example) and [.env.production.example](../.env.production.example), and the layout check in [lib/envFiles.ts](../lib/envFiles.ts); what has been verified: the matrix in [s_status.md](s_status.md) |
 | Emailing a person an event's link | [app/api/events/\[id\]/share-emails/\[userId\]/route.ts](../app/api/events/[id]/share-emails/[userId]/route.ts) |
 | Email content, rendering and delivery | [lib/emails/](../lib/emails/) · [lib/services/](../lib/services/) — the latter server only |
 | Email templates, their Outlook constraints and the email palette | [emails/](../emails/) — the headers of [BaseEmail.tsx](../emails/BaseEmail/BaseEmail.tsx) and [BaseEmailStyles.ts](../emails/BaseEmail/BaseEmailStyles.ts) |

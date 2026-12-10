@@ -16,16 +16,35 @@ inside the app frame, `AppShell`, which resolves the signed-in persona from
 the database — so no board page serves successfully until the connection
 string is configured, the schema has been migrated and the fixtures have been
 seeded. Since M13 S2 it also needs `EVENTS_SESSION_SECRET` in the untracked
-local env file, under `next dev` too: without a valid one a board page goes to
+`.env`, under `next dev` too: without a valid one a board page goes to
 `/server-error` and an API call answers 500 ([.env.example](../.env.example)
 says how to generate one; never copy a real value anywhere else).
 
-**Worktrees.** `next dev` reads `.env.local` from the folder it runs in, and a
-worktree under `.claude/worktrees/` has none of its own. The M13 worktree uses a
-symbolic link named `.env.local` pointing at the main checkout's file, so there
-is one copy of the secret and the connection string; the `.env*` rule in
-`.gitignore` covers the link too. A dev server started from a worktree with
-neither has no database and no session secret. Seeding is not optional in practice: the application has no way to
+**Environment files (M15).** Three, in the folder the command runs in, all
+git-ignored: `.env` (shared, and the only place for the database settings),
+`.env.development` (`next dev`) and `.env.production` (`next build`,
+`next start`); the templates are `.env.example`, `.env.development.example`
+and `.env.production.example`. Outside the organization, `.env.development`
+sets `EVENTS_AUTH_MODE=personas`; in the organization, `local` with your own
+`EVENTS_LOCAL_USERNAME`. A plain `npm run dev` with no mode set runs `iis`
+and needs an IIS header on every request. Any `.env.local` stops the
+application at start and makes every `db:*` script refuse.
+
+**Worktrees.** A worktree under `.claude/worktrees/` has no env files of its
+own. Before M15 the worktrees symlinked the main checkout's `.env.local`;
+checkouts still on a pre-M15 branch keep doing that, and must, since they read
+`.env.local`. A worktree on an M15 branch needs `.env` and `.env.development`
+instead -- copied or symlinked from a checkout that is itself on M15. Until
+the main checkout moves to M15, the M15 worktree
+(`.claude/worktrees/events-board-env-config-dcc813`) holds its own copies,
+made on 2026-12-09 from the main checkout's `.env.local` without changing
+it: `.env` with the database settings and the secret, `.env.development` with
+`EVENTS_AUTH_MODE=personas`, an empty base path and the base URL. Moving the
+main checkout after M15 is merged follows [README.md](../README.md), "Moving
+an existing checkout from `.env.local` (M15)", which gives the linked
+pre-M15 worktrees their own copies first. The `.env*`
+rule in `.gitignore` covers files and links alike. A dev server started from a
+worktree with none has no database and no session secret. Seeding is not optional in practice: the application has no way to
 choose a development persona that does not exist, and the personas exist
 only because the fixtures supply them. A framework error page rendering is not the app working. The sequence is in
 [README.md](../README.md) "The database".
@@ -41,9 +60,8 @@ organizational database**, not a disposable local one.
   value** — People and the Events tables share one Azure SQL database — and
   both must be set: there is no fallback, and without the People one sign-in
   and every page showing an employee fail. The migration, seed and reset
-  CLIs read only the Events one. A worktree uses the main checkout's
-  `.env.local` through a symlink (git ignores it), so both variables are set
-  once, there. Sharing and email have their own variables, below.
+  CLIs read only the Events one. Both live in `.env` and nowhere else (M15;
+  see "Environment files" above for worktrees). Sharing and email have their own variables, below.
   [.env.example](../.env.example) is authoritative for which variables exist
   and what they mean.
 - **Setup, migrate, seed, reset and the read-only status checks** — the workflow
@@ -52,9 +70,13 @@ organizational database**, not a disposable local one.
   defined in [lib/seed.ts](../lib/seed.ts); seeding only ever fills an empty
   schema and never deletes.
 - **Reset is a CLI command and only a command.** There is no HTTP endpoint that
-  resets anything. It refuses in production, and it needs an explicit opt-in
-  supplied **for that invocation** — which must never be parked in `.env.local`;
-  reset inspects that file and refuses if the opt-in is declared there. Stop the
+  resets anything. Since M15 seed and reset both refuse unless `.env`
+  declares `EVENTS_FIXTURE_DATABASE=yes`. **This database is shared, so
+  whether to declare it is your decision, not yet taken**: the M15 worktree's
+  `.env` does not declare it, so seed and reset refuse there. Reset also needs
+  an explicit opt-in supplied **for that invocation** — which must never be
+  parked in an env file; reset inspects every env file and refuses if the
+  opt-in is declared in any. Stop the
   dev server before resetting. Why it works this way: [dec_log.md](dec_log.md).
 - **What we may and may not do to a shared database** — object naming, what
   destructive statements may target, migration history — is in
@@ -193,11 +215,12 @@ the verification matrix in [s_status.md](s_status.md).
   `EVENTS_APP_BASE_URL` to the dev server's origin, or the Share menu reports
   sharing as unavailable ("שיתוף האירוע לא זמין כרגע: כתובת האתר לא הוגדרה
   בשרת.", `SHARE_LABELS.unavailable`). For the dev server that is one line in
-  the worktree's own git-ignored `.env.local`:
+  the git-ignored `.env.development` (M15; a production build takes it from
+  `.env.production`):
   `EVENTS_APP_BASE_URL="http://localhost:3000"` — a bare http(s) origin, no
   path; `lib/shareLinks.ts` refuses anything else. The base path is never part
   of it: links get it from `NEXT_PUBLIC_EVENTS_BASE_PATH` (below). Restart `npm run dev`
-  after changing it. Each worktree has its own `.env.local`. The mail
+  after changing it. The mail
   variables (`MAIL_SERVICE_URL`, `EVENTS_MAIL_SENDER_NAME`,
   `EVENTS_MAIL_SENDER_EMAIL`, `EVENTS_MAIL_SYSTEM_ID`) are left unset locally
   on purpose: their real values belong to the organization's mail service,
@@ -219,7 +242,8 @@ through the organization's real mail service has not been verified — see
 
 ## Persona-based development
 
-Under `next dev` you "sign in" by picking a persona from the switcher at the top
+In personas mode (`EVENTS_AUTH_MODE=personas` in `.env.development`; M15),
+under `next dev`, you "sign in" by picking a persona from the switcher at the top
 of the navigation rail — the avatar in the top bar on a narrow screen. Since
 M13 S2 a choice asks `/api/session` for a **signed one-hour session** for that
 fixture (the `eb_session` cookie, HttpOnly, so it cannot be read or edited in
@@ -240,19 +264,22 @@ What to expect while working:
   reloads the page instead of showing an error; pick a persona and repeat it.
 - **Changing `EVENTS_SESSION_SECRET`** ends every session signed with the old
   value.
-- **Organizational sign-in is not available under `next dev`.** `/api/user`
+- **Organizational sign-in is not available in personas mode.** `/api/user`
   sends you to the persona choice and never reads an identity header there
-  (M13 S3, C3). To exercise it, build (`npm run build`) and run
-  `npx next start -H 127.0.0.1 -p 3001` — bound to `127.0.0.1`, because without
-  IIS in front anyone who can reach the server could claim any identity in a
-  header — and send the identity as `Authorization: Bearer <username>`. Stop
-  that server afterwards. It shows the application's logic works; it says
+  (M13 S3, C3). To exercise it (M15), run `next dev` in `iis` mode (no
+  `EVENTS_AUTH_MODE` in `.env.development`), or a production build in `iis`
+  mode, and send the identity as `Authorization: Bearer <username>` -- from a
+  machine nobody else can reach, because without IIS in front anyone who can
+  reach the server could claim any identity in a header. `local` mode signs
+  in as `EVENTS_LOCAL_USERNAME` with no header at all. Stop that server
+  afterwards. It shows the application's logic works; it says
   nothing about IIS. Deploying in the organization is a different procedure:
   [docs/deployment.md](../docs/deployment.md).
-- **The base path (M13 S6).** Locally `NEXT_PUBLIC_EVENTS_BASE_PATH` stays
-  unset and the board is served from the root; do not add it to `.env.local`.
-  To check the board under `/MFT_Events`, set it for one process only, at
-  build **and** start:
+- **The base path (M13 S6).** Under `next dev` `NEXT_PUBLIC_EVENTS_BASE_PATH`
+  stays empty (`.env.development`) and the board is served from the root;
+  a production build takes it from `.env.production` (M15). To check the board
+  under `/MFT_Events` without a `.env.production`, set it for one process
+  only, at build **and** start:
   `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events npm run build`, then
   `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events npx next start -H 127.0.0.1 -p 3001`
   (the board is then `http://127.0.0.1:3001/MFT_Events`). Started without it,

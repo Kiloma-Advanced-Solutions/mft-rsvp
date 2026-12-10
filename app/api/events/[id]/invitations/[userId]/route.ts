@@ -37,7 +37,7 @@ import {
   isAddressable,
 } from "@/lib/permissions";
 import { noteCommitted } from "@/lib/requestContext";
-import { isDevelopment } from "@/lib/auth/routes";
+import { personasEnabled } from "@/lib/auth/mode";
 import { getCurrentUser } from "@/lib/session";
 import type { EventDetailContext, ResolvedUser } from "@/lib/types";
 
@@ -97,7 +97,7 @@ export const POST = withErrorHandling(
     // invited anew (M13 S4, C3 and C4), nor -- outside a development server --
     // a development fixture (S5, D2). The same 404 as nobody at all, so the
     // answer does not say which it was. Revoking stays open to them.
-    if (!isAddressable(resolved, { development: isDevelopment() })) {
+    if (!isAddressable(resolved, { personas: personasEnabled() })) {
       throw ApiError.notFound(undefined, "invitee_unavailable");
     }
     const invitee = resolved.user;

@@ -15,7 +15,8 @@
  *   5. the API boundary (`withErrorHandling`) -- one correlated line per failed
  *      request and none otherwise, unchanged responses, and route labels that
  *      never carry the URL;
- *   6. the instrumentation hooks -- `app.started` and `next.request_error`;
+ *   6. the instrumentation hooks -- `app.started`, `auth.mode`,
+ *      `config.env_layout` and `next.request_error`;
  *   7-10. the audit records and the D15 writer (S3);
  *   11. the audit step of the API boundary (S4) -- the approved operation on
  *      each of the 16 audited handlers and none on the session routes, outcome
@@ -47,7 +48,9 @@ import mssql from "mssql";
 
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { ApiError, jsonError, jsonOk, readJson } from "../lib/api.ts";
 import {
@@ -944,17 +947,73 @@ function apiRequest(path: string, requestId?: string, method = "POST"): Request 
   const runtime = process.env.NEXT_RUNTIME;
   try {
     process.env.NEXT_RUNTIME = "nodejs";
-    const started = await captureOutput(() => instrumentation.register());
+    // register() reads the env files of the working directory (M15). It runs
+    // in an empty directory here, so this checkout's own files -- a stray
+    // `.env.local` included -- cannot change the result or stop the process.
+    const cwd = process.cwd();
+    const empty = mkdtempSync(join(tmpdir(), "check-logging-"));
+    const savedMode = process.env.EVENTS_AUTH_MODE;
+    let started: Awaited<ReturnType<typeof captureOutput>>;
+    try {
+      process.chdir(empty);
+      delete process.env.EVENTS_AUTH_MODE;
+      started = await captureOutput(() => instrumentation.register());
+    } finally {
+      process.chdir(cwd);
+      rmSync(empty, { recursive: true, force: true });
+      if (savedMode === undefined) delete process.env.EVENTS_AUTH_MODE;
+      else process.env.EVENTS_AUTH_MODE = savedMode;
+    }
     const record = started.lines[0]?.record;
+    const mode = started.lines[1]?.record;
     add(
       "instrumentation: register() logs app.started, with nothing but the component",
-      started.lines.length === 1 &&
+      started.lines.length === 2 &&
         started.lines[0]?.stream === "stdout" &&
         record?.level === "info" &&
         record.event === "app.started" &&
         Object.keys(record).sort().join(",") === "component,event,level,pid,ts",
       started.lines[0]?.text,
     );
+    add(
+      "instrumentation: register() then logs the authentication mode -- the mode only (M15)",
+      mode?.level === "info" && mode.event === "auth.mode" && mode.reason === "iis" &&
+        Object.keys(mode).sort().join(",") === "component,event,level,pid,reason,ts",
+      started.lines[1]?.text,
+    );
+
+    // M15: a stray `.env.local` stops the process before anything else is logged.
+    {
+      const layoutDir = mkdtempSync(join(tmpdir(), "check-logging-"));
+      writeFileSync(join(layoutDir, ".env.local"), "SYNTHETIC=1\n");
+      writeFileSync(join(layoutDir, ".env.production"), "EVENTS_DB_CONNECTION_STRING=synthetic-not-a-connection\n");
+      const exit = process.exit;
+      const exitCode = process.exitCode;
+      try {
+        process.chdir(layoutDir);
+        // The guard exits from the stderr write's callback; never for real here.
+        (process as { exit: (code?: number) => never }).exit = (() => undefined) as unknown as (code?: number) => never;
+        const stopped = await captureOutput(() => instrumentation.register());
+        const exitedWith = process.exitCode;
+        const reasons = stopped.lines.map((line) => `${line.record?.event}:${line.record?.reason}`);
+        add(
+          "instrumentation: a stray .env.local or a database setting in a mode file stops the process, naming files only",
+          exitedWith === 1 &&
+            JSON.stringify(reasons) ===
+              JSON.stringify([
+                "config.env_layout:local_file_present:.env.local",
+                "config.env_layout:shared_variable_in_mode_file:.env.production:EVENTS_DB_CONNECTION_STRING",
+              ]) &&
+            !stopped.lines.some((line) => line.text.includes("synthetic-not-a-connection")),
+          JSON.stringify(reasons),
+        );
+      } finally {
+        process.chdir(cwd);
+        process.exit = exit;
+        process.exitCode = exitCode;
+        rmSync(layoutDir, { recursive: true, force: true });
+      }
+    }
 
     const id = newRequestId();
     const failed = await captureOutput(() =>
@@ -1636,7 +1695,7 @@ const driverWrapped = (code: string) =>
   // is missing, or the pool could not hand one out. Not the writer's bug, and
   // nothing was sent. The message (which names a variable) is not logged.
   const cases = [
-    new Error("EVENTS_DB_CONNECTION_STRING is not set. Copy .env.example to .env.local"),
+    new Error("EVENTS_DB_CONNECTION_STRING is not set. Copy .env.example to .env"),
     Object.assign(new Error("operation timed out for an unknown reason"), { name: "TimeoutError" }),
   ];
   const labels: string[] = [];

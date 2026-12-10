@@ -4379,3 +4379,97 @@ typecheck, lint, build, `check:tsql`, `check:logging` 222/222,
 `check:redaction` 201/201; `db:check` exit 0, 18 ok, 0 FAIL. **Not
 verified:** execution on SQL Server 2008 R2 and against real duplicate People
 rows (DEV has none) (V33). Uncommitted, awaiting the owner's review.
+
+## 2026-12-09 — M15: environment files and authentication modes
+
+Context: M13 tied the identity source to how Next.js was started (`next dev`
+meant personas; anything else meant IIS) and put every setting in one
+`.env.local`, which Next.js reads in every mode and Node's `--env-file` read
+for the scripts. Working in the organization needed a development server that
+signs in as a real employee without IIS, and deployment needed the base path
+and URL per mode. The owner approved a planning report with adjustments
+(D3 and D12 rejected, D11 revised, Option A). Implemented on
+`yardenah/env-config-auth-modes` from `6ea74bc`.
+
+| Id | Decision | Why |
+|---|---|---|
+| M15-D1 | **Exactly three env files: `.env`, `.env.development`, `.env.production`**, all git-ignored; tracked templates `.env.example`, `.env.development.example`, `.env.production.example`. `.env.deployment.example` is removed, its guidance moved into the templates and docs/deployment.md. **Supersedes M13-D-S7-6** (one `.env.local` from `.env.deployment.example`) | Next.js already selects a mode file by command; using that is less configuration than one file per host |
+| M15-D2 | **Database settings (`EVENTS_DB_CONNECTION_STRING`, `EVENTS_PEOPLE_DB_CONNECTION_STRING`, `EVENTS_PEOPLE_TABLE`, `EVENTS_FIXTURE_DATABASE`) live in `.env` only**, enforced by `lib/envFiles.ts`: the application stops at start (`config.env_layout`) and every `db:*` script refuses before connecting when a mode file declares one, or when any `.env*.local` file exists. Only names are read, never values. **Supersedes the "one populated `.env.local`" part of M13-D-S7-8**; one SQL login stands | The scripts and the application must read the same connection strings; a `.local` file or a mode-file override would make them differ silently |
+| M15-D3 | **Option A: the scripts load `.env` with Node's `--env-file-if-exists=.env`.** No dependency, no custom parser. The `$` limitation (M13-D-S7-9, V28) stands unchanged | The owner's choice; consistent `$` handling stays deferred |
+| M15-D4 | **`EVENTS_AUTH_MODE` = `iis` (default when unset) \| `local` \| `personas`**, read by `readAuthSettings()` in `lib/auth/mode.ts`; `personasEnabled()` replaces `isDevelopment()` at every persona and fixture call site. `iis` applies under `next dev` too. **Supersedes the part of M13-D9 by which `next dev` alone enabled personas and accepted a missing IIS header** | The identity source is a deliberate configuration, visible in the files and logged at start (`auth.mode`) |
+| M15-D5 | **`local` and `personas` need a genuine development server** (`isDevelopment()`: the build-inlined mode and the runtime `NODE_ENV`). A production build configured with either is misconfigured (`auth_mode_requires_development`): every session and sign-in fails closed, even when started with `NODE_ENV=development`. **D3 and D12 of the plan rejected:** no local identity under a production build, no `dev:local`/`start:local`, no `-H 127.0.0.1`; launch commands unchanged | The owner's decision: production builds never carry a development identity |
+| M15-D6 | **`local` mode signs in as `EVENTS_LOCAL_USERNAME`** through the same People, eligibility, role and mapping steps as IIS, and checks it against the session on every request. It is documented as a configured development override, **not authentication of the browser user**. Two tripwires stay (D4): a request carrying `Authorization` (`local_authorization_present`) or a `Host` other than `localhost`, `127.0.0.1` or `[::1]` (`local_host_refused`) is `identity_unavailable`. A startup warning (`auth.mode`, reason `local`). Network restrictions are the infrastructure's | Keeps one sign-in path; the tripwires catch the two likeliest misuses (behind a proxy, reached by another name) without claiming to authenticate anyone |
+| M15-D7 | **No fallback between modes**: `iis` with no header is refused, never resolved as the local username; personas mode refuses an organizational token (`not_persona`); `iis` and `local` refuse a persona token (`dev_token`) | A fallback would turn a missing header into a sign-in |
+| M15-D8 | **Base path and base URL in the mode files**: `.env.development` empty and `http://localhost:3000`; `.env.production` `/MFT_Events` and the organizational origin | They differ by mode; the start-up base-path guard is unchanged |
+| M15-D9 | **Seed and reset need `EVENTS_FIXTURE_DATABASE=yes` declared in `.env`** (a value from the shell does not count); the shell `NODE_ENV=production` refusal is kept; reset's opt-in scan covers every env file Next.js could load. **Supersedes the M13 guard that relied on `NODE_ENV=production` in the env file** | The env files no longer carry `NODE_ENV`; the declaration names the property that matters — the database is disposable |
+| M15-D9a | **Review corrections (2026-12-09):** the fixture guard reads the value from `.env` itself with Node's `util.parseEnv` (the parser `--env-file` uses) and needs it and the process value both `yes` — a shell `yes` no longer outvotes a `.env` that says `no` or is empty; the layout check reads every assignment form Next.js's parser accepts (`KEY: value`, names with `.` or `-`), so a colon-form database setting in a mode file is refused | Found by the diff review; both guarded by new `check:env` cases, confirmed to fail on the uncorrected code |
+| M15-D10 | **`check:env`** joins the command chain: the layout, the scripts' loading, the guards (in scratch directories, a dummy unreachable server, asserting no connection attempt) and Git's exclusion of real files | The rules are enforced by code and must stay so |
+
+Local migration: the M15 worktree's `.env` and `.env.development` were made
+from the main checkout's `.env.local` without printing it; the main checkout's
+file is unchanged because pre-M15 worktrees symlink it. `EVENTS_FIXTURE_DATABASE`
+is not declared for the shared DEV database: that is the owner's decision.
+
+**Verified locally (2026-12-09):** the full chain with `check:auth` 548/548,
+`check:logging` 224/224, `check:redaction` 201/201, `check:env` 42/42; `next
+dev` in each mode with simulated headers and synthetic usernames; production
+builds in `local` and `personas` (normal and `NODE_ENV=development`) and in
+`iis` under `/MFT_Events` from `.env.production`; a stray `.env.local` stopping
+a real start; an organizer and a member persona click-through. **Not
+verified:** a real employee signing in through `local` mode (reading a test
+account's username was not approved in this session); anything in the
+organization (IIS, PM2, Windows, DEV/QA/Prod) — V34–V36 in
+[s_status.md](s_status.md). Uncommitted, awaiting the owner's review.
+
+## 2026-12-10 — M15 targeted verification and approval
+
+The owner asked for three targeted checks before approving M15, run in the
+M15 worktree only (the main checkout and other worktrees untouched):
+
+- **A real `local`-mode sign-in** as a People account the owner named,
+  against the shared external DEV database: eligible; a one-hour `HttpOnly`
+  session whose token carries the username and role `member` and no
+  development flag; the board and an event page served; an authenticated API
+  request reached its handler (404 for an unknown event, 401 without the
+  session); an `Authorization` header and a foreign `Host` refused with that
+  session (`local_authorization_present`, `local_host_refused`); logs with
+  reason codes only. The first sign-in created the account's `Events_Users`
+  mapping row, the normal sign-in step; People and the role table were not
+  touched.
+- **Share links per mode:** `.env.development` gives
+  `http://localhost:3000/events/<id>` (read from an organizer persona's event
+  page); `.env.production` gives `http://company/MFT_Events/events/<id>`,
+  computed by `buildEventShareUrl` under Next's env loader in production mode,
+  because in `iis` mode only managers see the link and no role was granted. A
+  real production build from the same file served under `/MFT_Events` and
+  signed the account in through a simulated IIS header. No email was sent.
+- **Migrating an existing checkout:** the runbook covered hosts only. Added
+  to README.md, "Moving an existing checkout from `.env.local` (M15)" — giving
+  linked pre-M15 worktrees their own copies first, creating the two files
+  without printing values, the fixture decision, and the checks — and
+  rehearsed it on dummy files.
+
+The worktree was restored to personas mode. The owner approved M15's
+implementation and verification on 2026-12-10, accepting `local` mode's
+documented residual risk (it identifies nobody; network restriction is the
+infrastructure's), and asked for a commit and a PR into
+`yardenah/events-board`. IIS, PM2, Windows, QA and Prod remain unverified
+(V11, V35's E3 part, V36).
+
+## 2026-12-10 — PR #60 Copilot review: inherited connection string and Windows letter case
+
+Copilot raised two High findings on the M15 PR. Both were checked against the
+code and the loaders before any change, and both were confirmed.
+
+| Id | Decision | Why |
+|---|---|---|
+| M15-R1 | **Seed and reset use only the connection string written in `.env` beside the fixture declaration.** `requireDeclaredConnection()` (`lib/data/seed.mts`) runs right after the declaration check: the effective `EVENTS_DB_CONNECTION_STRING` must equal `.env`'s own value (read with `util.parseEnv`), else exit 2 before connecting. The message shows neither value. `db:migrate` and `db:check` are unchanged: they have no declaration that a shell value could contradict, and the approved design lets them use the effective string | Confirmed: Node's `--env-file` never overrides a variable the shell already set, so an inherited string pointing at QA was used under a fixture database's declaration. On the old code the new test's reset went on to connect to the shell's (dummy) target |
+| M15-R2 | **Every env-file name comparison ignores letter case, on every platform** (`sameName()` in `lib/envFiles.ts`): the layout check, the "opt-in written in a file" check, and `fileValue()`, which also refuses a name written in two cases (`null`, a refusal), since Windows would merge them | Confirmed for Windows from Next's loader: `@next/env` collects keys case-sensitively, mode file first, then copies them into `process.env`, which on Windows is case-insensitive; a mode file's `events_db_connection_string` became the application's setting when `.env` lacked it, while the scripts never saw it. Comparing the same way everywhere keeps the guard strict on a developer's Mac and testable there; no legitimate setting differs from one of ours only by case |
+
+**Verified (2026-12-10):** 16 new `check:env` cases (58/58), all with dummy
+unreachable targets, asserting refusal before any connection and that neither
+dummy connection string nor its host appears in the output; 14 of them fail
+against the pre-fix code. A `.ENV.Local` file is refused on macOS's
+case-insensitive file system. **Not verified:** the Windows case-insensitive
+environment itself, which needs a Windows machine (part of V11/V34 on the
+host). The full chain passes.

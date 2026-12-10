@@ -44,6 +44,7 @@ import { join, resolve } from "node:path";
 import sql from "mssql";
 import type { ConnectionPool } from "mssql";
 
+import { describeEnvLayoutProblems, envLayoutProblems } from "../envFiles.ts";
 import { createRedactor } from "./redact.mts";
 
 /**
@@ -313,8 +314,8 @@ function readConnectionString(): string {
   if (value === undefined || value.trim() === "") {
     throw new MigrationError(
       `${CONNECTION_STRING_VAR} is not set.\n` +
-        `  Copy .env.example to .env.local and set it to the connection string ` +
-        `for the target you want to migrate. This script loads .env.local ` +
+        `  Copy .env.example to .env and set it to the connection string ` +
+        `for the target you want to migrate. This script loads .env ` +
         `automatically when it is present.\n` +
         `  \`--dry-run\` needs no database and no connection string.`,
     );
@@ -689,6 +690,12 @@ async function main(): Promise<number> {
 
   if (argument === "--dry-run") return dryRun();
   if (argument !== undefined && argument !== "--status") return usage();
+
+  // Before the connection string is even read: with a stray `*.local` file or
+  // a database setting in a mode file, this could migrate a different
+  // database from the one the application uses (`lib/envFiles.ts`).
+  const layout = envLayoutProblems();
+  if (layout.length > 0) throw new MigrationError(describeEnvLayoutProblems(layout));
 
   const connectionString = readConnectionString();
   const redact = createRedactor(connectionString);

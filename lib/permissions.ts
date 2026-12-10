@@ -123,9 +123,10 @@ export function canManageEvent(event: EventRecord, user: User): boolean {
 /**
  * May this person be offered, or accepted, as a new invitee or a new share
  * recipient (M13 S4, C3 and C4; S5, D2)? An employee with exactly one active
- * People row: yes. A development fixture: only on a development server -- the
- * same rule that confines signing in as one (M13-D9) -- so a production build
- * never starts anything new with a fixture, whatever reaches the database.
+ * People row: yes. A development fixture: only in personas mode -- the same
+ * rule that confines signing in as one (M13-D9; M15) -- so a production build,
+ * or a development server working with real People data, never starts
+ * anything new with a fixture, whatever reaches the database.
  * An inactive employee, or one the directory cannot identify, keeps every
  * invitation, registration and place they already have, and is shown wherever
  * they already appear -- but nobody starts something new with them. The
@@ -133,9 +134,9 @@ export function canManageEvent(event: EventRecord, user: User): boolean {
  */
 export function isAddressable(
   person: { standing: DirectoryStanding },
-  { development }: { development: boolean },
+  { personas }: { personas: boolean },
 ): boolean {
-  return person.standing === "active" || (person.standing === "fixture" && development);
+  return person.standing === "active" || (person.standing === "fixture" && personas);
 }
 
 /**
@@ -148,7 +149,7 @@ export function isAddressable(
 export function canOfferInvitation(
   event: EventRecord,
   person: { user: User; standing: DirectoryStanding },
-  environment: { development: boolean },
+  environment: { personas: boolean },
 ): boolean {
   return isAddressable(person, environment) && getInvitationAvailability(event, { invitee: person.user }).state === "open";
 }
@@ -163,7 +164,7 @@ export function canOfferShare(
   event: EventRecord,
   person: { user: User; standing: DirectoryStanding; hasEmail: boolean },
   viewer: User,
-  environment: { development: boolean },
+  environment: { personas: boolean },
 ): boolean {
   return (
     isAddressable(person, environment) &&

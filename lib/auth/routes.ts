@@ -8,17 +8,20 @@
  * Nothing here decides who anyone is.
  *
  * THE DESTINATIONS.
- *   - `/api/user` -- organizational sign-in (S3). In a production build, a
- *     page that has no session, or whose session ran out or was refused, goes
- *     here, and comes back signed in as whoever IIS authenticated.
+ *   - `/api/user` -- organizational sign-in (S3). In the `iis` and `local`
+ *     authentication modes (`./mode.ts`, M15), a page that has no session, or
+ *     whose session ran out or was refused, goes here, and comes back signed
+ *     in as whoever IIS authenticated -- or, in `local` mode, as the
+ *     configured username.
  *   - `/unauthorized` and `/server-error` -- render outside the board's frame
  *     (`app/(board)/layout.tsx`) and never read the session, so reaching them
  *     cannot loop back into a check.
  *
- * DEVELOPMENT. There is no IIS under `next dev`, and organizational identity
- * is never trusted there (M13 S3, C3). So a page with no session goes to
- * `/unauthorized`, which offers the development personas -- there is no
- * silent default persona any more (M13 S3, C1).
+ * PERSONAS. In `personas` mode -- only ever on a development server -- a page
+ * with no session goes to `/unauthorized`, which offers the development
+ * personas; there is no silent default persona (M13 S3, C1). Since M15 that
+ * is decided by the mode, not by `next dev`: a development server in `iis`
+ * mode signs in through IIS like any other.
  */
 
 import { hasBasePath } from "../basePath.ts";
@@ -35,8 +38,8 @@ export const DEFAULT_RETURN_PATH = "/events";
 /**
  * Why `/unauthorized` was reached; the only values its `reason` may carry.
  *
- *   no_session            development only: no session cookie at all
- *   session_expired       development only: a session that was refused
+ *   no_session            personas mode only: no session cookie at all
+ *   session_expired       personas mode only: a session that was refused
  *   identity_unavailable  no usable identity from IIS; signing in cannot fix it
  *   not_eligible          sign-in refused: not an active People user with a
  *                         username this application accepts
@@ -63,6 +66,8 @@ type Environment = Readonly<Record<string, string | undefined>>;
 /**
  * True only on a development server (`next dev`). Unset, misspelt or anything
  * else counts as production -- the direction that refuses rather than allows.
+ * Since M15 it decides only whether the development-only authentication modes
+ * may run at all (`./mode.ts`); which mode runs is configuration.
  *
  * Two conditions, because the run-time value alone is not enough: `next start`
  * keeps a `NODE_ENV=development` it finds in its environment (it only warns),
@@ -156,11 +161,12 @@ export function signInPath(returnTo?: string): string {
 }
 
 /**
- * Where a page with no session is sent. Production: sign-in, which returns to
- * `returnTo`. Development: the persona choice on `/unauthorized`.
+ * Where a page with no session is sent. Personas mode (`personasEnabled()`):
+ * the persona choice on `/unauthorized`. Every other mode: sign-in, which
+ * returns to `returnTo`.
  */
-export function missingSessionTarget(development: boolean, returnTo?: string): string {
-  return development ? unauthorizedPath("no_session") : signInPath(returnTo);
+export function missingSessionTarget(personas: boolean, returnTo?: string): string {
+  return personas ? unauthorizedPath("no_session") : signInPath(returnTo);
 }
 
 /**
@@ -177,11 +183,11 @@ export function missingSessionRedirect(request: {
   pathname: string;
   search?: string;
   hasSessionCookie: boolean;
-  development: boolean;
+  personas: boolean;
 }): string | null {
   if (request.hasSessionCookie) return null;
   if (request.method !== "GET" && request.method !== "HEAD") return null;
   if (isUnder(request.pathname, "/api")) return null;
   if (OPEN_PAGES.some((path) => isUnder(request.pathname, path))) return null;
-  return missingSessionTarget(request.development, `${request.pathname}${request.search ?? ""}`);
+  return missingSessionTarget(request.personas, `${request.pathname}${request.search ?? ""}`);
 }

@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { Icon } from "@/components/ui";
-import { isDevelopment } from "@/lib/auth/routes";
+import { personasEnabled } from "@/lib/auth/mode";
 import { APP_LABELS, MANAGE_LABELS } from "@/lib/labels";
 import { canCreateEvent } from "@/lib/permissions";
 import { getCurrentUser, listPersonas } from "@/lib/session";
@@ -45,7 +45,7 @@ export async function AppShell({ children }: { children: ReactNode }) {
           {APP_LABELS.brand}
         </Link>
 
-        {isDevelopment() ? (
+        {personasEnabled() ? (
           <PersonaSwitcher currentUser={currentUser} users={users} />
         ) : (
           <CurrentUser user={currentUser} />
