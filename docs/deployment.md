@@ -397,8 +397,13 @@ npm scripts read `.env` by themselves (`package.json` runs each with
 - `npm run db:migrate` — applies every pending migration (C1, with approval).
 - `npm run db:seed` and `npm run db:reset` refuse to run, because `.env` does
   not declare `EVENTS_FIXTURE_DATABASE=yes`. Never add it to make them run:
-  they load demonstration fixtures and empty the tables. They also still
-  refuse when `NODE_ENV=production` is set in the shell.
+  they load demonstration fixtures and empty the tables. Where the
+  declaration is present, they also refuse when the shell supplies an
+  `EVENTS_DB_CONNECTION_STRING` other than the one in `.env`, and they still
+  refuse when `NODE_ENV=production` is set in the shell. Windows treats
+  variable names case-insensitively, so the layout and opt-in checks do too:
+  `events_db_connection_string` in a mode file is refused like the upper-case
+  name.
 
 The runner accepts at most one argument (`--status` or `--dry-run`); anything
 else prints its usage and exits without connecting. What each login must be

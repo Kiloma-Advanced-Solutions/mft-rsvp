@@ -35,6 +35,7 @@ import {
   envLayoutProblems,
   envLayoutReason,
   fileDeclares,
+  fileValue,
 } from "../lib/envFiles.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -44,6 +45,10 @@ const DB_CHECK = join(ROOT, "scripts/check-target-compatibility.mts");
 
 /** A connection string that names nothing reachable; no case below connects. */
 const DUMMY_CONNECTION = '"Server=synthetic.invalid,1;Database=none;User Id=none;Password=synthetic-not-a-password"';
+/** The same string as Node's parser reads it out of `.env` (quotes removed). */
+const DUMMY_CONNECTION_VALUE = DUMMY_CONNECTION.slice(1, -1);
+/** A second unreachable target, standing for an inherited shell value pointing elsewhere. */
+const OTHER_CONNECTION_VALUE = "Server=other.invalid,1;Database=none;User Id=none;Password=synthetic-other-password";
 
 const results: { name: string; ok: boolean; detail?: string }[] = [];
 function add(name: string, ok: boolean, detail?: string): void {
@@ -127,6 +132,43 @@ function runScript(dir: string, script: string, args: string[] = [], env: Record
   for (const file of [".env.local", ".env.development.local", ".env.production.local"]) {
     add(`layout: ${file} is refused, even empty`, reasons({ [file]: "" }) === `local_file_present:${file}`);
   }
+  // Windows treats variable names case-insensitively, so Next.js would hand a
+  // mode file's lower- or mixed-case spelling to the application as the real
+  // setting. The guards compare without regard to case on every platform.
+  for (const [file, spelling] of [
+    [".env.development", "events_db_connection_string"],
+    [".env.production", "Events_People_Db_Connection_String"],
+    [".env.development", "events_people_table"],
+    [".env.production", "events_fixture_database"],
+  ] as const) {
+    add(
+      `layout: ${spelling} (another letter case) in ${file} is refused`,
+      reasons({ [file]: `${spelling}=synthetic\n` }) === `shared_variable_in_mode_file:${file}:${spelling.toUpperCase()}`,
+    );
+  }
+  withScratch(
+    {
+      ".env": "events_db_allow_reset=yes\nEVENTS_FIXTURE_DATABASE=yes\nevents_fixture_database=no\nevents_db_connection_string=lower\n",
+    },
+    (dir) => {
+      add("files: a declaration is found in any letter case", fileDeclares(".env", "EVENTS_DB_ALLOW_RESET", dir) === true);
+      add("files: a value spelled in one other letter case is read", fileValue(".env", "EVENTS_DB_CONNECTION_STRING", dir) === "lower");
+      add(
+        "files: a name spelled in two letter cases has no single value (Windows would merge them)",
+        fileValue(".env", "EVENTS_FIXTURE_DATABASE", dir) === null,
+      );
+    },
+  );
+  // On a case-insensitive file system (macOS by default, Windows always),
+  // Next.js opening `.env.local` opens `.ENV.Local` too; so does the guard.
+  {
+    const probe = scratch({ "CaseProbe": "" });
+    const caseInsensitive = existsSync(join(probe, "caseprobe"));
+    rmSync(probe, { recursive: true, force: true });
+    if (caseInsensitive) {
+      add("layout: .ENV.Local is refused on a case-insensitive file system", reasons({ ".ENV.Local": "" }) === "local_file_present:.env.local");
+    }
+  }
   for (const variable of ["EVENTS_DB_CONNECTION_STRING", "EVENTS_PEOPLE_DB_CONNECTION_STRING", "EVENTS_PEOPLE_TABLE", "EVENTS_FIXTURE_DATABASE"]) {
     for (const file of [".env.development", ".env.production"]) {
       add(
@@ -201,6 +243,14 @@ function runScript(dir: string, script: string, args: string[] = [], env: Record
     ["seed: refused when the shell says yes over a no in .env", { ".env": `${DB}EVENTS_FIXTURE_DATABASE=no\n` }, SEED, [], { EVENTS_FIXTURE_DATABASE: "yes" }, /needs \.env to declare/],
     ["seed: refused when the shell says yes over an empty declaration in .env", { ".env": `${DB}EVENTS_FIXTURE_DATABASE=\n` }, SEED, ["--reset"], { EVENTS_FIXTURE_DATABASE: "yes", EVENTS_DB_ALLOW_RESET: "yes" }, /needs \.env to declare/],
     ["seed: refused when the process says no over a yes in .env", { ".env": DB + FIXTURE }, SEED, [], { EVENTS_FIXTURE_DATABASE: "no" }, /needs \.env to declare/],
+    ["reset: refused when the shell's connection string differs from the one in .env (Copilot, PR #60)", { ".env": DB + FIXTURE }, SEED, ["--reset"], { EVENTS_DB_CONNECTION_STRING: OTHER_CONNECTION_VALUE, EVENTS_DB_ALLOW_RESET: "yes" }, /will only use the EVENTS_DB_CONNECTION_STRING written in \.env/],
+    ["seed: refused when the shell's connection string differs from the one in .env", { ".env": DB + FIXTURE }, SEED, [], { EVENTS_DB_CONNECTION_STRING: OTHER_CONNECTION_VALUE }, /will only use the EVENTS_DB_CONNECTION_STRING written in \.env/],
+    ["seed: refused when .env declares a fixture database but no connection string, and the shell supplies one", { ".env": FIXTURE }, SEED, [], { EVENTS_DB_CONNECTION_STRING: OTHER_CONNECTION_VALUE }, /will only use the EVENTS_DB_CONNECTION_STRING written in \.env/],
+    ["reset: the same connection string in the shell and .env passes on to the opt-in guard", { ".env": DB + FIXTURE }, SEED, ["--reset"], { EVENTS_DB_CONNECTION_STRING: DUMMY_CONNECTION_VALUE }, /db:reset needs EVENTS_DB_ALLOW_RESET=yes/],
+    ["seed: refused when .env spells the fixture declaration in two letter cases", { ".env": `${DB}${FIXTURE}events_fixture_database=no\n` }, SEED, [], {}, /needs \.env to declare/],
+    ["reset: refused when a mode file declares the opt-in in another letter case", { ".env": DB + FIXTURE, ".env.development": "events_db_allow_reset=yes\n" }, SEED, ["--reset"], { EVENTS_DB_ALLOW_RESET: "yes" }, /EVENTS_DB_ALLOW_RESET is set in \.env\.development/],
+    ["migrate: refused with a lower-case database setting in a mode file", { ".env": DB, ".env.production": "events_db_connection_string=synthetic\n" }, MIGRATE, [], {}, /not in the supported layout/],
+    ["db:check: refused with a mixed-case database setting in a mode file", { ".env": DB, ".env.development": "Events_People_Table=dbo.People\n" }, DB_CHECK, [], {}, /not in the supported layout/],
     ["seed: refused under NODE_ENV=production, declaration or not", { ".env": DB + FIXTURE }, SEED, [], { NODE_ENV: "production" }, /refuses to run with NODE_ENV=production/],
     ["reset: refused without a fixture declaration, opt-in or not", { ".env": DB }, SEED, ["--reset"], { EVENTS_DB_ALLOW_RESET: "yes" }, /db:reset needs \.env to declare/],
     ["reset: refused without the command-line opt-in", { ".env": DB + FIXTURE }, SEED, ["--reset"], {}, /db:reset needs EVENTS_DB_ALLOW_RESET=yes/],
@@ -228,7 +278,8 @@ function runScript(dir: string, script: string, args: string[] = [], env: Record
     add(
       `${name} -- before any connection`,
       result.status === 2 && expected.test(result.output) && !/ESOCKET|ENOTFOUND|ETIMEOUT|Failed to connect|ConnectionError/.test(result.output) &&
-        !result.output.includes("synthetic-not-a-password"),
+        !result.output.includes("synthetic-not-a-password") && !result.output.includes("synthetic-other-password") &&
+        !result.output.includes("other.invalid") && !result.output.includes("synthetic.invalid"),
       `exit ${result.status}: ${result.firstLine}`,
     );
   }

@@ -312,8 +312,12 @@ EVENTS_DB_ALLOW_RESET=yes npm run db:reset
 Both `db:seed` and `db:reset` refuse unless `.env` declares
 `EVENTS_FIXTURE_DATABASE=yes` — a statement that the database it points at is
 disposable fixture data. Never declare it for an organizational database; its
-absence is what keeps these commands away from one. Both also refuse when
-`NODE_ENV=production` is set in the shell.
+absence is what keeps these commands away from one. They use only the
+`EVENTS_DB_CONNECTION_STRING` written in `.env` beside that declaration: a
+different one inherited from the shell makes them refuse before connecting.
+Both also refuse when `NODE_ENV=production` is set in the shell. Every
+variable-name check here, and the layout check above, ignores letter case,
+because Windows does.
 
 `db:seed` never deletes: if the tables already hold rows it says so and stops.
 `db:reset` is the one that deletes, and it needs, beyond that declaration,

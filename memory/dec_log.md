@@ -4455,3 +4455,21 @@ documented residual risk (it identifies nobody; network restriction is the
 infrastructure's), and asked for a commit and a PR into
 `yardenah/events-board`. IIS, PM2, Windows, QA and Prod remain unverified
 (V11, V35's E3 part, V36).
+
+## 2026-12-10 — PR #60 Copilot review: inherited connection string and Windows letter case
+
+Copilot raised two High findings on the M15 PR. Both were checked against the
+code and the loaders before any change, and both were confirmed.
+
+| Id | Decision | Why |
+|---|---|---|
+| M15-R1 | **Seed and reset use only the connection string written in `.env` beside the fixture declaration.** `requireDeclaredConnection()` (`lib/data/seed.mts`) runs right after the declaration check: the effective `EVENTS_DB_CONNECTION_STRING` must equal `.env`'s own value (read with `util.parseEnv`), else exit 2 before connecting. The message shows neither value. `db:migrate` and `db:check` are unchanged: they have no declaration that a shell value could contradict, and the approved design lets them use the effective string | Confirmed: Node's `--env-file` never overrides a variable the shell already set, so an inherited string pointing at QA was used under a fixture database's declaration. On the old code the new test's reset went on to connect to the shell's (dummy) target |
+| M15-R2 | **Every env-file name comparison ignores letter case, on every platform** (`sameName()` in `lib/envFiles.ts`): the layout check, the "opt-in written in a file" check, and `fileValue()`, which also refuses a name written in two cases (`null`, a refusal), since Windows would merge them | Confirmed for Windows from Next's loader: `@next/env` collects keys case-sensitively, mode file first, then copies them into `process.env`, which on Windows is case-insensitive; a mode file's `events_db_connection_string` became the application's setting when `.env` lacked it, while the scripts never saw it. Comparing the same way everywhere keeps the guard strict on a developer's Mac and testable there; no legitimate setting differs from one of ours only by case |
+
+**Verified (2026-12-10):** 16 new `check:env` cases (58/58), all with dummy
+unreachable targets, asserting refusal before any connection and that neither
+dummy connection string nor its host appears in the output; 14 of them fail
+against the pre-fix code. A `.ENV.Local` file is refused on macOS's
+case-insensitive file system. **Not verified:** the Windows case-insensitive
+environment itself, which needs a Windows machine (part of V11/V34 on the
+host). The full chain passes.

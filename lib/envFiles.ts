@@ -65,7 +65,20 @@ export type EnvLayoutProblem =
 // on purpose: the layout check must see every line Next.js would load.
 const ASSIGNMENT = /^(?:export\s+)?([\w.-]+)(?:\s*=|:(?:\s|$))/;
 
-/** The names an env file's text assigns. Comments and blank lines are skipped. */
+/**
+ * Variable names are compared without regard to case, on every platform.
+ * Windows -- where the board is deployed -- treats environment variable names
+ * case-insensitively: Next.js copies a mode file's `events_db_connection_string`
+ * into `process.env`, where it *is* `EVENTS_DB_CONNECTION_STRING` unless `.env`
+ * already set that. Comparing the same way everywhere makes the guards as
+ * strict on a developer's Mac as on the host, and testable there; no legitimate
+ * setting differs from one of ours only by case.
+ */
+function sameName(a: string, b: string): boolean {
+  return a.toUpperCase() === b.toUpperCase();
+}
+
+/** The names an env file's text assigns, as written. Comments and blank lines are skipped. */
 export function declaredNames(text: string): Set<string> {
   const names = new Set<string>();
   for (const line of text.split(/\r?\n/)) {
@@ -89,21 +102,25 @@ function readFile(root: string, file: string): FileState {
 }
 
 /**
- * Whether `file` assigns `variable`. A missing file does not; an unreadable
- * one is reported as `null`, so a caller deciding a guard can fail closed.
+ * Whether `file` assigns `variable`, in any letter case. A missing file does
+ * not; an unreadable one is reported as `null`, so a caller deciding a guard
+ * can fail closed.
  */
 export function fileDeclares(file: string, variable: string, root: string = process.cwd()): boolean | null {
   const read = readFile(root, file);
   if (read.state === "absent") return false;
   if (read.state === "unreadable") return null;
-  return read.names.has(variable);
+  return [...read.names].some((name) => sameName(name, variable));
 }
 
 /**
  * The value `file` itself gives `variable`, as Node's own env-file parser
  * (`util.parseEnv`, what `--env-file` uses) reads it -- never the process
  * environment, which a shell can set. `undefined` when the file is missing or
- * does not assign it; `null` when it cannot be read.
+ * does not assign it; `null` when it cannot be read, or when it assigns the
+ * name in more than one letter case, which Windows would merge into one
+ * variable and which therefore has no single answer. Callers deciding a guard
+ * treat `null` as a refusal.
  */
 export function fileValue(file: string, variable: string, root: string = process.cwd()): string | undefined | null {
   let text: string;
@@ -113,7 +130,11 @@ export function fileValue(file: string, variable: string, root: string = process
     const code = (error as NodeJS.ErrnoException | null)?.code;
     return code === "ENOENT" ? undefined : null;
   }
-  return parseEnv(text)[variable];
+  const parsed = parseEnv(text);
+  const spellings = Object.keys(parsed).filter((name) => sameName(name, variable));
+  if (spellings.length === 0) return undefined;
+  if (spellings.length > 1) return null;
+  return parsed[spellings[0]];
 }
 
 /** Everything wrong with the layout under `root`; empty when it is sound. */
@@ -129,7 +150,9 @@ export function envLayoutProblems(root: string = process.cwd()): EnvLayoutProble
     if (read.state === "unreadable") problems.push({ code: "file_unreadable", file });
     if (read.state !== "read") continue;
     for (const variable of SHARED_ONLY_VARIABLES) {
-      if (read.names.has(variable)) problems.push({ code: "shared_variable_in_mode_file", file, variable });
+      if ([...read.names].some((name) => sameName(name, variable))) {
+        problems.push({ code: "shared_variable_in_mode_file", file, variable });
+      }
     }
   }
   if (readFile(root, SHARED_ENV_FILE).state === "unreadable") {

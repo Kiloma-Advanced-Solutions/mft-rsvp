@@ -609,12 +609,13 @@ function requireFixtureDeclaration(command: string): void {
   // too, so a shell `no` is not outvoted by the file either.
   const inFile = fileValue(SHARED_ENV_FILE, FIXTURE_DECLARATION_VAR);
   const inProcess = process.env[FIXTURE_DECLARATION_VAR];
-  if (
+  const declared =
     typeof inFile === "string" &&
     inFile.trim() === FIXTURE_DECLARATION_VALUE &&
     inProcess !== undefined &&
-    inProcess.trim() === FIXTURE_DECLARATION_VALUE
-  ) {
+    inProcess.trim() === FIXTURE_DECLARATION_VALUE;
+  if (declared) {
+    requireDeclaredConnection(command);
     return;
   }
 
@@ -630,6 +631,31 @@ function requireFixtureDeclaration(command: string): void {
       `points at an organizational DEV, QA or\n  Production database: there ` +
       `it is the only thing standing between this command\n  and the ` +
       `organization's data. A value set on the command line does not count.`,
+    2,
+  );
+}
+
+/**
+ * The declaration describes the connection string beside it in `.env`, so
+ * that is the only one seed and reset may use. `--env-file` never overrides a
+ * variable the shell already set: an inherited `EVENTS_DB_CONNECTION_STRING`
+ * would otherwise be used under a fixture database's declaration. Refused
+ * before any connection, and neither value is shown -- not even whether they
+ * look alike.
+ */
+function requireDeclaredConnection(command: string): void {
+  const declared = fileValue(SHARED_ENV_FILE, CONNECTION_STRING_VAR);
+  const effective = process.env[CONNECTION_STRING_VAR];
+  if (typeof declared === "string" && declared.trim() !== "" && effective === declared) return;
+
+  throw new SeedError(
+    `${command} will only use the ${CONNECTION_STRING_VAR} written in ` +
+      `${SHARED_ENV_FILE}, beside\n  ${FIXTURE_DECLARATION_VAR}, and this ` +
+      `process has a different one (or ${SHARED_ENV_FILE} has none).\n\n` +
+      `  A value set in the shell outranks ${SHARED_ENV_FILE}, so the ` +
+      `declaration would\n  describe a database this command is not about ` +
+      `to touch. Unset it in the shell\n  (\`unset ${CONNECTION_STRING_VAR}\`) ` +
+      `and run the command again. The values are not shown.`,
     2,
   );
 }
