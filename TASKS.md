@@ -567,7 +567,9 @@ instead of picking a demo persona.
   share links and email links carry the `/MFT_Events` prefix exactly once.
   Local development runs without it.
 - **Personas are for development only.** Persona switching works under
-  `next dev` and is impossible in a production build.
+  `next dev` and is impossible in a production build. (Since M15 personas
+  also need `EVENTS_AUTH_MODE=personas`; `next dev` alone no longer implies
+  them.)
 - **M12 keeps working.** Request ids, the application log and the audit log
   are unchanged; the actor becomes the signed-in employee.
 
@@ -602,6 +604,62 @@ matrix — what has and has not been verified, and where — are in
 [docs/deployment.md](docs/deployment.md). The criteria above are unchanged:
 M13 is complete only when they are all met, including running that checklist
 in the organization's environment.
+#### M14 — People and Events on two SQL Server instances
+
+**Goal.** People on the organization's SQL Server 2008 R2 and the board's
+own tables on a SQL Server 2022 work as two separate connections, with no
+statement joining them.
+
+**Status: merged** into the integration branch (PR #59, `6ea74bc`); verified
+on DEV with both connections pointing at one database. The two-server checks
+are open in the verification matrix in [memory/s_status.md](memory/s_status.md);
+the decisions are in [memory/dec_log.md](memory/dec_log.md), 2026-12-07.
+
+#### M15 — Environment configuration and authentication modes
+
+**Goal.** Configuration is split the way Next.js reads it, and where a
+person's identity comes from is a setting rather than a consequence of how
+the server was started.
+
+- **Three env files, all git-ignored:** `.env` (shared by every command: both
+  connection strings, the People table, the fixture declaration, the session
+  secret and the other shared settings), `.env.development` (`next dev`) and
+  `.env.production` (`next build`, `next start`), each from its tracked
+  template (`.env.example`, `.env.development.example`,
+  `.env.production.example`). Database settings live in `.env` only; the
+  database scripts read only `.env`, with Node's own loader. No `.local`
+  files.
+- **Authentication modes** (`EVENTS_AUTH_MODE`): `iis`, the default, under
+  `next dev` and production builds alike; `local`, a configured development
+  override that signs in as `EVENTS_LOCAL_USERNAME` through the normal People
+  rules; `personas`, the five fixtures. `local` and `personas` work only on a
+  genuine development server — a production build refuses both, even when
+  started with `NODE_ENV=development`. Nothing falls back from one mode to
+  another.
+- **In the organization** the development file uses `local`; outside it,
+  `personas`. DEV, QA and production use `iis` with `/MFT_Events`.
+- **Seed and reset** run only against a database `.env` declares disposable
+  (`EVENTS_FIXTURE_DATABASE=yes`).
+- **Not in scope:** local identity on a production build, separate launch
+  commands, binding to `127.0.0.1`, network restrictions (the
+  infrastructure's), running a local development server beside the IIS
+  application on the DEV server, any change to the pools, schemas, People,
+  the permission model or session length.
+
+**Done when** the command chain in [CLAUDE.md](CLAUDE.md), with `check:env`,
+passes; each mode behaves as above under `next dev` and on a production
+build; the app and every database script refuse a wrong env-file layout
+before connecting; and the runbook, README, templates and Memory Bank
+describe the three files and the modes.
+
+**Status: implemented and approved (2026-12-10); in a PR into the
+integration branch, not merged.** Verified locally and against the shared
+DEV database, including a real employee's `local`-mode sign-in; nothing in
+the organization's IIS, PM2 or Windows environment. After the merge every
+existing checkout moves from `.env.local` as [README.md](README.md)
+describes. Decisions:
+[memory/dec_log.md](memory/dec_log.md), 2026-12-09; verification (V34–V36):
+[memory/s_status.md](memory/s_status.md).
 
 ---
 

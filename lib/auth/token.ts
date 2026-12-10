@@ -97,7 +97,7 @@ type TokenRejection =
 type VerifyResult = { ok: true; session: SessionClaims } | { ok: false; reason: TokenRejection };
 
 type VerifyOptions = {
-  /** True only on a development server; see `isDevelopment()` in `config.ts`. */
+  /** True only in personas mode; see `personasEnabled()` in `mode.ts`. */
   allowDevTokens: boolean;
   /** The time to verify at; now by default. */
   now?: Date;

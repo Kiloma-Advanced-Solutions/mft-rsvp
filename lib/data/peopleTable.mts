@@ -73,7 +73,7 @@ export class PeopleConfigError extends Error {
   constructor(problem: PeopleConfigProblem) {
     super(
       problem === "people_connection_missing"
-        ? `${PEOPLE_CONNECTION_STRING_VAR} is not set. Set it in .env.local to the People connection string for this environment.`
+        ? `${PEOPLE_CONNECTION_STRING_VAR} is not set. Set it in .env to the People connection string for this environment.`
         : `${PEOPLE_TABLE_VAR} is not a valid two- or three-part table name.`,
     );
     this.name = "PeopleConfigError";

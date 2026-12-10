@@ -1,6 +1,6 @@
 /**
- * Session configuration: the signing secret, the IIS domain, and whether this
- * is a development server (M13 S2, decisions M13-D5, D6 and D9). SERVER ONLY.
+ * Session configuration: the signing secret, the IIS domain, and the
+ * authentication mode (M13 S2, decisions M13-D5, D6 and D9; M15). SERVER ONLY.
  *
  * Everything is read from an environment passed in, `process.env` by default,
  * so the self-check (`npm run check:auth`) can try every case without touching
@@ -15,6 +15,10 @@
  *                          another application.
  *   EVENTS_IIS_DOMAIN      optional. The Windows domain IIS prefixes to an
  *                          identity (`DOMAIN\username`); see `identity.ts`.
+ *   EVENTS_AUTH_MODE,      the authentication mode and, in `local` mode, the
+ *   EVENTS_LOCAL_USERNAME  username it signs in as; see `./mode.ts`. `local`
+ *                          and `personas` outside a development server are
+ *                          refused here like any other misconfiguration.
  *
  * A configuration that fails these rules is refused, and the caller fails
  * closed: no token is signed or accepted, in development too. The failure
@@ -31,6 +35,7 @@ import "server-only";
 import { ApiError } from "../api.ts";
 import { API_ERRORS } from "../labels.ts";
 import { log } from "../log.ts";
+import { readAuthSettings, type AuthModeProblem, type AuthSettings } from "./mode.ts";
 
 /** The smallest secret accepted, in bytes: the HS256 key size. */
 export const MIN_SECRET_BYTES = 32;
@@ -49,13 +54,16 @@ type ConfigProblem =
   | "secret_too_short"
   | "secret_low_variety"
   | "secret_placeholder"
-  | "domain_invalid";
+  | "domain_invalid"
+  | AuthModeProblem;
 
 type SessionConfig = {
   /** The HS256 key, as bytes. Never logged, never returned to a client. */
   secret: Uint8Array;
   /** The IIS domain, uppercased; `null` when none is configured. */
   domain: string | null;
+  /** The authentication mode, and the configured username in `local` mode. */
+  settings: AuthSettings;
 };
 
 type SessionConfigResult =
@@ -68,6 +76,7 @@ type SessionConfigResult =
  * the proxy and the server share one rule.
  */
 export { isDevelopment } from "./routes.ts";
+export { personasEnabled } from "./mode.ts";
 
 /** Reads and validates the session configuration. Never throws. */
 export function readSessionConfig(env: Environment = process.env): SessionConfigResult {
@@ -88,7 +97,10 @@ export function readSessionConfig(env: Environment = process.env): SessionConfig
     domain = rawDomain.toUpperCase();
   }
 
-  return { ok: true, config: { secret, domain } };
+  const auth = readAuthSettings(env);
+  if (!auth.ok) return { ok: false, problem: auth.problem };
+
+  return { ok: true, config: { secret, domain, settings: auth.settings } };
 }
 
 /**

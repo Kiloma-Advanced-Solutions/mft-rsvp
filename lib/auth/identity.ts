@@ -1,6 +1,6 @@
 /**
  * The identity IIS authenticated, and whether it matches a session (M13 S2,
- * decision M13-D6). SERVER ONLY.
+ * decision M13-D6; the authentication modes of M15). SERVER ONLY.
  *
  * THE TRUST BOUNDARY. In the organization's deployment, IIS authenticates the
  * person with Windows sign-in and forwards the request to Next.js with the
@@ -9,8 +9,26 @@
  * parses a value, it cannot tell whether IIS wrote it or a browser did.
  * Whether IIS **replaces** a header the browser sent, on every method, is a
  * deployment check (see memory/s_status.md); nothing run locally proves it.
- * On a development server there is no IIS, so a missing header is accepted
- * there and nowhere else.
+ * Since M15 the header is required in `iis` mode under `next dev` too; only
+ * personas mode, where there is no IIS, accepts a request without one.
+ *
+ * LOCAL MODE (M15, `./mode.ts`). The identity is the configured
+ * `EVENTS_LOCAL_USERNAME`, which authenticates nobody: it is applied to every
+ * request that reaches the server. Two tripwires refuse the requests that
+ * show the server is being reached some other way than from the developer's
+ * own browser on the same machine:
+ *
+ *   - an `Authorization` header. IIS sends one on every request it forwards,
+ *     so an IIS site pointed at a local-mode server fails closed instead of
+ *     signing everyone in as the configured employee;
+ *   - a `Host` that is not `localhost`, `127.0.0.1` or `[::1]` (any port), so
+ *     a browser that reaches the server by its network name or address is
+ *     refused, and so is DNS rebinding.
+ *
+ * They are tripwires, not access control: a client chooses its own `Host`,
+ * and the server cannot see which interface it is bound to. Keeping a
+ * development server unreachable from other people is the infrastructure's
+ * job (docs/deployment.md, "Authentication modes").
  *
  * PARSING. The raw value is bounded in length, then:
  *
@@ -50,17 +68,15 @@
 
 import "server-only";
 
+import type { AuthSettings } from "./mode.ts";
+import { isUsername } from "./username.ts";
+
+export { isUsername };
+
 /** The longest raw header value parsed; anything longer is malformed. */
 const MAX_HEADER_LENGTH = 256;
 
-const USERNAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$/;
-
 const BEARER = /^bearer(?:\s+|$)/i;
-
-/** True when `value` has the shape of a username. */
-export function isUsername(value: unknown): value is string {
-  return typeof value === "string" && USERNAME.test(value);
-}
 
 type IdentityParse =
   | { kind: "absent" }
@@ -103,25 +119,73 @@ export function sameIdentity(sessionSubject: string, username: string): boolean 
   return isUsername(sessionSubject) && sessionSubject.toLowerCase() === username.toLowerCase();
 }
 
+/** `localhost`, `127.0.0.1` or `[::1]`, with or without a port; any letter case. */
+const LOOPBACK_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
+
+/** True when a `Host` header names this machine's loopback interface. */
+export function isLoopbackHost(host: string | null | undefined): boolean {
+  return typeof host === "string" && LOOPBACK_HOST.test(host.trim());
+}
+
+/** The request headers an identity is decided from. Never logged. */
+export type IdentityRequest = {
+  /** The raw `Authorization` header. */
+  authorization: string | null | undefined;
+  /** The raw `Host` header; read only in `local` mode. */
+  host: string | null | undefined;
+};
+
+/**
+ * The local-mode tripwires (see the header): the refusal's log reason, or
+ * `null` when the request may proceed.
+ */
+export function localModeRefusal(request: IdentityRequest): "local_authorization_present" | "local_host_refused" | null {
+  if (typeof request.authorization === "string" && request.authorization.trim() !== "") {
+    return "local_authorization_present";
+  }
+  if (!isLoopbackHost(request.host)) return "local_host_refused";
+  return null;
+}
+
 type IdentityCheck =
   | { ok: true }
   /** No usable identity: refused, never treated as an expired session. */
-  | { ok: false; reason: "identity_unavailable" }
+  | { ok: false; reason: "identity_unavailable"; detail: string }
   /** Somebody else's identity: the session is not this person's. */
   | { ok: false; reason: "identity_mismatch" };
 
 /**
- * The per-request check (M13-D6): the IIS identity against a verified
- * session's subject. On a development server a missing header is accepted;
- * a header that is present is checked in every environment.
+ * The per-request check (M13-D6): the identity for this request against a
+ * verified session's subject.
+ *
+ *   iis       the `Authorization` header is required and must name the
+ *             subject, in every build.
+ *   local     the tripwires, then the configured username must be the
+ *             subject -- so a session signed in as somebody else (before the
+ *             setting changed, or in `iis` mode) is refused.
+ *   personas  a missing header is accepted; one that is present is checked
+ *             as in `iis`, which a persona's `dev:` subject never matches.
  */
 export function checkIdentity(
-  raw: string | null | undefined,
+  request: IdentityRequest,
   sessionSubject: string,
-  options: { domain: string | null; development: boolean },
+  options: { domain: string | null; settings: AuthSettings },
 ): IdentityCheck {
-  const parsed = parseIisIdentity(raw, options.domain);
-  if (parsed.kind === "absent") return options.development ? { ok: true } : { ok: false, reason: "identity_unavailable" };
-  if (parsed.kind === "malformed" || parsed.kind === "unsupported") return { ok: false, reason: "identity_unavailable" };
+  const { settings } = options;
+  if (settings.mode === "local") {
+    const tripped = localModeRefusal(request);
+    if (tripped !== null) return { ok: false, reason: "identity_unavailable", detail: tripped };
+    return sameIdentity(sessionSubject, settings.localUsername) ? { ok: true } : { ok: false, reason: "identity_mismatch" };
+  }
+
+  const parsed = parseIisIdentity(request.authorization, options.domain);
+  if (parsed.kind === "absent") {
+    return settings.mode === "personas"
+      ? { ok: true }
+      : { ok: false, reason: "identity_unavailable", detail: "identity_unavailable" };
+  }
+  if (parsed.kind === "malformed" || parsed.kind === "unsupported") {
+    return { ok: false, reason: "identity_unavailable", detail: "identity_unavailable" };
+  }
   return sameIdentity(sessionSubject, parsed.username) ? { ok: true } : { ok: false, reason: "identity_mismatch" };
 }

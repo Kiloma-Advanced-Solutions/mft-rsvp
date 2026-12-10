@@ -6,9 +6,10 @@
  * 401 into the response. A page cannot answer with a JSON 401, so the same
  * refusal becomes a redirect to somewhere that needs no session:
  *
- *   401 session_expired       production: `/api/user`, which signs in whoever
- *                             IIS authenticated and returns to the board.
- *                             Development: `/unauthorized?reason=no_session`
+ *   401 session_expired       `iis` and `local` modes: `/api/user`, which
+ *                             signs in whoever IIS authenticated (or the
+ *                             configured username) and returns to the board.
+ *                             Personas mode: `/unauthorized?reason=no_session`
  *                             when there was no cookie at all, else
  *                             `?reason=session_expired` -- both offer the
  *                             personas. Never a silent default persona.
@@ -39,7 +40,7 @@ export type PageRefusal = {
 };
 
 /** The redirect a page makes for `error`, or `null` when `error` is not a session refusal. */
-export function pageRefusalFor(error: unknown, options: { development: boolean }): PageRefusal | null {
+export function pageRefusalFor(error: unknown, options: { personas: boolean }): PageRefusal | null {
   if (!(error instanceof ApiError)) return null;
 
   if (error.status === 401 && error.code === "identity_unavailable") {
@@ -48,7 +49,7 @@ export function pageRefusalFor(error: unknown, options: { development: boolean }
 
   if (error.status === 401 && error.code === "session_expired") {
     const reason = error.reason ?? error.code;
-    const target = options.development
+    const target = options.personas
       ? unauthorizedPath(reason === "missing" ? "no_session" : "session_expired")
       : signInPath();
     return { target, status: 401, reason };

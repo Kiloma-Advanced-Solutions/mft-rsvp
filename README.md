@@ -43,7 +43,8 @@ Then open <http://localhost:3000>, which redirects to the board at `/events`.
 | `npm run check:tsql` | Hold the project's T-SQL to the SQL Server 2008 R2 feature floor |
 | `npm run check:logging` | Self-check the application log and the audit log (no database needed) |
 | `npm run check:redaction` | Self-check that connection-string secrets and the server host are masked (no database needed) |
-| `npm run check:auth` | Self-check sessions, the IIS identity check, personas, page redirects and `fetchJson` (no database or server needed) |
+| `npm run check:auth` | Self-check sessions, the authentication modes, the IIS identity check, personas, page redirects and `fetchJson` (no database or server needed) |
+| `npm run check:env` | Self-check the environment-file layout, how the database scripts load it, the seed and reset guards, and that Git ignores every real env file (no database needed) |
 | `npm run db:check` | Read-only preflight against the configured SQL Server target |
 | `npm run db:migrate` | Apply pending schema migrations (`-- --dry-run`, `-- --status`) |
 | `npm run db:seed` | Insert the development fixtures into an empty SQL schema (`-- --status`) |
@@ -88,13 +89,26 @@ server before anything is read or written. Nobody can edit the cookie to
 become someone else. The details are in [memory/a_system.md](memory/a_system.md)
 "Sessions and sign-in".
 
-It needs one more setting, server-only, in `.env.local`:
+It needs one more setting, server-only, in `.env`:
 `EVENTS_SESSION_SECRET`, at least 32 random bytes — generate one with
 `openssl rand -base64 48`. Without a valid secret no session can be checked or
 started, in any environment, `next dev` included: an API call answers 500, and
 a page — and sign-in — go to `/server-error`.
 
-**In a production build** people sign in with their Windows account, through
+**Where the identity comes from is a setting,** `EVENTS_AUTH_MODE`, never how
+the server was started (M15; [lib/auth/mode.ts](lib/auth/mode.ts)):
+
+| Mode | Runs under | Identity |
+| --- | --- | --- |
+| `iis` — the default | `npm run dev` and a production build | the Windows account IIS forwards |
+| `local` | `npm run dev` only | the configured `EVENTS_LOCAL_USERNAME`, looked up in People like an IIS identity |
+| `personas` | `npm run dev` only | one of the five development fixtures |
+
+A production build configured with `local` or `personas` refuses every
+sign-in, even when started with `NODE_ENV=development`, and nothing ever falls
+back from one source to another.
+
+**In `iis` mode** people sign in with their Windows account, through
 IIS. A page with no valid session goes to `/api/user`, which reads the identity
 IIS forwarded, looks the person up once in the organization's People directory
 (`EVENTS_PEOPLE_TABLE`, read-only), and — if they are an active employee with a
@@ -111,10 +125,22 @@ shows their People name, with initials and an avatar colour computed from it,
 and no job title; the session carries only who signed in, so nothing about the
 signed-in person is looked up again until their next sign-in. There are no personas: the switcher is not
 rendered, the persona route answers 404 and persona sessions are refused, and
-each request must carry the identity IIS authenticated, matching the session.
+each request must carry the identity IIS authenticated, matching the session —
+under `npm run dev` too.
 
-**On `npm run dev`** there is no IIS, and the board never trusts an
-organizational identity there. You "sign in" by picking one of the five
+**In `local` mode** — for working in the organization without IIS — the same
+sign-in runs for the username in `EVENTS_LOCAL_USERNAME`: your own People
+account, with your real role, on the database `.env` points at. It is a
+configured development override, **not authentication of whoever is using the
+browser**: every request that reaches the server acts as that person, so keep
+the development server unreachable from other people (that is the
+infrastructure's job; the application only refuses requests that carry an
+`Authorization` header or a `Host` other than `localhost`, `127.0.0.1` or
+`[::1]`). Open the board at `http://localhost:<port>`. The risks are spelled
+out in [docs/deployment.md](docs/deployment.md), "Authentication modes".
+
+**In `personas` mode** — for working outside the organization, against a
+fixture database — you "sign in" by picking one of the five
 development personas: a fresh browser, or one whose hour ran out, lands on a
 page offering them, and the switcher in the navigation rail changes persona
 afterwards. There is no default persona — with no session, a page asks you to
@@ -122,13 +148,13 @@ pick one and an API call answers `401`. Switching persona is how you verify the
 visibility rules — an invite-only event should disappear entirely for someone
 who was not invited.
 
-Organizational sign-in is tested on a local production build bound to
-`127.0.0.1`, with the IIS identity simulated in a request header; that proves
-the application's logic, not that IIS is set up correctly.
+Organizational sign-in is tested with the IIS identity simulated in a request
+header, under `npm run dev` or a local production build; that proves the
+application's logic, not that IIS is set up correctly.
 
-**Deploying in the organization** — the environment file
-([.env.deployment.example](.env.deployment.example), copied to `.env.local`
-on the host), the database pre-flight, migration 0005, building and starting
+**Deploying in the organization** — the environment files (from
+[.env.example](.env.example) and
+[.env.production.example](.env.production.example)), the database pre-flight, migration 0005, building and starting
 with the base path, the checks after deployment, rollback and troubleshooting —
 is [docs/deployment.md](docs/deployment.md).
 
@@ -148,15 +174,102 @@ The database needs two configuration variables, server-only:
 organization it is on another SQL Server). Both are required; in development
 they hold the same value. The migration, seed and reset commands read only
 the first. (Sharing and email have their own — see
-[Email](#email).) Copy `.env.example` to `.env.local` and fill it
-in; `.env.local` is git-ignored and is the only place a real connection string
-ever lives.
+[Email](#email).)
+
+**Three environment files** (M15), all git-ignored, each copied from its
+template:
+
+| File | Template | Read by | Holds |
+| --- | --- | --- | --- |
+| `.env` | [.env.example](.env.example) | everything, the `db:*` scripts included | both connection strings, the People table, the fixture declaration, the session secret, and the rest of the shared settings |
+| `.env.development` | [.env.development.example](.env.development.example) | `npm run dev` | the authentication mode (`personas` outside the organization, `local` inside it), the base path (empty) and the base URL |
+| `.env.production` | [.env.production.example](.env.production.example) | `npm run build`, `npm start` | `EVENTS_AUTH_MODE=iis`, the base path and the base URL |
+
+Database settings belong in `.env` only, which is the only file the database
+scripts read; the app and the scripts refuse to run while a mode file sets
+one, or while any `.env.local`-style file exists. No `NODE_ENV` in any file:
+Next.js picks the mode file by the command. A real connection string lives in
+`.env` and nowhere else.
+
+### Moving an existing checkout from `.env.local` (M15)
+
+A checkout set up before M15 has one `.env.local`. Once it is on a branch
+with M15 (after the merge and `git pull`), that file is refused: `npm run dev`
+logs `config.env_layout` and stops, and every `db:*` script refuses before
+connecting. Move it once, in the checkout's own folder, with the dev server
+stopped. None of these steps prints a value; do not `cat` the files.
+
+1. **Find who else uses the file.** Worktrees made before M15 may link to it:
+
+   ```bash
+   find .claude/worktrees -maxdepth 2 -name .env.local -type l
+   ```
+
+   Each one listed is still on a pre-M15 branch and still needs
+   `.env.local`. Give it its own copy before step 4, from inside that
+   worktree (this replaces the link with a copy of what it points at):
+
+   ```bash
+   cp -pL .env.local .env.local.copy && mv -f .env.local.copy .env.local
+   ```
+
+   Once a worktree is on M15 itself, it needs `.env` and `.env.development`
+   instead (copied, or linked to this checkout's).
+
+2. **Create `.env`** from the old file, keeping its permissions:
+
+   ```bash
+   cp -p .env.local .env
+   ```
+
+   Then, in an editor, **delete** these lines from `.env` if present:
+   `NEXT_PUBLIC_EVENTS_BASE_PATH`, `EVENTS_APP_BASE_URL`, `NODE_ENV`,
+   `EVENTS_AUTH_MODE`, `EVENTS_LOCAL_USERNAME`, `EVENTS_DB_ALLOW_RESET`.
+   Everything else stays: both connection strings, `EVENTS_PEOPLE_TABLE`,
+   `EVENTS_SESSION_SECRET`, `EVENTS_IIS_DOMAIN`, logging and mail. Compare
+   with [.env.example](.env.example) for anything new (`NEXT_TELEMETRY_DISABLED`).
+
+3. **Create `.env.development`:**
+
+   ```bash
+   cp .env.development.example .env.development
+   ```
+
+   and set the mode — `EVENTS_AUTH_MODE=personas` outside the organization,
+   or `EVENTS_AUTH_MODE=local` with your own `EVENTS_LOCAL_USERNAME` in it —
+   and `EVENTS_APP_BASE_URL` to the dev server's origin (the value
+   `.env.local` had, usually `http://localhost:3000`). Leave
+   `NEXT_PUBLIC_EVENTS_BASE_PATH` empty.
+
+4. **Decide the fixture declaration.** Add `EVENTS_FIXTURE_DATABASE=yes` to
+   `.env` **only** if its connection string points at a disposable fixture
+   database. For a shared DEV database, leave it out unless its owner agrees
+   that seed and reset may run against it; without it they refuse.
+
+5. **Remove `.env.local`** (only after step 1):
+
+   ```bash
+   rm .env.local
+   ```
+
+6. **Check, without printing values:**
+
+   ```bash
+   npm run check:env                 # the layout rules and the guards
+   npm run db:check                  # read-only: both targets still reachable
+   npm run dev                       # start-up log: auth.mode with your mode, no config.env_layout
+   ```
+
+   Then open the board: in `personas` mode the persona choice, in `local`
+   mode yourself, signed in.
 
 ### From a fresh checkout
 
 ```bash
 npm install
-cp .env.example .env.local       # then set both connection strings and EVENTS_SESSION_SECRET
+cp .env.example .env             # then set both connection strings and EVENTS_SESSION_SECRET,
+                                 # and EVENTS_FIXTURE_DATABASE=yes if — and only if — it is a disposable fixture database
+cp .env.development.example .env.development   # then EVENTS_AUTH_MODE=personas outside the organization
 npm run db:check                 # read-only: can we reach the target at all?
 npm run db:migrate               # create this application's tables
 npm run db:seed                  # 12 events, 5 people — into an empty schema
@@ -196,17 +309,23 @@ no reset clears the role table. Why: the M13 register in
 EVENTS_DB_ALLOW_RESET=yes npm run db:reset
 ```
 
+Both `db:seed` and `db:reset` refuse unless `.env` declares
+`EVENTS_FIXTURE_DATABASE=yes` — a statement that the database it points at is
+disposable fixture data. Never declare it for an organizational database; its
+absence is what keeps these commands away from one. Both also refuse when
+`NODE_ENV=production` is set in the shell.
+
 `db:seed` never deletes: if the tables already hold rows it says so and stops.
-`db:reset` is the one that deletes, and it needs two separate conditions —
-`NODE_ENV` must not be `production`, **and** `EVENTS_DB_ALLOW_RESET=yes`
-supplied for that invocation. Both run in a single transaction, so a failure
+`db:reset` is the one that deletes, and it needs, beyond that declaration,
+`EVENTS_DB_ALLOW_RESET=yes` supplied for that invocation. Both run in a single transaction, so a failure
 leaves the database exactly as it was.
 
-"For that invocation" is enforced, not asked for: reset reads `.env.local` and
-**refuses if the variable is declared there at all**, because Node merges the
-env file into the environment and a value parked in a file would pre-authorise
-every future reset. `.env.local` remains where `EVENTS_DB_CONNECTION_STRING`
-belongs — it is only this one variable that may not live there.
+"For that invocation" is enforced, not asked for: reset reads every env file
+Next.js could load and **refuses if the variable is declared in any of them**,
+because Node merges `.env` into the environment and a value parked in a file
+would pre-authorise every future reset. `.env` remains where
+`EVENTS_DB_CONNECTION_STRING` belongs — it is only this one variable that may
+not live in an env file.
 
 Reset is a command, and only a command. There is no HTTP endpoint that resets
 anything: the opt-in above is stated at the moment of the reset, which is

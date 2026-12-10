@@ -3,7 +3,8 @@ import Link from "next/link";
 import { PersonaPicker } from "@/components/layout/PersonaPicker";
 import { StandalonePage } from "@/components/layout/StandalonePage";
 import { EmptyState, buttonClass } from "@/components/ui";
-import { isDevelopment, parseUnauthorizedReason, type UnauthorizedReason } from "@/lib/auth/routes";
+import { personasEnabled } from "@/lib/auth/mode";
+import { parseUnauthorizedReason, type UnauthorizedReason } from "@/lib/auth/routes";
 import { UNAUTHORIZED_LABELS } from "@/lib/labels";
 import { listPersonas } from "@/lib/session";
 
@@ -40,7 +41,7 @@ const TEXTS = {
 
 export default async function UnauthorizedPage({ searchParams }: PageProps<"/unauthorized">) {
   const reason = parseUnauthorizedReason((await searchParams).reason);
-  const offersPersonas = isDevelopment() && (reason === null || reason === "no_session" || reason === "session_expired");
+  const offersPersonas = personasEnabled() && (reason === null || reason === "no_session" || reason === "session_expired");
   const personas = offersPersonas ? await listPersonas() : [];
 
   const [title, description] = TEXTS[reason ?? "generic"];

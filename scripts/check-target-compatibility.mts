@@ -39,6 +39,7 @@ import {
   usernameCollationsMatch,
 } from "../lib/data/peopleTable.mts";
 import { createRedactor } from "../lib/data/redact.mts";
+import { describeEnvLayoutProblems, envLayoutProblems } from "../lib/envFiles.ts";
 
 /**
  * Deliberately duplicated from `lib/data/client.ts` rather than imported.
@@ -98,12 +99,20 @@ const MARK: Record<Outcome, string> = {
 /* ------------------------------------------------------------------- checks */
 
 async function run(): Promise<number> {
+  // The layout first (M15): a stray `*.local` file or a database setting in a
+  // mode file would make this check a different database from the app's.
+  const layout = envLayoutProblems();
+  if (layout.length > 0) {
+    console.error(`${describeEnvLayoutProblems(layout)}\n`);
+    return 2;
+  }
+
   const connectionString = process.env[CONNECTION_STRING_VAR];
   if (connectionString === undefined || connectionString.trim() === "") {
     console.error(
       `${CONNECTION_STRING_VAR} is not set.\n\n` +
-        `  Copy .env.example to .env.local and set it to the connection string\n` +
-        `  for the target you want to check. This script loads .env.local\n` +
+        `  Copy .env.example to .env and set it to the connection string\n` +
+        `  for the target you want to check. This script loads .env\n` +
         `  automatically when it is present.\n`,
     );
     return 2;

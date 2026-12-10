@@ -13,7 +13,7 @@ links to them rather than restating them:
 | Fact | Home |
 | --- | --- |
 | What each environment variable means, and its format | [.env.example](../.env.example) |
-| The production environment template | [.env.deployment.example](../.env.deployment.example) |
+| The environment files and their templates | [.env.example](../.env.example), [.env.development.example](../.env.development.example), [.env.production.example](../.env.production.example); [The environment files](#the-environment-files) below |
 | How sessions, sign-in, the IIS identity check and the base path work | [memory/a_system.md](../memory/a_system.md) "Sessions and sign-in" |
 | Why each M13 decision was made | [memory/dec_log.md](../memory/dec_log.md), the M13 register (2026-11-22) and the slice entries |
 | The SQL Server 2008 R2 feature floor and shared-database rules | [sql-server-2008r2-compatibility.md](sql-server-2008r2-compatibility.md) |
@@ -55,7 +55,7 @@ connection string.
 
 - [The four stages and who decides](#the-four-stages-and-who-decides)
 - [Information the organization supplies](#information-the-organization-supplies)
-- [The environment file](#the-environment-file)
+- [The environment files](#the-environment-files)
 - [A. Local preparation](#a-local-preparation)
 - [B. Organizational database pre-flight](#b-organizational-database-pre-flight)
 - [C. Migrations](#c-migrations)
@@ -116,82 +116,63 @@ a ticket or a chat.
 | ORG-17 | The deployment window, and who is told before C and D | Owner | C, D |
 | ORG-18 | The preparation computer: Windows, with internet access, the same Node.js version as ORG-2 and the same CPU architecture as ORG-1 | Ops | A6 |
 
-## The environment file
+## The environment files
 
-### The recommendation: `.env.local`, from `.env.deployment.example`
+### Three files: `.env`, `.env.development`, `.env.production` (M15)
 
-On the deployment host, the application's settings live in **one file,
-`.env.local`, in the application's root directory**, created from
-[.env.deployment.example](../.env.deployment.example). Nothing in the
-application, its scripts or its build has to change for this. It is created
-and filled only there, inside the network: the preparation computer
-([A6](#a6-offline-package-connected-windows-computer)) never holds it or any
-of its values.
+The application's settings live in **three files in the application's root
+directory**, all ignored by Git, each created from its tracked template:
 
-It is the only file that every tool reads (verified on 2026-11-30 against Next
-16.3.1 and this repository's scripts, in an isolated copy with dummy values):
-
-| Tool | Reads `.env.local` | Reads `.env.production.local` | Reads `.env.production` |
+| File | Template | Read by | Holds |
 | --- | --- | --- | --- |
-| `next build`, `next start` | yes | yes, **and it wins** over `.env.local` | yes, below `.env.local` |
-| `npm run db:check` (reads both connection strings) | yes | no | no |
-| `npm run db:migrate` (and `-- --status`, `-- --dry-run`; the Events string only) | yes | no | no |
-| `npm run db:seed`, `npm run db:reset` | yes | no | no |
-| The reset guard's check that the opt-in is not parked in a file | inspects `.env.local` only | — | — |
+| `.env` | [.env.example](../.env.example) | every command: `next dev`, `next build`, `next start` and every `npm run db:*` script | the shared settings: **both connection strings, the People table, the fixture-database declaration** (database settings live here and only here), the session secret, the IIS domain, telemetry, mail, logging |
+| `.env.development` | [.env.development.example](../.env.development.example) | `next dev` only, over `.env` | the authentication mode for development (`local` in the organization, `personas` outside it), the local username, the base path (empty) and the base URL for the development server |
+| `.env.production` | [.env.production.example](../.env.production.example) | `next build` and `next start` only, over `.env` | `EVENTS_AUTH_MODE=iis`, `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events` and the organization's `EVENTS_APP_BASE_URL` |
 
-`.env.production.local` would configure the application but leave every
-database script without a connection string ("`EVENTS_DB_CONNECTION_STRING`
-is not set") unless each command named the file itself, and the reset guard
-would not inspect it. `.env.production` is meant for committed defaults, not
-secrets. `.env.local` needs no special command anywhere.
+Next.js chooses the mode file **by the command**, never by a setting: there is
+no `NODE_ENV` in any file. They are created and filled only where they are
+used, inside the network for the organization's hosts: the preparation
+computer ([A6](#a6-offline-package-connected-windows-computer)) never holds
+any of them or their values. [.env.example](../.env.example) stays the
+authoritative description of every variable.
 
-The template is named `.env.deployment.example`, not `.env.local.example`,
-so it cannot be confused with [.env.example](../.env.example), the
-development template that is also copied to `.env.local`. Next.js never loads
-either template (it loads only `.env`, `.env.local`, `.env.<mode>` and
-`.env.<mode>.local`), and `.gitignore` tracks both templates while ignoring
-every other `.env*` file.
+This replaced the single `.env.local` of M13 (M15; the decisions are in
+[memory/dec_log.md](../memory/dec_log.md), M15). A host or workstation still
+on the old layout is migrated as in
+[Moving from `.env.local`](#moving-from-envlocal) before the M15 build runs
+there: the application refuses to start, and every database script refuses
+to run, while a `.env.local` exists.
 
-### What was verified, and how
+**The layout is enforced.** The application (at start-up, `config.env_layout`)
+and every database script (before it connects) refuse to run when:
 
-In a throwaway copy of the repository, with dummy values and no database:
+- any `.env.local`, `.env.development.local` or `.env.production.local`
+  exists -- Next.js would load it over the three files, and the scripts would
+  not read it at all;
+- `.env.development` or `.env.production` sets `EVENTS_DB_CONNECTION_STRING`,
+  `EVENTS_PEOPLE_DB_CONNECTION_STRING`, `EVENTS_PEOPLE_TABLE` or
+  `EVENTS_FIXTURE_DATABASE` -- the application would then use a different
+  database from the one `db:migrate` and `db:check` use.
 
-- a build with the base path only in `.env.local` produced `basePath:
-  "/MFT_Events"`; the session secret and the connection string did not appear
-  in the build output, and the build printed no warning about `NODE_ENV` in
-  the file;
-- started with the same file, the server logged `app.started` and served
-  `/MFT_Events/unauthorized`; started with the file removed, with the variable
-  set empty in the shell, or set to another path, it logged
-  `config.base_path_mismatch` (reason `differs`) and exited with code 1;
-- with both files present, `.env.production.local` won over `.env.local` at
-  build time;
-- `npm run db:check` and `migrate --status` read the connection string from
-  `.env.local` (and found nothing when it was only in `.env.production.local`);
-  `db:reset` refused because `NODE_ENV=production` came from the file;
-- Node's own `--env-file` lets a variable already in the process environment
-  win over the file;
-- `NEXT_TELEMETRY_DISABLED=1` in `.env.local` turns Next.js's telemetry off:
-  `next build` loads the file before it creates its telemetry, and `next start`
-  has none (read in Next 16.3.1's source and checked in a copy, 2026-11-30).
-
-**Not verified:** PM2 itself (not installed on the development machine), the
-deployment host's operating system, Windows line endings in the file, and
-anything inside the organization.
+The log line and the script's message name the file and the variable, never
+a value.
 
 ### Precedence, and the rules that follow from it
 
 Next.js takes the first value it finds: the **process environment**, then
-`.env.production.local`, `.env.local`, `.env.production`, `.env`. The database
-scripts take the process environment first, then `.env.local`. So:
+`.env.<mode>.local`, `.env.local`, `.env.<mode>`, `.env` -- where `<mode>` is
+`development` under `next dev` and `production` under `next build` and
+`next start`. The database scripts take the process environment first, then
+`.env` (Node's `--env-file-if-exists=.env`, in `package.json`). So:
 
-1. **`.env.local` is the only env file in the application directory.** Remove
-   any `.env`, `.env.production` or `.env.production.local`, which would
-   override or silently supply values the scripts never see.
-2. **PM2 and the shell define none of the application's variables.** A value
-   there silently wins over the file. For the base path the start-up guard
+1. **The three files and the three templates are the only `.env*` files in
+   the application directory.** The `.local` forms are refused (above).
+2. **The database settings are in `.env` only,** so the application in both
+   modes and every script read the same ones. Enforced (above).
+3. **PM2 and the shell define none of the application's variables.** A value
+   there silently wins over every file. For the base path the start-up guard
    catches it; for every other variable nothing does.
-3. **No `$` in any value — a known limitation, checked by the operator.**
+4. **No `$` in any value — a known limitation, checked by the operator.**
    Next.js and the database scripts currently read a `$` differently. Next.js
    expands `$NAME` and `${NAME}` inside values, in quotes too; the scripts
    (Node's `--env-file`) take the value as written. `Password=p$1` reaches the
@@ -199,45 +180,150 @@ scripts take the process environment first, then `.env.local`. So:
    it as `\$` fixes the application but breaks the scripts. So **a passing
    `db:check` or migration does not prove that the application received the
    same connection string.** With no `$` in any value, both read the same
-   thing. Whoever prepares the file checks this (step 6 of
-   [Populating it](#populating-it-owner-and-ops-on-the-deployment-host)).
+   thing. Whoever prepares the files checks this (step 6 of
+   [Populating them](#populating-them-owner-and-ops-on-the-deployment-host)).
    If the organization cannot supply a value without `$` — most likely a
    password — stop: that value cannot be used until the limitation is
-   addressed, which means a code change to how the scripts load the file, a
-   separate decision. Making the two readers consistent is a recorded deferred
-   improvement (V28 in the matrix), not part of M13.
-4. **Build and start on the host that holds the file,** or give the build the
-   identical file. `NEXT_PUBLIC_EVENTS_BASE_PATH` is frozen into the build;
-   the guard stops a server whose start value differs.
-5. **An empty value means unset** for every variable the template lists.
+   addressed. M15 kept Node's own loader for the scripts and did not close
+   this (V28 in the matrix stays open).
+5. **Build and start with the same `.env.production`,** on the host that
+   holds it. `NEXT_PUBLIC_EVENTS_BASE_PATH` is frozen into the build; the
+   guard stops a server whose start value differs. `.env.development` never
+   affects a build.
+6. **An empty value means unset** for every variable the templates list.
 
-### Populating it (Owner and Ops, on the deployment host)
+### Authentication modes (M15)
 
-1. In the application directory, copy the template:
-   `cp .env.deployment.example .env.local` (or the host's equivalent).
-2. Fill in every empty REQUIRED value from the information sheet (ORG-7 to
-   ORG-10): `EVENTS_DB_CONNECTION_STRING`, `EVENTS_PEOPLE_DB_CONNECTION_STRING`
-   (the two are different strings, for different logins on different
-   servers — never the same value in the organization), `EVENTS_SESSION_SECRET`
-   (generated fresh as [.env.example](../.env.example) describes, never reused
-   from DEV), `EVENTS_APP_BASE_URL`, `EVENTS_PEOPLE_TABLE` only if People is
-   not `dbo.People` in the People connection's database, and
-   `EVENTS_IIS_DOMAIN` if IIS sends a domain. Leave `NODE_ENV`, `NEXT_TELEMETRY_DISABLED` and
-   `NEXT_PUBLIC_EVENTS_BASE_PATH` as pre-filled. Leave the mail values empty
-   unless ORG-13 is ready.
-3. Restrict the file so only the account that builds and runs the board, and
-   the operators, can read it (on a POSIX host, `chmod 600 .env.local`; on
-   Windows, the equivalent file permissions).
-4. If the directory is a Git checkout, confirm Git ignores the file:
-   `git check-ignore -v .env.local` must name the `.env*` rule, and
-   `git status --short` must not list it. Never commit it, attach it or paste
-   it anywhere.
-5. Confirm there is no other `.env*` file next to it except the two templates.
-6. Confirm no value contains `$` (rule 3). In the application directory, in
-   a POSIX shell (`sh`, `bash` or `zsh`) with `awk`, run:
+`EVENTS_AUTH_MODE` decides where a person's identity comes from. It is set in
+the mode files, so the same checkout can run `iis` under `next start` and a
+development mode under `next dev`:
+
+| Mode | Where | Identity | Notes |
+| --- | --- | --- | --- |
+| `iis` (the default when unset) | every production build; also allowed under `next dev` | the `Authorization` header IIS forwards, on every request | Unchanged from M13, except that `next dev` in `iis` mode now requires the header too: there is no development exemption. |
+| `local` | `next dev` only, never a production build | `EVENTS_LOCAL_USERNAME`, through the real People lookup, eligibility, role and mapping | A configured development override for working without IIS -- **not authentication of the browser user** (below). |
+| `personas` | `next dev` only, never a production build | the five development fixtures | Outside the organization, against a fixture database. |
+
+`local` and `personas` need a genuine development server: built by `next dev`
+**and** started with `NODE_ENV=development`. A production build configured
+with either refuses every sign-in and every session (`/server-error`,
+`auth.misconfigured` `auth_mode_requires_development`), including when it is
+started with `NODE_ENV=development`. Nothing ever falls back: not `iis` to the
+configured username, not a refused mode to `iis`. Each server logs its mode
+once at start (`auth.mode`; a **warning** in `local` mode).
+
+**What `local` mode is, and what it is not.** The configured username is a
+statement by whoever controls the server's configuration, applied to every
+request that reaches the server. It identifies nobody. The application adds
+two tripwires and nothing more: in `local` mode a request is refused
+(`identity_unavailable`) when it carries an `Authorization` header (so an IIS
+site pointed at a local-mode server fails closed, because IIS sends one on
+every request it forwards) or when its `Host` is not `localhost`,
+`127.0.0.1` or `[::1]`. A client chooses its own `Host`, and the application
+cannot see which network interface the server is bound to, so neither is
+access control. **Network access to a development server is the
+organization's infrastructure's responsibility**; the launch commands are
+unchanged (`npm run dev`), and the application does not restrict the
+interface it listens on. The residual risks:
+
+- anyone who can reach a local-mode server's port acts as the configured
+  employee, with that employee's permissions, on the database `.env` points
+  at -- on a shared machine, every user who can open a connection to it;
+- the audit log records that employee as the actor, and cannot tell a
+  `local`-mode action from one signed in through IIS (the application log
+  can: `auth.sign_in` reasons end in `_local`, and `auth.mode` is logged at
+  start);
+- anyone who can read `.env` already holds the session secret, and with it
+  could sign a session for anyone -- `local` mode adds exposure only for
+  those who can reach the port without being able to read the file.
+
+Never run `local` mode on QA or Production, on an instance IIS forwards to, or
+with someone else's username. Running a `local`-mode development server and
+the IIS-facing application side by side on the DEV server is not a supported
+configuration.
+
+### What was verified, and how
+
+**M15 (2026-12-09), locally, with dummy or synthetic values only:**
+
+- `npm run check:env`: which names a file declares; every layout problem;
+  that the scripts load `.env` and never a mode file, with the process
+  environment winning; that seed and reset refuse without the fixture
+  declaration, with it only on the command line, with any value but `yes`,
+  under `NODE_ENV=production`, and with the reset opt-in in any env file --
+  all before any connection; that `.env`, both mode files and every `.local`
+  form are ignored by Git and exactly the three templates are tracked;
+- `npm run check:auth`: every mode rule, including a production build started
+  with `NODE_ENV=development` in `local` and `personas` mode, the two
+  tripwires, and sessions carried across modes;
+- a development server: `personas` mode (an organizer and a member persona);
+  `iis` mode with simulated headers (no header, a malformed one and a
+  synthetic unknown username are each refused, and the header is read --
+  under `next dev`); `local` mode with a synthetic username (refused as not
+  eligible through People; a request carrying an `Authorization` header or
+  another `Host` refused by the tripwires);
+- a production build: in `local` mode and in `personas` mode, started
+  normally and with `NODE_ENV=development` -- `/server-error`, the persona
+  route 404, `auth.misconfigured`; in `iis` mode with
+  `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events` from `.env.production` while the
+  development server served from the root -- redirects and refusals under
+  `/MFT_Events`; with a stray `.env.local`, the server logged
+  `config.env_layout` and exited at start.
+
+Not verified: a successful `local`-mode sign-in as a real People account (the
+three DEV test accounts are named only by PersonID, and reading a username was
+not approved in this session); anything inside the organization.
+
+**M13 (2026-11-30), in a throwaway copy with the single `.env.local` of the
+time:** a build with the base path only in the file produced `basePath:
+"/MFT_Events"`; a server started with another value logged
+`config.base_path_mismatch` (reason `differs`) and exited with code 1; Node's
+own `--env-file` lets a variable already in the process environment win over
+the file; `NEXT_TELEMETRY_DISABLED=1` in an env file turns Next.js's telemetry
+off (`next build` loads the files before it creates its telemetry, and
+`next start` has none). Next.js loads `.env` and `.env.production` through the
+same loader, so these carry over; they have not been repeated with the new
+file names.
+
+Not verified: PM2 itself, the deployment host's operating system, Windows line
+endings in the files, and anything inside the organization.
+
+### Populating them (Owner and Ops, on the deployment host)
+
+1. In the application directory, copy the templates:
+   `cp .env.example .env` and `cp .env.production.example .env.production`
+   (or the host's equivalent). A host that only runs `next build` and
+   `next start` has no `.env.development`.
+2. Fill in `.env` from the information sheet (ORG-7 to ORG-10):
+   `EVENTS_DB_CONNECTION_STRING`, `EVENTS_PEOPLE_DB_CONNECTION_STRING` (the
+   two are different strings, for different logins on different servers —
+   never the same value in the organization), `EVENTS_SESSION_SECRET`
+   (generated fresh as [.env.example](../.env.example) describes, never
+   reused from DEV), `EVENTS_PEOPLE_TABLE` only if People is not `dbo.People`
+   in the People connection's database, and `EVENTS_IIS_DOMAIN` if IIS sends
+   a domain. Keep `NEXT_TELEMETRY_DISABLED=1`. **Do not add
+   `EVENTS_FIXTURE_DATABASE`**: its absence is what makes `db:seed` and
+   `db:reset` refuse against the organization's databases. Leave the mail
+   values commented out unless ORG-13 is ready. Fill in `.env.production`:
+   `EVENTS_AUTH_MODE=iis`, `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events` as
+   pre-filled, and `EVENTS_APP_BASE_URL`. Never `EVENTS_LOCAL_USERNAME`.
+3. Restrict both files so only the account that builds and runs the board,
+   and the operators, can read them (on a POSIX host, `chmod 600 .env
+   .env.production`; on Windows, the equivalent file permissions).
+4. If the directory is a Git checkout, confirm Git ignores them:
+   `git check-ignore -v .env .env.production` must name the `.env*` rule for
+   each, and `git status --short` must not list them. Never commit them,
+   attach them or paste them anywhere.
+5. Confirm there is no other `.env*` file next to them except the three
+   templates — in particular no `.env.local` and no `.env.production.local`
+   (the application and the scripts refuse those anyway).
+6. Confirm no value contains `$` (rule 4). In the application directory, in
+   a POSIX shell (`sh`, `bash` or `zsh`) with `awk`, run this once for each
+   file that exists (`.env`, `.env.production`, and `.env.development` where
+   there is one), replacing `.env` in all three places:
 
    ```bash
-   if [ -f .env.local ] && [ -r .env.local ]; then awk '/^[ \t\r]*(#|$)/ { next } { n++ } index($0, "$") { bad++ } END { if (bad) { print "FAIL: " bad " of " n " setting lines contain $ (values not shown)"; exit 1 } print "OK: " n+0 " setting lines, none contains $" }' .env.local; else echo "ERROR: .env.local is missing, not a file, or unreadable"; (exit 2); fi
+   if [ -f .env ] && [ -r .env ]; then awk '/^[ \t\r]*(#|$)/ { next } { n++ } index($0, "$") { bad++ } END { if (bad) { print "FAIL: " bad " of " n " setting lines contain $ (values not shown)"; exit 1 } print "OK: " n+0 " setting lines, none contains $" }' .env; else echo "ERROR: .env is missing, not a file, or unreadable"; (exit 2); fi
    ```
 
    It skips blank lines and comments (indented ones too), counts every other
@@ -245,34 +331,60 @@ scripts take the process environment first, then `.env.local`. So:
 
    | Output | Exit code | Meaning |
    | --- | --- | --- |
-   | `OK: <n> setting lines, none contains $` | 0 | Passed. A copy of the template gives 15; a much smaller number means a file that is empty or incomplete |
+   | `OK: <n> setting lines, none contains $` | 0 | Passed. A small number is normal for `.env.production` (three); a very small number for `.env` means a file that is empty or incomplete |
    | `FAIL: <k> of <n> setting lines contain $ (values not shown)` | 1 | At least one value has a `$` — quoted, single-quoted or escaped as `\$`, all refused |
-   | `ERROR: .env.local is missing, not a file, or unreadable` | 2 | Nothing was checked; this is not a pass |
+   | `ERROR: <file> is missing, not a file, or unreadable` | 2 | Nothing was checked; this is not a pass |
 
    On a `FAIL`, do not build, start or run any database command with the
    file. Find the line in an editor, not in the terminal, and get a value
    without `$` from its owner. It is deliberately strict: a `$` anywhere on a
-   setting line, even after an inline `#`, is a `FAIL`. Tested on 2026-11-30
-   with dummy files only, identically under macOS `sh`, `bash` and `zsh`
-   (BSD `awk`); the deployment host's shell is ORG-1. If the host has no
-   POSIX shell and `awk`, Ops supplies an equivalent that prints no values,
-   checked against the same cases before use.
+   setting line, even after an inline `#`, is a `FAIL`. The command was tested
+   on 2026-11-30 with dummy files only, identically under macOS `sh`, `bash`
+   and `zsh` (BSD `awk`); the deployment host's shell is ORG-1. If the host
+   has no POSIX shell and `awk`, Ops supplies an equivalent that prints no
+   values, checked against the same cases before use.
 
-### Database commands with this file
+### Moving from `.env.local`
 
-There are **two connection strings, both in the one `.env.local`** (M14):
+On a host or workstation that has the M13 layout, at the same time as the M15
+build is deployed there:
+
+1. Move every setting from `.env.local` into `.env`, **except**
+   `NEXT_PUBLIC_EVENTS_BASE_PATH` and `EVENTS_APP_BASE_URL`, which go into
+   `.env.production` (and, on a development machine, `.env.development`).
+   Drop the `NODE_ENV=production` line: no file sets `NODE_ENV` any more, and
+   seed and reset are kept away from the organization's databases by the
+   missing `EVENTS_FIXTURE_DATABASE` instead.
+2. Add `EVENTS_AUTH_MODE=iis` to `.env.production`; on a development machine,
+   `EVENTS_AUTH_MODE=local` (with `EVENTS_LOCAL_USERNAME`) or `personas` to
+   `.env.development`.
+3. Delete `.env.local` (and any `.env.production.local`).
+4. Confirm PM2 holds none of the application's variables.
+5. Run step 6 of [Populating them](#populating-them-owner-and-ops-on-the-deployment-host)
+   for each file, rebuild, start, and confirm the start-up log shows
+   `auth.mode` with reason `iis` and no `config.env_layout`.
+6. `npm run db:check`; and confirm `npm run db:seed` refuses ("needs .env to
+   declare EVENTS_FIXTURE_DATABASE=yes") without connecting.
+
+A development checkout follows its own procedure, which also handles
+worktrees that link to its `.env.local`: [README.md](../README.md), "Moving an
+existing checkout from `.env.local` (M15)".
+
+### Database commands with these files
+
+There are **two connection strings, both in `.env`** (M14):
 
 | Variable | Login | Read by |
 | --- | --- | --- |
 | `EVENTS_DB_CONNECTION_STRING` | the board's one Events login (M13-D-S7-8): application and migrations | the application, `db:check`, `db:migrate` (every form), `db:seed`, `db:reset` |
 | `EVENTS_PEOPLE_DB_CONNECTION_STRING` | a separate SELECT-only login on People's instance | the application and `db:check` only |
 
-No second environment file and no override on the command line is needed or
+No other environment file and no override on the command line is needed or
 wanted. The migration runner, the seed and the reset never read the People
 string, so they can neither reach nor change People, and a migration runs
 whether or not the People string is set. From the application directory, the
-npm scripts read `.env.local` by themselves (`package.json` runs each with
-`node --env-file-if-exists=.env.local`):
+npm scripts read `.env` by themselves (`package.json` runs each with
+`node --env-file-if-exists=.env`), after checking the layout:
 
 - `npm run db:check` — read-only; reports the Events target, the People
   target and the comparison of the two, under three headings (B1–B3). It runs
@@ -280,11 +392,13 @@ npm scripts read `.env.local` by themselves (`package.json` runs each with
 - `npm run db:migrate -- --status` — read-only; lists applied and pending
   migrations. **Write the `--`**: without it npm swallows the flag and the
   command *applies* migrations.
-- `npm run db:migrate -- --dry-run` — reports the plan without connecting.
+- `npm run db:migrate -- --dry-run` — reports the plan without connecting;
+  it needs no env file and skips the layout check.
 - `npm run db:migrate` — applies every pending migration (C1, with approval).
-- `npm run db:seed` and `npm run db:reset` refuse to run, because the file sets
-  `NODE_ENV=production`. Never remove that line to make them run: they load
-  demonstration fixtures and empty the tables.
+- `npm run db:seed` and `npm run db:reset` refuse to run, because `.env` does
+  not declare `EVENTS_FIXTURE_DATABASE=yes`. Never add it to make them run:
+  they load demonstration fixtures and empty the tables. They also still
+  refuse when `NODE_ENV=production` is set in the shell.
 
 The runner accepts at most one argument (`--status` or `--dry-run`); anything
 else prints its usage and exits without connecting. What each login must be
@@ -342,7 +456,7 @@ The audit write's own short deadline is set per request and is not affected.
 - **Who:** Owner, with Ops, DBA and the mail service owner.
 - **Evidence:** the sheet with every field answered or explicitly "not
   applicable". Secret values are handed over through the organization's own
-  channel and written only into `.env.local` on the host.
+  channel and written only into `.env` (and `.env.production`) on the host.
 - **Risk:** a guessed value (domain, People name, origin) fails closed —
   everyone refused, or every page 500 — rather than open; still, it must not be
   guessed.
@@ -356,7 +470,7 @@ The audit write's own short deadline is set per request and is not affected.
 - **Procedure:** name a specific earlier build (ORG-16) and show that it
   (a) contains S6, so it can serve under `/MFT_Events`; (b) runs against the
   schema with migration 0005 and with organizational rows in `Events_Users`;
-  (c) works with the same `.env.local`. Without such evidence, record
+  (c) works with the same environment files. Without such evidence, record
   **"no established rollback candidate"**.
 - **Today:** none is established. For the first M13 deployment there is no
   earlier M13 build in the organization, and every M13 build before S6 lacks
@@ -402,7 +516,7 @@ send; it is never evidence that sharing by email works.
   2. Export the commit into a new, empty directory, so that only tracked files
      travel — the sources, the font files and their licences under
      `app/fonts/`, `package.json`, `package-lock.json`, the scripts, the
-     migrations and the two `.env` templates; no `.env.local`, `.next`, cache
+     migrations and the three `.env*` templates; no real env file, `.next`, cache
      or local file: `git archive --format=zip -o events-board.zip <commit>`,
      then unpack it.
   3. In that directory: `npm ci`. It installs exactly what
@@ -416,7 +530,7 @@ send; it is never evidence that sharing by email works.
 - **Expected and evidence:** the commit, the Node.js version and the
   architecture recorded; `npm ls --all` exits 0 here and again on the host
   (D1).
-- **Never:** copy `.env.local` or any organizational value to the preparation
+- **Never:** copy any real env file or any organizational value to the preparation
   computer; commit `node_modules`; run `npm ci` or `npm install` inside the
   network — there is no registry, and `npm ci` deletes `node_modules` before
   it installs, so it would leave nothing behind. A later dependency change
@@ -432,7 +546,7 @@ approval. A grant or revocation in B2 is a change, approved separately.
 
 - **Purpose:** be sure which servers and databases the two connection strings
   point at before anything else runs against them.
-- **Prerequisites:** `.env.local` populated on the host (or a machine the DBA
+- **Prerequisites:** `.env` populated on the host (or a machine the DBA
   approves), ORG-9, ORG-10.
 - **Who:** DBA, or Ops with the DBA. **Approval:** Owner (production
   connection).
@@ -647,7 +761,7 @@ The organization's first installation (B3: nothing applied).
 - **Who:** DBA, or an operator the DBA and Owner approve. **Approval:**
   Owner, explicitly, for this run.
 - **Procedure,** from the application directory, with the populated
-  `.env.local`:
+  `.env`:
   1. `npm run db:migrate -- --status` — the fresh state of B3;
   2. `npm run db:migrate -- --dry-run` — lists 0001–0005 and their batches,
      without connecting;
@@ -670,7 +784,8 @@ The organization's first installation (B3: nothing applied).
   approval, run `-- --status`, and run `npm run db:migrate` again: it applies
   only what is still pending. Nothing is to be dropped by hand.
 - **Never:** `npm run db:seed` or `npm run db:reset` — both refuse here
-  (`NODE_ENV=production`), and both load demonstration fixtures.
+  (`.env` does not declare `EVENTS_FIXTURE_DATABASE=yes`, and must not), and
+  both load demonstration fixtures.
 
 ### C-upgrade. An existing installation: 0005 only
 
@@ -751,7 +866,7 @@ fresh installation the tables are empty and nothing else uses them yet.
 - **Who:** DBA, or an operator the DBA and Owner approve. **Approval:** Owner,
   explicitly, for this run.
 - **Procedure:** from the application directory, with the populated
-  `.env.local` and the Events login (B2):
+  `.env` and the Events login (B2):
   1. `npm run db:migrate -- --status` — 0005 the only pending migration;
   2. `npm run db:migrate -- --dry-run` — optional; reports the plan without
      connecting;
@@ -814,7 +929,7 @@ under its `FAILED` line, and claims a rollback only when one is confirmed.
 - **Purpose:** a production build of the release candidate, with the base
   path frozen in, made inside the network without internet access.
 - **Prerequisites:** C2 done; the A6 package in the application directory;
-  `.env.local` populated there; Node per ORG-2.
+  `.env` and `.env.production` populated there; Node per ORG-2.
 - **Who:** Ops.
 - **Procedure:** in the application directory — **no `npm ci` or `npm
   install`** (A6, "Never"):
@@ -842,7 +957,7 @@ under its `FAILED` line, and claims a rollback only when one is confirmed.
 - **Procedure:** PM2 starts `next start` (for example `npm start -- -H
   <address> -p <port>`, the address and port from ORG-5) **with the
   application directory as its working directory**, so Next.js finds
-  `.env.local`, and with **none of the application's variables in PM2's own
+  `.env` and `.env.production`, and with **none of the application's variables in PM2's own
   environment**. The repository holds no PM2 configuration; Ops owns it.
 
   PM2 is not one of the application's dependencies. If it is not on the host
@@ -852,7 +967,7 @@ under its `FAILED` line, and claims a rollback only when one is confirmed.
   (`node_modules\.bin\pm2`) or from the operators' `PATH`. Never install it inside the network. How it
   starts with Windows is Ops's (ORG-4); none of this has been tried on Windows.
   Set:
-  - the same `.env.local`, hence the same session secret, for every process —
+  - the same `.env`, hence the same session secret, for every process —
     otherwise a session signed by one process is refused by the next;
   - the stop signal, and a `kill_timeout` of at least 1.6 s, 10 s
     recommended, so a pending audit write can use its 1,500 ms deadline; a
@@ -927,7 +1042,9 @@ before go-live. Each result is recorded in the verification matrix in
   - every link, asset and API call stays under `/MFT_Events` — the fonts too,
     from `/MFT_Events/_next/static/media/` — and the browser's network panel
     shows no request to any other host;
-  - no persona switcher anywhere, and `/MFT_Events/api/session` answers 404.
+  - no persona switcher anywhere, and `/MFT_Events/api/session` answers 404;
+  - every process's start-up log has `auth.mode` with reason `iis`, and no
+    `config.env_layout` or `auth.misconfigured` line (M15).
 - **Failure:** see the [troubleshooting table](#f3-symptoms-and-causes).
 
 ### E4. Functional checks
@@ -967,7 +1084,7 @@ empty**: sending an event by email then answers 503 "not configured" without
 contacting anything, and everything else works. That behaviour is unchanged
 and stays until the service is configured.
 
-- **When the settings are ready:** set all four mail values in `.env.local`,
+- **When the settings are ready:** set all four mail values in `.env`,
   restart, and send one share to a recipient the Owner approves.
 - **Evidence:** that message received, the audit row of the send, and the
   `mail.*` log lines. Only a received message verifies the integration; a 503
@@ -1030,7 +1147,8 @@ database. It is safe only with a build validated in A4.
 - **An M13 build before S6** cannot serve under `/MFT_Events`.
 - **An earlier M13 build with S6** is a candidate only once A4 has shown it
   works with the current schema, the rows created since, and the same
-  `.env.local`. No such build exists for the first deployment.
+  environment files (an M13 build reads `.env.local`, which M15 refuses: a
+  rollback to it needs its file layout back). No such build exists for the first deployment.
 
 When there is no validated candidate, the recovery is to stop the
 application (users can no longer reach the board; what IIS shows them then is
@@ -1039,7 +1157,7 @@ Ops's to say) and roll forward (F2).
 ### F2. Rolling forward
 
 Fix the fault in a new commit, take it through A1–A2, and deploy it with D1–D2.
-A configuration fault needs only a corrected `.env.local` and a restart — a
+A configuration fault needs only a corrected `.env` or `.env.production` and a restart — a
 rebuild as well if `NEXT_PUBLIC_EVENTS_BASE_PATH` changed.
 
 ### F3. Symptoms and causes
@@ -1049,7 +1167,9 @@ cause; the log never carries the person's identity.
 
 | What is seen | Log | Likely cause | Action |
 | --- | --- | --- | --- |
-| The process exits at start | `config.base_path_mismatch` (`differs` or `invalid_at_start`) | Base path at start differs from the build, or is malformed | One `.env.local`, nothing in PM2; rebuild |
+| The process exits at start | `config.base_path_mismatch` (`differs` or `invalid_at_start`) | Base path at start differs from the build, or is malformed | One `.env.production` for build and start, nothing in PM2; rebuild |
+| The process exits at start | `config.env_layout` (`local_file_present:<file>` or `shared_variable_in_mode_file:<file>:<variable>`) | A `.env.local`-style file exists, or a mode file sets a database setting (M15) | Move the settings into `.env` / `.env.production` and delete the `.local` file; restart |
+| Every page and sign-in go to the server error page | `auth.misconfigured` (`auth_mode_invalid`, `auth_mode_requires_development`, `local_username_missing` or `local_username_invalid`) | `EVENTS_AUTH_MODE` is not `iis`, `local` or `personas`, or is `local`/`personas` in a production build (M15) | `EVENTS_AUTH_MODE=iis` in `.env.production`, nothing in PM2; restart |
 | The build fails naming `NEXT_PUBLIC_EVENTS_BASE_PATH` | — | Malformed value | `/MFT_Events`, no trailing slash |
 | `npm ls --all` reports `missing` or `invalid`, or the build fails with "Failed to load SWC binary" | — | `node_modules` incomplete, or prepared on another operating system, architecture or Node.js version | A6 again on a matching computer (ORG-18); never `npm ci` inside the network |
 | `db:check` prints a `FAIL` line or exits non-zero | On the console | Whatever the line names (B1, B3) | Stop at B; the DBA, with Dev, resolves it |
@@ -1057,14 +1177,14 @@ cause; the log never carries the person's identity.
 | Some people see `reason=not_eligible` | `auth.sign_in_refused` `unknown_user`, `ambiguous_user`, `inactive` or `username_unsupported` | Not in People, a duplicate username, inactive, or a username outside the accepted pattern (a blank or over-long People name never refuses: it is shown as the username or shortened) | A People data question for the People owner |
 | `reason=session_not_stored` after a few redirects | `auth.sign_in_refused` `session_not_stored` | The browser never sends the cookie back: the cookie path does not match the path the browser sees (IIS changing the prefix), or cookies are blocked | D3; the prefix must reach the browser unchanged |
 | The sign-in loops until the browser gives up | — | The browser keeps no cookies at all (the loop guard cannot detect this) | Browser policy |
-| Every page and sign-in go to the server error page | `auth.misconfigured` (`secret_missing`, `secret_too_short`, `secret_low_variety`, `secret_placeholder` or `domain_invalid`) | `EVENTS_SESSION_SECRET` or `EVENTS_IIS_DOMAIN` missing or invalid | Fix it in `.env.local`, restart |
-| Sign-in goes to the server error page | `auth.misconfigured` `people_table_invalid` | `EVENTS_PEOPLE_TABLE` is not a valid two- or three-part name | Fix it in `.env.local`, restart; board pages fail with a 500 too |
-| Sign-in goes to the server error page | `auth.misconfigured` `people_connection_missing` | `EVENTS_PEOPLE_DB_CONNECTION_STRING` is empty — there is no fallback to the Events string | Set it in `.env.local` (ORG-10), restart; board pages that show an employee fail with a 500 too |
+| Every page and sign-in go to the server error page | `auth.misconfigured` (`secret_missing`, `secret_too_short`, `secret_low_variety`, `secret_placeholder` or `domain_invalid`) | `EVENTS_SESSION_SECRET` or `EVENTS_IIS_DOMAIN` missing or invalid | Fix it in `.env`, restart |
+| Sign-in goes to the server error page | `auth.misconfigured` `people_table_invalid` | `EVENTS_PEOPLE_TABLE` is not a valid two- or three-part name | Fix it in `.env`, restart; board pages fail with a 500 too |
+| Sign-in goes to the server error page | `auth.misconfigured` `people_connection_missing` | `EVENTS_PEOPLE_DB_CONNECTION_STRING` is empty — there is no fallback to the Events string | Set it in `.env` (ORG-10), restart; board pages that show an employee fail with a 500 too |
 | Sign-in goes to the server error page, or pages fail with a 500, while `db:check`'s Events section passes | at sign-in `auth.sign_in_failed` `unexpected`; possibly `db.pool_error` with `reason` `people` | People's server unreachable (network, firewall, TLS with 2008 R2), its login refused, or its `SELECT` grant missing — sign-in never treats this as "not eligible" | `npm run db:check`, People section (B1–B3) |
 | Sign-in goes to the server error page | `auth.session_self_check_failed` | The token just signed did not verify with the same configuration | Not expected with a valid secret; keep the log line and report it to Dev |
 | Board pages fail with a 500, sign-in may work | `db.pool_error` with `reason` `events`, or none specific | The Events connection | `npm run db:check`, Events section (B1–B3) |
 | `npm run db:migrate` reports a permission error | On the console: `FAILED   000n_…` with the database's message, or `db:migrate aborted` | The Events login lacks a migration permission (B2) — on a fresh installation, `REFERENCES` for 0001's foreign keys is the likeliest | Earlier ones stay applied; for the failing one, go by its outcome line (C3) — only "Rolled back; …" confirms a rollback, and "may or may not have been applied" means C3's unknown-outcome steps first. Then the DBA grants what B2 lists, with the Owner's approval, and `npm run db:migrate` runs again (C-fresh or C1) |
-| `db:check` or the migration works, but the application cannot connect or connects differently | `db.pool_error` | A `$` in `EVENTS_DB_CONNECTION_STRING` or `EVENTS_PEOPLE_DB_CONNECTION_STRING`, read differently by Next.js and the scripts | [Rule 3](#precedence-and-the-rules-that-follow-from-it): a value without `$` |
+| `db:check` or the migration works, but the application cannot connect or connects differently | `db.pool_error` | A `$` in `EVENTS_DB_CONNECTION_STRING` or `EVENTS_PEOPLE_DB_CONNECTION_STRING`, read differently by Next.js and the scripts | [Rule 4](#precedence-and-the-rules-that-follow-from-it): a value without `$` |
 | A signed-in person is sent to sign in again | `auth.session_rejected` (`expired`, `identity_mismatch`, …) | The hour passed, or the cookie arrived with another person's identity | Expected behaviour |
 | Every URL is a 404 | — | IIS strips the prefix or changes its case | D3 |
 | "Sharing unavailable" in the Share menu | — | `EVENTS_APP_BASE_URL` empty or not a bare origin | A3 |
@@ -1091,11 +1211,14 @@ table in operation".
   as a deployment decision, not shown to be negligible; the cookie becomes
   `Secure` once `EVENTS_APP_BASE_URL` is `https`.
 - **The session secret** signs every session; whoever holds it can sign one
-  for anyone, an admin included. It exists only in `.env.local` on the host,
+  for anyone, an admin included. It exists only in `.env` on the host,
   is generated for production only, and changing it ends every session.
-- **Development personas** exist only under `next dev`: a production build
-  renders no switcher, `/api/session` answers 404, and a persona token is
-  refused (E3). This holds even if the server is started with
+- **Development personas and the local identity** (M15) exist only under
+  `next dev`, in `personas` or `local` mode: a production build
+  renders no switcher, `/api/session` answers 404, a persona token is
+  refused (E3), and `local` or `personas` configured in `.env.production`
+  sends every sign-in to `/server-error`. This holds even if the server is
+  started with
   `NODE_ENV=development`: the check also asks the build itself, whose mode
   `next build` fixes (M13 final review I1; checked on a local production
   build).
@@ -1118,7 +1241,7 @@ table in operation".
 - **A `$` in an environment value** is read differently by the application
   and the database scripts, so a script that works proves nothing about what
   the application received; the operator confirms no value contains one
-  ([rule 3](#precedence-and-the-rules-that-follow-from-it)).
+  ([rule 4](#precedence-and-the-rules-that-follow-from-it)).
 - **Roles** come only from `Events_UserRoles`, written by the permissions
   application; nobody without a row is more than a member.
 - **Logs** carry reason codes, never identities; the audit log is append-only.

@@ -9,9 +9,10 @@
  *   GET  /api/session   -> { currentUser, users }
  *   POST /api/session   -> { currentUser }        body: { userId: string }
  *
- * Development only (M13-D9). Under `next dev`, POST issues a signed session
- * for one of the five development fixtures -- nobody else -- and GET lists
- * them. In any other build both answer 404 before reading anything.
+ * Personas mode only (M13-D9; M15): a development server configured with
+ * `EVENTS_AUTH_MODE=personas`. There, POST issues a signed session for one of
+ * the five development fixtures -- nobody else -- and GET lists them. In any
+ * other mode or build both answer 404 before reading anything.
  * Not audited (M12 D13).
  */
 

@@ -16,10 +16,11 @@
     "check:tsql": "node scripts/check-tsql-compat.mts",
     "check:redaction": "node scripts/check-redaction.mts",
     "check:logging": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-logging.mts",
-    "db:check": "node --env-file-if-exists=.env.local scripts/check-target-compatibility.mts",
-    "db:migrate": "node --env-file-if-exists=.env.local lib/data/migrate.mts",
-    "db:seed": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env.local lib/data/seed.mts",
-    "db:reset": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env.local lib/data/seed.mts --reset"
+    "check:env": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-env.mts",
+    "db:check": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env scripts/check-target-compatibility.mts",
+    "db:migrate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env lib/data/migrate.mts",
+    "db:seed": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env lib/data/seed.mts",
+    "db:reset": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env lib/data/seed.mts --reset"
   },
   "dependencies": {
     "@react-email/components": "^1.0.12",

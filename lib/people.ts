@@ -33,7 +33,7 @@ import "server-only";
 
 import { ApiError, readJson } from "./api";
 import { isUsername } from "./auth/identity";
-import { isDevelopment } from "./auth/routes";
+import { personasEnabled } from "./auth/mode";
 import { SEARCH_CANDIDATE_CAP, type DirectoryEntry } from "./data/people";
 import { toResolvedUser, type UserReadRow } from "./data/rows";
 import type { InvitationWrite } from "./data/events";
@@ -122,7 +122,7 @@ export function pickResults(
 export type PeopleSearchSources = {
   /** Up to `SEARCH_CANDIDATE_CAP + 1` People rows matching the text, in order. */
   searchDirectory: (q: string) => Promise<UserReadRow[]>;
-  /** The development fixtures whose name matches; asked only on a development server. */
+  /** The development fixtures whose name matches; asked only in personas mode. */
   searchLocalUsers: (q: string) => Promise<ResolvedUser[]>;
   env?: Readonly<Record<string, string | undefined>>;
 };
@@ -134,10 +134,10 @@ export function createPeopleSearch(sources: PeopleSearchSources) {
     viewer: User,
     { q, purpose }: { q: string; purpose: SearchPurpose },
   ): Promise<PeopleSearchResult> {
-    const development = isDevelopment(sources.env);
-    const environment = { development };
+    const personas = personasEnabled(sources.env);
+    const environment = { personas };
 
-    const fixtures: Candidate[] = development
+    const fixtures: Candidate[] = personas
       ? (await sources.searchLocalUsers(q)).map((person) => ({ ...person, userName: null }))
       : [];
     const rows = await sources.searchDirectory(q);

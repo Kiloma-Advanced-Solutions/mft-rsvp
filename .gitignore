@@ -32,11 +32,15 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
-# ...except the templates, which carry variable names and placeholders only:
-# the development one, and the production one copied to `.env.local` on the
-# deployment host (docs/deployment.md). Never add a file holding real values.
+# ...except the three templates, which carry variable names and placeholders
+# only: `.env.example` for `.env`, and one for each mode file (M15,
+# docs/deployment.md). The real `.env`, `.env.development` and
+# `.env.production` hold real values and stay ignored -- unlike the Next.js
+# docs' suggestion to commit the mode files. Never add a file holding real
+# values.
 !.env.example
-!.env.deployment.example
+!.env.development.example
+!.env.production.example
 
 # vercel
 .vercel
