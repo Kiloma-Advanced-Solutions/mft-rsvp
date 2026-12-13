@@ -632,10 +632,11 @@ the server was started.
 - **Authentication modes** (`EVENTS_AUTH_MODE`): `iis`, the default, under
   `next dev` and production builds alike; `local`, a configured development
   override that signs in as `EVENTS_LOCAL_USERNAME` through the normal People
-  rules; `personas`, the five fixtures. `local` and `personas` work only on a
-  genuine development server — a production build refuses both, even when
-  started with `NODE_ENV=development`. Nothing falls back from one mode to
-  another.
+  rules; `personas`, the five fixtures. `personas` works only on a genuine
+  development server — a production build refuses it, even when started with
+  `NODE_ENV=development`. (As set in M15 this applied to `local` too; M16 S3
+  allows `local` under a local production build, M16-D8.) Nothing falls back
+  from one mode to another.
 - **In the organization** the development file uses `local`; outside it,
   `personas`. DEV, QA and production use `iis` with `/MFT_Events`.
 - **Seed and reset** run only against a database `.env` declares disposable

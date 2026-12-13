@@ -12,20 +12,30 @@
  */
 
 /**
- * The organization's `SendMailResult`, plus `no_sender_config`. The reference
- * wrote its sender identity into the transport; here it is configuration, so
- * "not configured" has a second form.
+ * The organization's `SendMailResult`, plus `no_sender_config` and
+ * `recipient_override_invalid`. The reference wrote its sender identity into
+ * the transport; here it is configuration, so "not configured" has a second
+ * form -- and a third when `EVENTS_MAIL_RECIPIENT_OVERRIDE` is set to something
+ * that is not exactly one address (M16 S1), which refuses the send before any
+ * request rather than fall back to the intended recipient.
+ *
+ * `redirected` is true when the request went to the override address instead
+ * of the intended recipient -- on success and on a failure the mail service
+ * caused alike -- so the audit row can say so. It never carries the address.
  */
 export type SendMailResult =
-  | { ok: true }
+  | { ok: true; redirected: boolean }
   | {
       ok: false;
-      reason:
-        | "no_api_url"
-        | "no_sender_config"
-        | "timeout"
-        | "network"
-        | "bad_status";
+      reason: "no_api_url" | "no_sender_config" | "recipient_override_invalid";
+      redirected?: undefined;
+      status?: undefined;
+      detail?: undefined;
+    }
+  | {
+      ok: false;
+      reason: "timeout" | "network" | "bad_status";
+      redirected: boolean;
       status?: number;
       detail?: string;
     };
@@ -42,4 +52,4 @@ export type SendMailResult =
  */
 export type SendEventShareEmailResult =
   | SendMailResult
-  | { ok: false; reason: "invalid_target_email" | "render_failed" };
+  | { ok: false; reason: "invalid_target_email" | "render_failed"; redirected?: undefined };

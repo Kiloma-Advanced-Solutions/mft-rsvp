@@ -31,23 +31,33 @@ and needs an IIS header on every request. Any `.env.local` stops the
 application at start and makes every `db:*` script refuse.
 
 **Worktrees.** A worktree under `.claude/worktrees/` has no env files of its
-own. Before M15 the worktrees symlinked the main checkout's `.env.local`;
-checkouts still on a pre-M15 branch keep doing that, and must, since they read
-`.env.local`. A worktree on an M15 branch needs `.env` and `.env.development`
-instead -- copied or symlinked from a checkout that is itself on M15. Until
-the main checkout moves to M15, the M15 worktree
-(`.claude/worktrees/events-board-env-config-dcc813`) holds its own copies,
-made on 2026-12-09 from the main checkout's `.env.local` without changing
-it: `.env` with the database settings and the secret, `.env.development` with
-`EVENTS_AUTH_MODE=personas`, an empty base path and the base URL. Moving the
-main checkout after M15 is merged follows [README.md](../README.md), "Moving
-an existing checkout from `.env.local` (M15)", which gives the linked
-pre-M15 worktrees their own copies first. The `.env*`
+own. M15 is merged (PR #60, `e5fc182`), and the main checkout is on M15 with
+its own `.env`, `.env.development` and `.env.production` (checked
+2026-12-13, by variable names only). A worktree on an M15 branch therefore
+symlinks the main checkout's `.env` -- the database settings and the secret,
+unchanged -- and keeps its **own** `.env.development` (and `.env.production`
+when needed), so its mode, base URL and test mail settings never change the
+main checkout's. Checkouts still on a pre-M15 branch read `.env.local` and
+keep their pre-M15 links. Moving any remaining checkout follows
+[README.md](../README.md), "Moving an existing checkout from `.env.local`
+(M15)". The `.env*`
 rule in `.gitignore` covers files and links alike. A dev server started from a
 worktree with none has no database and no session secret. Seeding is not optional in practice: the application has no way to
 choose a development persona that does not exist, and the personas exist
 only because the fixtures supply them. A framework error page rendering is not the app working. The sequence is in
 [README.md](../README.md) "The database".
+
+**Testing email without sending any (M16 S1).** There is still no mail
+capture in the project. To see exactly what the application sends, point
+`MAIL_SERVICE_URL` in the worktree's own `.env.development` at a throwaway
+HTTP listener on `127.0.0.1` that records request bodies, with synthetic
+sender values (`events-board@example.test`, system id `1`), and set
+`EVENTS_MAIL_RECIPIENT_OVERRIDE` to a synthetic address; restart after each
+change. Never point it at the organization's mail service from a
+development machine. Delete the captured bodies afterwards. The main
+checkout's dev server owns port 3000; a worktree's verification server uses
+another port (3010 was used), started from a temporary launch configuration
+that is reverted afterwards.
 
 ## The database
 
@@ -227,7 +237,9 @@ the verification matrix in [s_status.md](s_status.md).
   and unset, every send is refused as "not configured" (503
   `email_not_configured`) after every other check and the rendering, before
   any request is made. There is no mail-capture mechanism; setting the real
-  values would email the real People address of whoever is picked.
+  values without `EVENTS_MAIL_RECIPIENT_OVERRIDE` would email the real People
+  address of whoever is picked (M16 S1: set the override first, and see
+  "Testing email without sending any" above).
 - **Previewing an email.** `npm run email:preview` starts the React Email
   preview server on **port 3002**, separate from the dev server, and shows the
   templates in [emails/](../emails/) with their built-in sample data. It needs no
@@ -271,8 +283,14 @@ What to expect while working:
   mode, and send the identity as `Authorization: Bearer <username>` -- from a
   machine nobody else can reach, because without IIS in front anyone who can
   reach the server could claim any identity in a header. `local` mode signs
-  in as `EVENTS_LOCAL_USERNAME` with no header at all. Stop that server
-  afterwards. It shows the application's logic works; it says
+  in as `EVENTS_LOCAL_USERNAME` with no header at all -- under `next dev` or,
+  since M16 S3, a production build (`EVENTS_AUTH_MODE=local` and
+  `EVENTS_LOCAL_USERNAME` in `.env.production`, then `npm run build` and
+  `npm start -- -H 127.0.0.1`). Open a local production build at
+  `http://127.0.0.1:<port>/MFT_Events`, not `localhost`: a root-path
+  `eb_session` cookie from any `localhost` dev server is sent there too
+  (cookies are per host, not per port) and wins, so sign-in loops to
+  `session_not_stored`. Stop that server afterwards. It shows the application's logic works; it says
   nothing about IIS. Deploying in the organization is a different procedure:
   [docs/deployment.md](../docs/deployment.md).
 - **The base path (M13 S6).** Under `next dev` `NEXT_PUBLIC_EVENTS_BASE_PATH`

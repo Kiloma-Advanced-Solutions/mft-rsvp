@@ -289,6 +289,7 @@ async function auditRequest(
 
     const metadata: AuditMetadata = {};
     if (context.actor?.fallback) metadata.actorFallback = true;
+    if (context.audit.mailRedirected) metadata.mailRedirected = true;
     if (settled.error instanceof ApiError && settled.error.status === 400) {
       const names = fieldErrorNames(settled.error.details);
       if (names !== undefined) metadata.fieldErrors = names;

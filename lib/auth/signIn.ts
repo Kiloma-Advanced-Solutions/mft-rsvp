@@ -12,8 +12,9 @@
  * an error page, and writes nothing.
  *
  *   1. The session configuration, the authentication mode included
- *      (`./mode.ts`); without a valid one, `/server-error`. So `local` or
- *      `personas` in a production build stops here.
+ *      (`./mode.ts`); without a valid one, `/server-error`. So `personas`
+ *      in a production build, an invalid mode or an invalid local username
+ *      stops here.
  *   2. Personas mode: there is no organizational sign-in. The person is sent
  *      to choose a persona; no header is read.
  *   3. The loop guard: a fourth session for this browser, each within a

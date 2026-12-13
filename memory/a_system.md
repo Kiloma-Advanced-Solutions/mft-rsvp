@@ -329,11 +329,21 @@ keep `hasEmail`; only `get`, which the share route sends with, keeps it.
 ([lib/permissions.ts](../lib/permissions.ts)): an active employee, or a
 fixture **in personas mode only** (C3, C4; S5, D2; M15 — the same
 `personasEnabled()` rule that confines signing in as a persona). The People
-search leaves everyone else out — and share candidates also need `hasEmail` —
-and every invite (`POST`) and share route, by id or by username, answers
-anyone else with the same `404` as nobody at all (reason `invitee_unavailable` /
-`recipient_unavailable` in the audit row), so the answer does not reveal
-whether someone left. Nothing already there is taken away: an inactive or
+search leaves everyone else out, and every invite (`POST`) and share route,
+by id or by username, answers anyone else with the same `404` as nobody at
+all (reason `invitee_unavailable` / `recipient_unavailable` in the audit
+row), so the answer does not reveal whether someone left.
+
+**Share recipients (M16 S2, D15–D16).** Who may send is `canManageEvent()`
+plus sharing availability; who may receive is `isAddressable()` plus
+`canViewEvent()` — nothing else. The sender may email themselves, and the
+recipient's role or hosting or managing the event refuses nothing; on an
+invite-only event whoever manages it sees it without an invitation, and
+anyone else must be invited first (409 `recipient_cannot_view`). A person
+with no usable address (`hasEmail` false) is still offered by the search;
+`shareEvent()` refuses the send with 409 `invalid_recipient_email` and a
+sentence saying so, before the URL, the render and the transport — so the
+recipient override never stands in for a missing address. Nothing already there is taken away: an inactive or
 unidentifiable employee stays on the invite list and in the attendee lists,
 keeps their registration, and a `going` one still counts; revoking their
 invitation stays open.
@@ -462,19 +472,27 @@ holds the username pattern for the same reason. Each process logs
 logs `first_sign_in_local` / `repeat_sign_in_local`. The audit log cannot
 tell a local-mode actor from an IIS one.
 
-**Development and production.** `local` and `personas` need a genuine
-development server: `isDevelopment()` ([lib/auth/routes.ts](../lib/auth/routes.ts))
+**Development and production.** `personas` needs a genuine development
+server; `local` is accepted under a production build too (M16 S3, M16-D8,
+superseding that part of M15-D5 — for testing a production build on a
+developer's own machine; QA and Production run `iis`): `isDevelopment()` ([lib/auth/routes.ts](../lib/auth/routes.ts))
 needs `NODE_ENV === "development"` at run time *and* a build that is not a
 production build. The second is `process.env.NODE_ENV` written literally,
 which Next replaces with the build's own mode in every bundle — `"production"`
 for `next build` — so a production build started with `NODE_ENV=development`
-(which `next start` keeps, with only a warning) still refuses both modes
-(M13 final review I1; for M15's modes, verified on a local production build
-2026-12-09). A production build configured with either is misconfigured
-(`auth_mode_requires_development`): every session and sign-in fails closed,
-and nothing falls back to `iis`.
+(which `next start` keeps, with only a warning) still refuses `personas`
+(M13 final review I1; verified on a local production build 2026-12-09 and
+again 2026-12-13). A production build configured with `personas` is
+misconfigured (`auth_mode_requires_development`): every session and sign-in
+fails closed, and nothing falls back to `iis`. `local` under a production
+build keeps every other rule — the username rules, both tripwires, the
+username-change refusal, no fixtures or persona tokens — and its tripwires
+are not network access control (a client can send a loopback `Host` and
+omit the header; a proxy may rewrite both). Loopback binding,
+`npm start -- -H 127.0.0.1`, is recommended and not enforced (M16-D10, the
+owner's accepted risk).
 
-| | `iis` (any build) | `local` (`next dev` only) | `personas` (`next dev` only) |
+| | `iis` (any build) | `local` (any build, M16 S3) | `personas` (`next dev` only) |
 | --- | --- | --- | --- |
 | No cookie | Page: sign-in, then back. API: `401 session_expired` | The same | Page: the persona choice. API: `401 session_expired` |
 | Invalid, tampered, expired or rejected cookie | Page: sign-in. API: `401` | The same | Page: the persona choice. API: `401` |
@@ -1033,6 +1051,19 @@ Added by M10 for sharing an event. Email is rendered and sent on the server;
   `lib/services/emails/sendEventShareEmail.ts` checks the recipient address,
   renders, and hands both parts to `sendMail()`. Neither decides who may send
   or receive — that is the route's, below.
+- **Recipient override (M16 S1)** —
+  [lib/emails/recipientOverride.ts](../lib/emails/recipientOverride.ts) reads
+  `EVENTS_MAIL_RECIPIENT_OVERRIDE`: absent or empty is off; exactly one plain
+  address is active; anything else (a list, a display name, only whitespace,
+  a malformed address) is invalid. `sendMail()` applies it as the one
+  exception to "nothing here decides to whom": active replaces `to` with that
+  address, invalid refuses the send (`recipient_override_invalid`) before the
+  request, and `cc`/`bcc` are always empty. It runs after every permission and
+  eligibility check, so it grants nothing. The result's `redirected` flag
+  reaches `shareEvent`, which calls `noteMailRedirected()`, and the audit row
+  of the send gets `Metadata.mailRedirected: true` while its subject stays
+  the person chosen. The address is never logged, audited or returned;
+  `instrumentation.ts` logs only its state at start-up.
 
 **Email is a separate rendering target**, built for Outlook 2016, which renders
 HTML with Word's engine. That is why the templates are nested tables with inline
@@ -1839,9 +1870,11 @@ or an origin that is not a secure context — it says so and opens a dialog with
 the URL in a read-only field to copy by hand.
 
 **Who can be emailed.** Since M13 S5 the dialog finds recipients through the
-People search with `purpose: "share"`: people `canViewEvent()` admits, minus
-the caller, with a usable address — on an invite-only event its invitees,
-hosts and admins — and nobody while sharing is closed. A result carries a
+People search with `purpose: "share"`: people `isAddressable()` and
+`canViewEvent()` admit — on an invite-only event its invitees, hosts and
+admins — the caller included, and people with no usable address included
+(M16 S2: the send then says why it was refused); nobody while sharing is
+closed. A result carries a
 name, initials, an accent and an id or username, never an address. It is a
 projection of the rules, not the authority: the route asks again.
 
@@ -1857,9 +1890,12 @@ order the code runs them, they refuse with:
 3. 409 — sharing is closed;
 4. 404 — the recipient is not a person in the product, or is one nobody may
    start something new with (`isAddressable()`);
-5. 409 — the recipient is the caller, or cannot see the event;
+5. 409 — the recipient cannot see the event (`recipient_cannot_view`), or
+   has no plausible address on file (`invalid_recipient_email`, M16-D16);
+   being the caller refuses nothing since M16 S2;
 6. 503 — no usable `EVENTS_APP_BASE_URL`;
-7. 409 — the recipient's stored address is not plausible;
+7. 409 — the transport's own plausibility check (step 5 already refused
+   anyone it would refuse; kept as the reference implementation's guard);
 8. 500 — the email could not be rendered;
 9. 503 — the mail service or sender is not configured;
 10. 502 — the mail service timed out, was unreachable, or answered with an

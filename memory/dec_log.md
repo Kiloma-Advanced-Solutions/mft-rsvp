@@ -4473,3 +4473,278 @@ against the pre-fix code. A `.ENV.Local` file is refused on macOS's
 case-insensitive file system. **Not verified:** the Windows case-insensitive
 environment itself, which needs a Windows machine (part of V11/V34 on the
 host). The full chain passes.
+
+## 2026-12-13 — M16: local testing, email configuration and branding
+
+Planned in a read-only session on 2026-12-13 from `e5fc182` (PR #60, M15),
+and approved by the owner the same day. **Approved is not implemented:** the
+"State" column says which.
+
+**Structure (revised 2026-12-13 when self-sharing was added; S2 broadened
+and renamed the same day).**
+
+- **PR 1, "Local Testing & Email Configuration":**
+  - S1, the email recipient override (R1);
+  - S2, Email Recipient Eligibility (new; first scoped as creator
+    self-sharing, then broadened by the owner, see M16-D15);
+  - S3, local authentication in production builds (R2, formerly S2).
+- **PR 2, unchanged:**
+  - S1, a new logo and favicon (R3);
+  - S2, the logo in the email and the fallback-link wording (R4 and R6);
+  - S3, `tohenWhite` at the bottom of the desktop sidebar (R5).
+
+PR 1 merges before PR 2 starts. The owner supplies the Figma exports and the
+original reference email before the relevant PR 2 slices. The final
+cross-mode check of S1, including `local` under a production build, runs
+after S3.
+
+| Id | Decision | State |
+|---|---|---|
+| M16-D1 | `EVENTS_MAIL_RECIPIENT_OVERRIDE`: absent or empty → normal delivery; one valid address → that address only; any other non-empty value → refused, never a fall-back to the intended recipient. Same in every mode and build | Approved, **implemented (S1)** |
+| M16-D2 | Enforced once, in `sendMail()`, after every business and eligibility check; `cc` and `bcc` always empty | Approved, **implemented (S1)** |
+| M16-D3 | Invalid override → transport reason `recipient_override_invalid` → the existing 503 `email_not_configured` and its message; the audit reason and the `mail.not_configured` log line say which gap it was | Approved, **implemented (S1)** |
+| M16-D4 | Audit `Metadata.mailRedirected: true` on a share whose email went to the override, on success and on a mail-service failure alike. The subject stays the person chosen. Code only, no migration | Approved, **implemented (S1)** |
+| M16-D5 | A stricter single-address rule for the override: no whitespace, `,` `;` `<` `>` quotes, parentheses, brackets, `\` or `:`; exactly one `@`; then the existing plausibility check | Approved, **implemented (S1)** |
+| M16-D5a | **A value of only whitespace is invalid, not "off"** (a quoted `"  "`; dotenv trims unquoted values to empty). Whitespace around one valid address is trimmed. Chosen to fail closed: a variable someone set to something invisible blocks delivery rather than reaching real people. Explicitly approved by the owner on 2026-12-13 | Approved, **implemented (S1)** |
+| M16-D6 | Logging, never the address: `mail.recipient_override` at start-up (warn `active`, error `invalid`, nothing when absent; the process carries on); `mail.recipient_overridden` (info) per redirected send; `mail.not_configured` `recipient_override_invalid` (error) per refused send | Approved, **implemented (S1)** |
+| M16-D7 | Documented in `.env.example`'s mail block and set in `.env`; `docs/deployment.md` E6: absent on QA and Production, and an intentional override is explicit and verified; restart, not rebuild | Approved, **implemented (S1)** |
+| M16-D8 | `local` allowed under a production build by changing only `readAuthSettings()`; `personas` stays development-only. **Supersedes the part of M15-D5** that confined `local` to `next dev` | Approved, **implemented (S3)** |
+| M16-D9 | Every other guard unchanged: `personasEnabled()` and its callers, iis without fallback, both tripwires, sign-in, cookie, proxy, base-path and env-layout guards, seed/reset refusals, the `auth.mode` warning. No new flag, script or required launch argument | Approved, **implemented (S3)** |
+| M16-D10 | The owner explicitly accepts the residual network exposure of `local` under `next start` (it binds 0.0.0.0; the Authorization and Host tripwires do not limit the interface). `npm start -- -H 127.0.0.1` is recommended, not required; no binding enforcement. Organizational QA and Production stay on `iis`. The owner re-confirmed the acceptance on 2026-12-13 when approving S3 | Approved, **implemented (S3)** |
+| M16-D11 | Replace `app/favicon.ico` in place (16/32/48); no `icon.*` files and no proxy-matcher change; keep the approved SVG master in the repository | Approved, not implemented (PR 2) |
+| M16-D12 | The new email logo uses the existing PNG `data:` URI mechanism in the `logoSrc` slot, with `width`/`height` attributes. The owner confirmed `tohenWhite` displays in emails received in the organization; the new logo is still verified visually after implementation | Approved, not implemented (PR 2) |
+| M16-D13 | Sidebar: reuse `tohenWhiteLogo`, at the bottom of the desktop rail, hidden when the rail becomes the mobile top bar, ratio and layout conventions kept | Approved, not implemented (PR 2) |
+| M16-D14 | The fallback-link label becomes exactly "אם הכפתור אינו עובד, ניתן להעתיק את הקישור הבא ולהדביק אותו בדפדפן." (period, not colon), HTML label only | Approved, not implemented (PR 2) |
+| M16-D15 | **Sender authorization and recipient eligibility are separate questions.** Who may send is `canManageEvent()` and sharing availability, unchanged. A recipient is eligible when `isAddressable()` and `canViewEvent()` say so, and nothing else: being the sender, their role, and whether they create, co-host or manage the event refuse nothing. On an invite-only event someone who sees it by managing it (organizer, co-host, admin) needs no invitation; anyone else still must be invited. No creator-only exception (the first proposal, `event.organizerId === viewer.id`, was withdrawn). Supersedes the "yourself" part of M13-D11 | Approved, **implemented (S2)** |
+| M16-D16 | **A missing or malformed address refuses the send, not the search.** `canOfferShare` no longer asks `hasEmail`, so such a person is found and picked; `shareEvent` refuses them with 409 `invalid_recipient_email` and the Hebrew sentence "לאדם הזה אין כתובת מייל תקינה במערכת, ולכן אי אפשר לשלוח אליו את המייל.", after visibility and before the URL, the render and the transport. The transport's own plausibility check stays. The override (S1) applies only after this check, so it never stands in for a missing address | Approved, **implemented (S2)** |
+| M16-D17 | **Found in S3 verification, documented, no code change:** browsers keep cookies per host, not per port, and `cookies().get()` returns the last of two same-named cookies, so a root-path `eb_session` from any `localhost` dev server shadows a local production build's `/MFT_Events` cookie on `localhost` (sign-in loops to `session_not_stored`). Pre-existing, made common by S3. Changing the cookie's name or how it is read would change session-cookie behaviour, which the owner asked to keep, so the docs say to open a local production build at `127.0.0.1` | **Approved by the owner 2026-12-13**, with the instruction not to change the session-cookie architecture for it; documented (S3) |
+
+**S1 implemented (2026-12-13, uncommitted)** on
+`yardenah/local-testing-email-config`, created from `e5fc182`:
+
+- `lib/emails/recipientOverride.ts` (new);
+- `sendMail()` in `lib/services/emailService.ts`;
+- `SendMailResult` (`recipient_override_invalid`, `redirected`);
+- `shareEvent`'s mapping and redirect note;
+- `noteMailRedirected()` in `lib/requestContext.ts`;
+- the audit wrapper and the `AuditMetadata` allowlist;
+- the start-up line in `instrumentation.ts`;
+- the cases in `check:logging`;
+- `.env.example`, `docs/deployment.md` E6/F3 and the Memory Bank.
+
+There are no dependencies, migrations or npm scripts.
+
+**Verified (2026-12-13):**
+
+- **`check:logging`:** 21 new cases. They cover the value table, the
+  delimiter and malformed sets, the transport's source (override read and
+  refused before the only `fetch`, `to: recipients`, empty `cc`/`bcc`, no
+  address in a log call), the 503 mapping, the audit metadata and
+  instrumentation. One mutation was confirmed to fail.
+- **A scratch harness on the real `sendMail()`:** 17/17 against an
+  in-process loopback mock.
+- **End to end under `next dev` in `personas` mode:** a loopback mock mail
+  service, synthetic sender values, the shared DEV database.
+  - **Empty override:** normal delivery to the persona fixtures.
+  - **Valid override:** three sends, by id and by username, all to the
+    override alone, with subject, HTML and text byte-identical to the
+    baseline. The audit rows had the subject unchanged and
+    `{"mailRedirected":true}`.
+  - **Invalid override:** 503 `email_not_configured` with no mock request,
+    audited as `recipient_override_invalid`; the start-up error line
+    appeared, and the UI showed the existing message.
+  - **Refusals unchanged in every state:** 403, 404, 400, and the 409 for
+    sending to yourself.
+  - **Member persona:** no Share action, and 403 on both routes.
+  - **Server log:** no address in any line.
+- **Not verified:** delivery through the organization's mail service, and
+  whether it adds recipients of its own (organizational, E6); `local` and
+  `iis` modes and production builds, which come after S3.
+
+Side effects: the audit rows of these requests were written to DEV, as any
+use of the app writes them. Nothing else was written.
+
+**S2 investigation (2026-12-13, revisited after the requirement was
+broadened).** Every restriction on a share recipient, in every layer:
+
+1. **The sender themselves:** `canOfferShare()` (`person.user.id !==
+   viewer.id`, the search) and `shareEvent()`'s 409 `self` (both routes).
+   **Removed.**
+2. **A missing or malformed address:** `canOfferShare()` asked `hasEmail`,
+   so the search hid such people without a word; the send was refused by the
+   transport's plausibility check (409 `invalid_recipient_email`).
+   **Moved:** the search no longer asks it; `shareEvent()` refuses it
+   explicitly (M16-D16), and the transport check stays.
+3. **Not able to see the event** (`canViewEvent`; invite-only: invited, or
+   managing it): **kept.** It already lets organizers, co-hosts and admins
+   through without an invitation.
+4. **Not addressable** (`isAddressable`: inactive, unidentifiable, a
+   fixture outside personas mode, and a username sign-in refuses): **kept.**
+
+There was no restriction on the recipient's role, or on their hosting or
+managing the event, in any layer; neither `PeopleSearch.tsx` nor
+`ShareEventActions.tsx` filters anyone. The invite search's exclusion of
+people who manage the event (`getInvitationAvailability`, "manager") is an
+invitation rule, not a share rule, and is unchanged.
+
+**S2 implemented (2026-12-13, uncommitted)**, on top of S1:
+
+- `canOfferShare(event, person, environment)`: `isAddressable` and
+  `canViewEvent` only; the unused `viewer` parameter is gone, and with it
+  the search's (`createPeopleSearch`, the people route);
+- `shareEvent()`: the `self` refusal removed; the `hasEmail` refusal added;
+  the header's refusal list updated;
+- `SHARE_EMAIL_ACTION_COPY`: `self` removed; `invalidRecipientEmail`
+  reworded to cover missing and malformed addresses alike;
+- `ShareEventActions.tsx`: comment only;
+- `check:auth`: the two share-search cases updated, two added (managers on
+  an invite-only event without an invitation; missing and malformed
+  addresses offered; the invite search unchanged);
+- `check:logging`: two source cases (no self, role or management check in
+  `shareEvent`; the address refusal before the URL and the send), each
+  confirmed by a mutation.
+
+**S2 verified (2026-12-13):**
+
+- **The full chain:** typecheck, lint, build, `check:tsql`, `check:logging`
+  247/247, `check:redaction` 201/201, `check:auth` 550/550, `check:env`
+  58/58.
+- **A scratch harness on the real `shareEvent()`** (the event read and the
+  send stubbed): 41/41. Creator, co-host and admin, each to themselves and
+  to each other, on open and invite-only events; ordinary and invited
+  recipients; uninvited 409; members and outsiders 403/404; missing,
+  malformed and space-containing addresses 409 with no send, with and
+  without the override; inactive and out-of-mode fixture 404; draft and
+  cancelled 409; redirect note and invalid override unchanged.
+- **End to end under `next dev`, `personas`, DEV, a loopback mock:**
+  - **Search:** Maya finds herself; Sara, Daniel and two employees with no
+    address are found; on Daniel's invite-only event Daniel and Sara are
+    found without an invitation, Tom and an uninvited employee are not, the
+    invited employee is.
+  - **Sends, empty override:** creator to herself, to an admin, to another
+    organizer, to an ordinary member; admin to herself and to the creator;
+    on the invite-only event creator to himself and to an admin, admin to
+    the creator, and to the invited employee by username: ten 200s and
+    exactly ten mock requests, each to the person named, `cc`/`bcc` empty.
+    Two no-address employees by username: 409 with the new sentence, no
+    request, audited `invalid_recipient_email`. Tom on the invite-only
+    event: 409 `recipient_cannot_view`. Priya (member): 403 for herself,
+    others and by username. Maya on Daniel's event: 404.
+  - **Valid override:** sends to the override alone, `mailRedirected` in
+    the audit row; the no-address employees still 409 with no request.
+  - **Invalid override:** 503 `recipient_override_invalid`, no request; a
+    no-address recipient is still the 409.
+  - **The dialog:** Maya ticked herself and a no-address employee and sent:
+    "1 of 2 sent", the employee's line showing the new sentence, the
+    employee still ticked; one mock request, to Maya.
+  - **Server log:** no address.
+- **Not verified end to end:** a co-host as sender or recipient. The product
+  has no way to make anyone a co-host and no live DEV event has one, so it
+  would need a direct database write; the harness and `check:auth` cover
+  it. A malformed (rather than missing) People address: DEV has none; the
+  harness covers it.
+
+Side effects: the audit rows of these requests on DEV, as any use writes
+them. Nothing else was written; no event, invitation or user row was
+created.
+
+**S3 implemented (2026-12-13, uncommitted)**, on top of S1 and S2:
+
+- `readAuthSettings()` (`lib/auth/mode.ts`): the `isDevelopment()` gate now
+  applies to `personas` only, so `local` is accepted under a production
+  build. Nothing else in the authentication code changed: the tripwires,
+  identity check, sign-in, cookie, token, proxy, base path, env-layout and
+  seed/reset guards were inspected and had no development-only assumption
+  about `local`. The problem code `auth_mode_requires_development` is kept
+  (now `personas` only); no JWT claim, flag, script or variable was added.
+- Comments: `lib/auth/mode.ts`, `config.ts`, `identity.ts` (the tripwires'
+  limits stated plainly), `signIn.ts`.
+- `check:auth` 550 → 556: the runtime and production-build matrix rewritten
+  (local accepted, personas refused), local's username rules under a
+  production build, the session resolver and sign-in under a production
+  build (identity, role, both tripwires, missing `Host`, username change,
+  persona token, no cookie), the persona route 404 in production local and
+  iis; log-count expectations updated. Mutation: restoring the old gate
+  failed 12 checks; removing the `personas` gate failed 11.
+- Docs: `docs/deployment.md` (mode matrix, the tripwires' limits, the
+  accepted risk, the loopback recommendation, a local production-build
+  recipe, two F3 rows, the security note, the verification record),
+  `.env.production.example` (still `iis`; the local-testing exception
+  described), `.env.development.example`, `TASKS.md` (one sentence),
+  `a_system.md`, `u_environment.md`.
+
+**S3 and cross-slice verified (2026-12-13).** End to end against DEV, with a
+loopback mock mail service, synthetic sender values, worktree-only env files
+(the shared `.env` symlink untouched; a temporary `.env.production` removed
+afterwards) and IIS headers simulated (no `EVENTS_IIS_DOMAIN`, so bare
+usernames). The configured identity was a DEV test employee ("employee H")
+who hosts the open "M13 V18–V20" event; an employee invited there ("E1")
+and one invited to Daniel's invite-only event ("E2") served as non-host
+senders. DEV accounts are not named here, as in M15.
+
+| Mode | Execution | Verified |
+|---|---|---|
+| `personas` | `next dev` | S2's suite earlier; after S3, under a valid override: creator → self and → admin, admin → creator, invite-only creator → self and → admin without invitations, → invited employee: all to the override only, `mailRedirected` audited; uninvited 409, no-address 409, member 403; an organizational session left in the browser refused |
+| `local` | `next dev` | sign-in as H; host → self, → invited and → another employee delivered to each (cc/bcc empty); no-address 409; fixture 404 (`recipient_unavailable`); another host's invite-only event 404; both tripwires 401. Restarted as E1 with a valid override: the browser's H session refused (`identity_mismatch`) and re-signed as E1; E1 (not a host) 403 to self and others, nothing sent |
+| `local` | `npm run build` + `npm start -- -H 127.0.0.1` | `/MFT_Events`; cookie `Path=/MFT_Events`; under a valid override every send to the override only, links `http://127.0.0.1:3011/MFT_Events/events/<id>` once, the recipient's greeting kept, `mailRedirected` audited, `mail.recipient_override` warn at start; no-address 409, fixture 404, tripwires 401; a missing username → `/server-error` (`local_username_missing`). On `localhost` the browser's stale root cookie caused D17; on `127.0.0.1` it signed in |
+| `personas` | production build | `/server-error`, `auth_mode_requires_development`, persona route 404 (GET and POST) |
+| `iis` (simulated) | `next dev` | the same sends as `local`; E1 and E2 403; a cookie without the header 401, with another identity 401; a browser without the header to `identity_unavailable`. Whitespace-only override (`"   "`): 503 `recipient_override_invalid`, no request, start-up error line; the no-address 409 unchanged |
+| `iis` (simulated) | production build | the same suite under `/MFT_Events`, empty override, delivered to each recipient; then a comma-separated override with a stray `EVENTS_LOCAL_USERNAME`: no header → `identity_unavailable` (no fallback), sends 503 with no request, no-address 409 |
+
+Every refused send reached the mock zero times; no server log line carried an
+address. Not verified: the real IIS (headers simulated); the organization's
+mail service and any recipients it adds; an employee admin or co-host as
+sender or recipient in `local`/`iis` (DEV has none; personas mode and the S2
+harness cover them, and no records were created to close the gap, as the
+owner directed); a production build started with `NODE_ENV=development` as a
+real process (covered by `check:auth`'s production-build simulation).
+
+Side effects: audit rows of these requests on DEV, and sign-in's existing
+behaviour (no new mapping rows: every employee used already had one).
+Nothing else was written.
+
+**S3 approved, and the verification closed (2026-12-13).** The owner
+approved the S3 implementation, M16-D8, D9 and D10 as implemented, M16-D17
+(the documented cookie collision, and separate hosts for local development
+and local production testing; the session-cookie architecture is not to
+change for it), the complete PR 1 review findings and the documented
+organizational verification limits. Before approving the commit they asked
+for two remaining checks, run together in one root-path production build:
+
+- **Standard commands.** `.env.production` (worktree only, removed
+  afterwards): `local`, H's username, `NEXT_PUBLIC_EVENTS_BASE_PATH=` (empty),
+  `EVENTS_APP_BASE_URL=http://127.0.0.1:3012`, mail at the loopback mock.
+  `npm run build` succeeded (`basePath: ""`); `npm start` ran with no
+  arguments (`> next start`). Port 3000 was held by a server from the main
+  checkout, left alone, so the port came from Next's own `PORT=3012` in the
+  launch entry's environment -- no application variable, script or
+  argument. `next start` with no `-H` listens on every interface and has no
+  variable for the address; the machine's firewall was off, so, at the
+  owner's choice, they turned on "Block all incoming connections" (checked
+  as state 2 before the start) for the run. Signed Node is otherwise
+  auto-allowed by the firewall, so "enabled" alone would not have isolated
+  it.
+- **Root path, local mode.** `auth.mode` warn `local` at start. With a
+  clean cookie jar: `/`, `/events` and an event page without a cookie →
+  307 to `/api/user` (with `returnTo`, never `/MFT_Events`), sign-in 303 to
+  `/events`, `eb_session` and `eb_signin` `Path=/`, `HttpOnly`, not
+  `Secure`; the board and the event page 200 with the employee's People
+  name and role (`חבר/ה`, member) and no `/MFT_Events` anywhere;
+  `/MFT_Events/events` 404 signed in; a non-loopback `Host` 401
+  `identity_unavailable`, an `Authorization` header on a page sent to
+  sign-in. The browser pane's leftover session from an earlier run was
+  refused (`identity_mismatch`) and re-signed (`repeat_sign_in_local`).
+- **Email at the root path.** Empty override: the host's shares to
+  E1 and to themselves 200, one mock request each to the intended
+  recipient, cc and bcc empty, link `http://127.0.0.1:3012/events/<id>`
+  with no prefix. After a restart with a valid override: shares to
+  E1 and E2 200, both to the override only, the same link,
+  audited `mailRedirected`, `mail.recipient_override` warn at start and
+  `mail.recipient_overridden` per send; the no-address person 409
+  `invalid_recipient_email`, nothing sent. No server log line carried an
+  address.
+
+No defect was found and no code changed. Cleaned up: the servers, the mock,
+the captured bodies, the temporary `.env.production` and launch entry.
+Side effects: audit rows on DEV from these requests only. The owner may
+switch the firewall's block-all setting back.

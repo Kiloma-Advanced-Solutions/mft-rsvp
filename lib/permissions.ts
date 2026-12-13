@@ -155,23 +155,26 @@ export function canOfferInvitation(
 }
 
 /**
- * May the People search offer this person for a share email (M13-D11, D12)?
- * Somebody `isAddressable()`, with a usable address, other than the person
- * sharing, who can already see the event -- people already invited included.
- * The share routes ask the same questions before they send.
+ * May the People search offer this person for a share email (M13-D11, D12;
+ * M16 S2)? Somebody `isAddressable()` who can already see the event -- people
+ * already invited included, and, on an invite-only event, whoever sees it by
+ * managing it, so nobody has to be invited to receive a link to an event they
+ * host. Nothing else about the recipient matters (M16-D15): not who is
+ * sharing -- the sender may pick themselves -- nor the recipient's role, nor
+ * whether they host or manage the event. Whether the sender may share at all
+ * is `canManageEvent()`, a separate question the route asks first.
+ *
+ * Deliberately not whether they have a usable address (M16-D16): somebody
+ * with none is still found and picked, and the share routes refuse the send
+ * with a 409 that says so, rather than the search hiding them without a word.
+ * The share routes ask everything here again before they send.
  */
 export function canOfferShare(
   event: EventRecord,
-  person: { user: User; standing: DirectoryStanding; hasEmail: boolean },
-  viewer: User,
+  person: { user: User; standing: DirectoryStanding },
   environment: { personas: boolean },
 ): boolean {
-  return (
-    isAddressable(person, environment) &&
-    person.hasEmail &&
-    person.user.id !== viewer.id &&
-    canViewEvent(event, person.user)
-  );
+  return isAddressable(person, environment) && canViewEvent(event, person.user);
 }
 
 /**

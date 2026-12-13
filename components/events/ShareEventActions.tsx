@@ -171,13 +171,15 @@ export function ShareMenu({
  * going out.
  *
  * Who is offered is the server's People search (`PeopleSearch`, M13 S5): only
- * people who can already see the event and have an address, never the host,
- * at most five at a time. The results are an affordance; the route asks every
- * question again before it sends.
+ * people who can already see the event, at most five at a time -- the host
+ * included, and people with no usable address too (M16 S2), whose send is
+ * refused with a sentence saying so, shown here beside their name. The results
+ * are an affordance; the route asks every question again before it sends.
  *
  * A successful send changes nothing the page shows, so it does not refresh. A
- * refusal (4xx) means the page was out of date -- the event closed to sharing,
- * or someone lost sight of it -- so the page refreshes then. A failure of the
+ * refusal (4xx) usually means the page was out of date -- the event closed to
+ * sharing, or someone lost sight of it -- so the page refreshes then; for a
+ * missing address the refresh changes nothing, and is harmless. A failure of the
  * mail service itself (5xx) refreshes nothing: the page was right, the email
  * simply did not go.
  */

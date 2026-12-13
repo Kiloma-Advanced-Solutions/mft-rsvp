@@ -64,6 +64,11 @@ type AuditNote = {
   committed: boolean;
   /** The audit row for this request has been handed to the writer. */
   recorded: boolean;
+  /**
+   * The email this request sent went to `EVENTS_MAIL_RECIPIENT_OVERRIDE`
+   * instead of the person named (M16 S1). Never the address.
+   */
+  mailRedirected: boolean;
 };
 
 /**
@@ -87,7 +92,13 @@ function emptyContext(requestId?: string): RequestContext {
   return {
     requestId,
     actor: undefined,
-    audit: { eventId: undefined, subjectUserId: undefined, committed: false, recorded: false },
+    audit: {
+      eventId: undefined,
+      subjectUserId: undefined,
+      committed: false,
+      recorded: false,
+      mailRedirected: false,
+    },
     pageRefusal: undefined,
   };
 }
@@ -186,4 +197,13 @@ export function noteAuditSubjectUser(userId: string): void {
  */
 export function noteCommitted(): void {
   currentRequestContext().audit.committed = true;
+}
+
+/**
+ * Records that this request's email went to the recipient override instead of
+ * the person named (M16 S1), so its audit row says so. Called by `shareEvent`
+ * from the transport's result; the address is never passed here.
+ */
+export function noteMailRedirected(): void {
+  currentRequestContext().audit.mailRedirected = true;
 }

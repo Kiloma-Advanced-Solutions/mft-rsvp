@@ -17,11 +17,20 @@
  *
  * Nothing here decides *whether* to send, or to whom. That is the caller's,
  * after it has checked who is asking.
+ *
+ * The one exception to "to whom" is `EVENTS_MAIL_RECIPIENT_OVERRIDE` (M16 S1,
+ * `lib/emails/recipientOverride.ts`), applied here because this is the only
+ * request to the mail service: when it holds one valid address, that address
+ * replaces every caller-supplied recipient; when it holds anything else, the
+ * send is refused before any request. `cc` and `bcc` are always empty, so the
+ * intended recipient has no other way onto the message. It is applied after
+ * the caller has decided the send is allowed, so it never makes one possible.
  */
 
 import "server-only";
 
 import { isPlausibleRecipientEmail } from "@/lib/emails/recipientEmail";
+import { readRecipientOverride } from "@/lib/emails/recipientOverride";
 import type { SendMailResult } from "@/lib/emails/types";
 import { errorKind, log } from "@/lib/log";
 
@@ -84,6 +93,19 @@ export async function sendMail({
   const sender = readSenderConfig();
   if (!sender) return { ok: false, reason: "no_sender_config" };
 
+  // M16 S1. Read on every send, like the rest of the configuration. Invalid is
+  // a refusal, never a fall-back to `to`. The address is not logged.
+  const override = readRecipientOverride();
+  if (override.state === "invalid") {
+    log.error("mail.not_configured", { component: "mail", reason: "recipient_override_invalid" });
+    return { ok: false, reason: "recipient_override_invalid" };
+  }
+  const redirected = override.state === "active";
+  const recipients = redirected ? [override.address] : to;
+  if (redirected) {
+    log.info("mail.recipient_overridden", { component: "mail", reason: "override_active" });
+  }
+
   const sendUrl = `${baseUrl.replace(/\/+$/, "")}/sendMail`;
 
   try {
@@ -96,7 +118,7 @@ export async function sendMail({
         senderName: sender.senderName,
         senderEmail: sender.senderEmail,
         systemID: sender.systemID,
-        to,
+        to: recipients,
         subject,
         text,
         html,
@@ -119,19 +141,20 @@ export async function sendMail({
       return {
         ok: false,
         reason: "bad_status",
+        redirected,
         status: response.status,
         detail: detail || undefined,
       };
     }
 
-    return { ok: true };
+    return { ok: true, redirected };
   } catch (err) {
     const timedOut =
       err instanceof Error &&
       (err.name === "AbortError" || err.name === "TimeoutError");
     if (timedOut) {
       log.error("mail.send_failed", { component: "mail", reason: "timeout" });
-      return { ok: false, reason: "timeout" };
+      return { ok: false, reason: "timeout", redirected };
     }
 
     // Kind and code only: `fetch`'s message quotes the whole URL, credentials
@@ -140,6 +163,7 @@ export async function sendMail({
     return {
       ok: false,
       reason: "network",
+      redirected,
       detail: err instanceof Error ? err.message : undefined,
     };
   }

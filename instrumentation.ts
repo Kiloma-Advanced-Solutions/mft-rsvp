@@ -11,7 +11,12 @@
  *     or a database setting in a mode file logs `config.env_layout` and stops
  *     the process too. After `app.started` it logs the authentication mode
  *     (`auth.mode`; a warning in `local` mode), or `auth.misconfigured` when
- *     the mode settings are refused (M15).
+ *     the mode settings are refused (M15). Last, when
+ *     `EVENTS_MAIL_RECIPIENT_OVERRIDE` is set, it logs `mail.recipient_override`
+ *     -- a warning when it is active, an error when it is not one address --
+ *     with the state only, never the address (M16 S1). Nothing is logged when
+ *     it is absent, and the process does not stop: an invalid override refuses
+ *     every send, and nothing else.
  *   - `onRequestError()` logs `next.request_error` for an error Next itself
  *     caught: a page or layout that threw while rendering, or anything that
  *     escaped a Route Handler. API handlers catch and log their own errors in
@@ -36,11 +41,18 @@ import type { Instrumentation } from "next";
 
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
-  const [{ log }, { stopOnBasePathMismatch }, { stopOnEnvLayoutProblem }, { readAuthSettings }] = await Promise.all([
+  const [
+    { log },
+    { stopOnBasePathMismatch },
+    { stopOnEnvLayoutProblem },
+    { readAuthSettings },
+    { readRecipientOverride },
+  ] = await Promise.all([
     import("./lib/log.ts"),
     import("./lib/basePathGuard.ts"),
     import("./lib/envLayoutGuard.ts"),
     import("./lib/auth/mode.ts"),
+    import("./lib/emails/recipientOverride.ts"),
   ]);
 
   // M15: a stray `*.local` env file, or a database setting in a mode file,
@@ -62,6 +74,12 @@ export async function register(): Promise<void> {
   if (!auth.ok) log.error("auth.misconfigured", { component: "auth", reason: auth.problem });
   else if (auth.settings.mode === "local") log.warn("auth.mode", { component: "auth", reason: "local" });
   else log.info("auth.mode", { component: "auth", reason: auth.settings.mode });
+
+  // M16 S1: whether every email goes to one test address -- the state only.
+  // Every send re-reads it; this line is for whoever starts the server.
+  const override = readRecipientOverride();
+  if (override.state === "active") log.warn("mail.recipient_override", { component: "mail", reason: "active" });
+  else if (override.state === "invalid") log.error("mail.recipient_override", { component: "mail", reason: "invalid" });
 }
 
 /**
