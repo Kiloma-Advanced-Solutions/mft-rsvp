@@ -129,6 +129,11 @@ directory**, all ignored by Git, each created from its tracked template:
 | `.env.development` | [.env.development.example](../.env.development.example) | `next dev` only, over `.env` | the authentication mode for development (`local` in the organization, `personas` outside it), the local username, the base path (empty) and the base URL for the development server |
 | `.env.production` | [.env.production.example](../.env.production.example) | `next build` and `next start` only, over `.env` | `EVENTS_AUTH_MODE=iis`, `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events` and the organization's `EVENTS_APP_BASE_URL` |
 
+On a developer's machine `.env.production` may instead say
+`EVENTS_AUTH_MODE=local` with `EVENTS_LOCAL_USERNAME`, to test a production
+build locally (M16 S3, "Authentication modes" below); on the deployment host
+it is always `iis`.
+
 Next.js chooses the mode file **by the command**, never by a setting: there is
 no `NODE_ENV` in any file. They are created and filled only where they are
 used, inside the network for the organization's hosts: the preparation
@@ -192,25 +197,34 @@ Next.js takes the first value it finds: the **process environment**, then
    affects a build.
 6. **An empty value means unset** for every variable the templates list.
 
-### Authentication modes (M15)
+### Authentication modes (M15; M16 S3)
 
 `EVENTS_AUTH_MODE` decides where a person's identity comes from. It is set in
-the mode files, so the same checkout can run `iis` under `next start` and a
-development mode under `next dev`:
+the mode files, so the same checkout can run one mode under `next start` and
+another under `next dev`:
 
-| Mode | Where | Identity | Notes |
+| Mode | `npm run dev` | `npm run build` + `npm start` | Identity |
 | --- | --- | --- | --- |
-| `iis` (the default when unset) | every production build; also allowed under `next dev` | the `Authorization` header IIS forwards, on every request | Unchanged from M13, except that `next dev` in `iis` mode now requires the header too: there is no development exemption. |
-| `local` | `next dev` only, never a production build | `EVENTS_LOCAL_USERNAME`, through the real People lookup, eligibility, role and mapping | A configured development override for working without IIS -- **not authentication of the browser user** (below). |
-| `personas` | `next dev` only, never a production build | the five development fixtures | Outside the organization, against a fixture database. |
+| `iis` (the default when unset or empty) | supported | supported | the `Authorization` header IIS forwards, on every request -- no development exemption |
+| `local` | supported | supported (M16 S3) | `EVENTS_LOCAL_USERNAME`, through the real People lookup, eligibility, role and mapping -- **not authentication of the browser user** (below) |
+| `personas` | supported | **refused** | the five development fixtures, outside the organization, against a fixture database |
 
-`local` and `personas` need a genuine development server: built by `next dev`
-**and** started with `NODE_ENV=development`. A production build configured
-with either refuses every sign-in and every session (`/server-error`,
+`personas` needs a genuine development server: built by `next dev` **and**
+started with `NODE_ENV=development`. A production build configured with it
+refuses every sign-in and every session (`/server-error`,
 `auth.misconfigured` `auth_mode_requires_development`), including when it is
-started with `NODE_ENV=development`. Nothing ever falls back: not `iis` to the
+started with `NODE_ENV=development`. `local` is accepted under a production
+build too (M16-D8, superseding the part of M15-D5 that confined it to
+`next dev`), with every other rule unchanged: a missing or invalid
+`EVENTS_LOCAL_USERNAME` refuses every sign-in (`local_username_missing`,
+`local_username_invalid`), the two tripwires below apply, fixtures and
+persona tokens stay unavailable. Nothing ever falls back: not `iis` to the
 configured username, not a refused mode to `iis`. Each server logs its mode
 once at start (`auth.mode`; a **warning** in `local` mode).
+
+**Organizational QA and Production run `iis`, always.** `local` under a
+production build is for testing a production build on a developer's own
+machine.
 
 **What `local` mode is, and what it is not.** The configured username is a
 statement by whoever controls the server's configuration, applied to every
@@ -219,12 +233,24 @@ two tripwires and nothing more: in `local` mode a request is refused
 (`identity_unavailable`) when it carries an `Authorization` header (so an IIS
 site pointed at a local-mode server fails closed, because IIS sends one on
 every request it forwards) or when its `Host` is not `localhost`,
-`127.0.0.1` or `[::1]`. A client chooses its own `Host`, and the application
-cannot see which network interface the server is bound to, so neither is
-access control. **Network access to a development server is the
-organization's infrastructure's responsibility**; the launch commands are
-unchanged (`npm run dev`), and the application does not restrict the
-interface it listens on. The residual risks:
+`127.0.0.1` or `[::1]`. Neither is authentication or network access control:
+
+- a direct HTTP client that can reach the port passes both by sending a
+  loopback `Host` and no `Authorization` header;
+- the absence of an `Authorization` header does not show that a request came
+  from this machine;
+- a reverse proxy may rewrite either header;
+- the application cannot see which network interface the server is bound to.
+
+**Network access to a `local`-mode server is the infrastructure's
+responsibility**, under `next dev` and `next start` alike. The launch commands
+are unchanged (`npm run dev`, `npm run build` and `npm start`), and the
+application does not restrict the interface it listens on: `next start`
+listens on every interface by default. Binding a local production server to
+loopback is **recommended, not required** (M16-D10):
+`npm start -- -H 127.0.0.1`. Allowing `local` in production builds removes the
+development-only protection it had under M15; the owner accepted that
+residual exposure on 2026-12-13. The residual risks:
 
 - anyone who can reach a local-mode server's port acts as the configured
   employee, with that employee's permissions, on the database `.env` points
@@ -238,11 +264,77 @@ interface it listens on. The residual risks:
   those who can reach the port without being able to read the file.
 
 Never run `local` mode on QA or Production, on an instance IIS forwards to, or
-with someone else's username. Running a `local`-mode development server and
-the IIS-facing application side by side on the DEV server is not a supported
+with someone else's username. Running a `local`-mode server and the
+IIS-facing application side by side on the DEV server is not a supported
 configuration.
 
+**Testing a production build locally in `local` mode (M16 S3).** In this
+checkout's `.env.production` (never the deployment host's):
+
+```
+EVENTS_AUTH_MODE=local
+EVENTS_LOCAL_USERNAME=<your own People username>
+NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events
+EVENTS_APP_BASE_URL=http://127.0.0.1:3000
+```
+
+then `npm run build` and `npm start` (recommended: `npm start -- -H
+127.0.0.1`), and open `http://127.0.0.1:3000/MFT_Events/events`. An empty
+`NEXT_PUBLIC_EVENTS_BASE_PATH` serves the board from the root instead
+(`http://127.0.0.1:3000/events`; verified). Changing the
+mode, the username or the application URL needs a restart; changing the base
+path needs a rebuild. Two practical notes:
+
+- **Use `127.0.0.1`, not `localhost`, when a development server on
+  `localhost` serves from the root.** Browsers keep cookies per host, not per
+  port, so a root-path `eb_session` cookie from `http://localhost:<any port>`
+  is also sent to `http://localhost:3000/MFT_Events`, and the server reads it
+  instead of the `/MFT_Events` one: sign-in loops and ends at
+  `session_not_stored`. `127.0.0.1` is a separate cookie host. (Not new in
+  M16; seen while verifying S3.)
+- To test mail without the organization's mail service, point
+  `MAIL_SERVICE_URL` at a loopback mock, or set
+  `EVENTS_MAIL_RECIPIENT_OVERRIDE` (E6).
+
 ### What was verified, and how
+
+**M16 S3 (2026-12-13), locally, against DEV with a loopback mock mail
+service; IIS headers simulated:**
+
+- `npm run check:auth` (556 checks): the mode matrix; `local` under a
+  production build with the same identity, role, tripwires, username rules,
+  username-change refusal and persona-token refusal as under `next dev`;
+  `personas` refused in a production build, started with
+  `NODE_ENV=development` too; the persona route 404 in every production
+  build;
+- `npm run build` then `npm start -- -H 127.0.0.1 -p 3011`, `/MFT_Events`
+  from `.env.production`:
+  - `local`: the configured DEV test employee signed in, `eb_session`
+    `Path=/MFT_Events`, every link and email link under `/MFT_Events` once;
+    an `Authorization` header or another `Host` refused; a missing username
+    `/server-error` with `local_username_missing`;
+  - `personas`: `/server-error`, `auth_mode_requires_development`, the
+    persona route 404;
+  - `iis` with simulated headers: sign-in, a missing or mismatched header
+    refused, no fallback to a configured `EVENTS_LOCAL_USERNAME`;
+- `next dev` in `local` (changing the username ended the old session at the
+  next request and signed in the new one), `iis` (simulated) and `personas`;
+- **the standard commands, root path:** `NEXT_PUBLIC_EVENTS_BASE_PATH` empty
+  and `EVENTS_APP_BASE_URL=http://127.0.0.1:3012` in `.env.production`,
+  `npm run build` (`basePath: ""`), then `npm start` with no arguments --
+  the port came from Next's own `PORT` variable, as 3000 was in use, and the
+  server listened on every interface with the machine's firewall set to
+  block all incoming connections. The configured employee signed in with
+  their People name and role; `eb_session` and `eb_signin` `Path=/`; pages
+  without a cookie redirected to `/api/user` and back, with no
+  `/MFT_Events` in any redirect, page or email link; `/MFT_Events/events`
+  404; a non-loopback `Host` refused; a share delivered to the recipient
+  through the mock with an empty override, and redirected to the override
+  (audited `mailRedirected`) with a valid one; a recipient with no address
+  409.
+
+Not verified: the real IIS (the headers were simulated), the organization's
+mail service, and anything inside the organization.
 
 **M15 (2026-12-09), locally, with dummy or synthetic values only:**
 
@@ -1091,6 +1183,20 @@ and stays until the service is configured.
 
 - **When the settings are ready:** set all four mail values in `.env`,
   restart, and send one share to a recipient the Owner approves.
+- **Recipient override (M16).** `EVENTS_MAIL_RECIPIENT_OVERRIDE` in `.env`
+  sends every email to one address instead of the person chosen
+  ([.env.example](../.env.example) describes it). On **QA and Production it
+  must be absent** unless an override is intended there; confirm at start-up
+  that the log has **no** `mail.recipient_override` line. An intentional QA
+  override is set explicitly, the start-up line `mail.recipient_override`
+  `reason="active"` is checked, and one share is confirmed received at the
+  override address and **not** at the chosen person's. `reason="invalid"`
+  means every send is refused (503 "not configured") until it is fixed. A
+  change needs a restart, not a rebuild. A test or development server pointed
+  at the real mail service sets the override first. The override is applied
+  in the application's request; whether the mail service itself adds
+  recipients (a system copy, say) is the mail service owner's to answer, and
+  only a received message shows it.
 - **Evidence:** that message received, the audit row of the send, and the
   `mail.*` log lines. Only a received message verifies the integration; a 503
   or a rendered email does not.
@@ -1174,7 +1280,8 @@ cause; the log never carries the person's identity.
 | --- | --- | --- | --- |
 | The process exits at start | `config.base_path_mismatch` (`differs` or `invalid_at_start`) | Base path at start differs from the build, or is malformed | One `.env.production` for build and start, nothing in PM2; rebuild |
 | The process exits at start | `config.env_layout` (`local_file_present:<file>` or `shared_variable_in_mode_file:<file>:<variable>`) | A `.env.local`-style file exists, or a mode file sets a database setting (M15) | Move the settings into `.env` / `.env.production` and delete the `.local` file; restart |
-| Every page and sign-in go to the server error page | `auth.misconfigured` (`auth_mode_invalid`, `auth_mode_requires_development`, `local_username_missing` or `local_username_invalid`) | `EVENTS_AUTH_MODE` is not `iis`, `local` or `personas`, or is `local`/`personas` in a production build (M15) | `EVENTS_AUTH_MODE=iis` in `.env.production`, nothing in PM2; restart |
+| Every page and sign-in go to the server error page | `auth.misconfigured` (`auth_mode_invalid`, `auth_mode_requires_development`, `local_username_missing` or `local_username_invalid`) | `EVENTS_AUTH_MODE` is not `iis`, `local` or `personas`; is `personas` in a production build; or is `local` without a valid `EVENTS_LOCAL_USERNAME` (M15; M16 S3) | `EVENTS_AUTH_MODE=iis` in `.env.production`, nothing in PM2; restart |
+| `auth.mode` logged with reason `local` on QA or Production | `auth.mode` (warn, `local`) at start | `.env.production` says `EVENTS_AUTH_MODE=local` -- every request acts as one configured employee (M16 S3) | `EVENTS_AUTH_MODE=iis`, remove `EVENTS_LOCAL_USERNAME`; restart; confirm `auth.mode` `iis` |
 | The build fails naming `NEXT_PUBLIC_EVENTS_BASE_PATH` | — | Malformed value | `/MFT_Events`, no trailing slash |
 | `npm ls --all` reports `missing` or `invalid`, or the build fails with "Failed to load SWC binary" | — | `node_modules` incomplete, or prepared on another operating system, architecture or Node.js version | A6 again on a matching computer (ORG-18); never `npm ci` inside the network |
 | `db:check` prints a `FAIL` line or exits non-zero | On the console | Whatever the line names (B1, B3) | Stop at B; the DBA, with Dev, resolves it |
@@ -1194,6 +1301,8 @@ cause; the log never carries the person's identity.
 | Every URL is a 404 | — | IIS strips the prefix or changes its case | D3 |
 | "Sharing unavailable" in the Share menu | — | `EVENTS_APP_BASE_URL` empty or not a bare origin | A3 |
 | Email share answers 503 | `mail.not_configured` | Mail values empty — expected until E6 | E6 |
+| Email share answers 503 with mail values set | `mail.not_configured` `reason="recipient_override_invalid"` | `EVENTS_MAIL_RECIPIENT_OVERRIDE` is not exactly one address | E6 |
+| Shares arrive at one inbox, not at the person chosen | `mail.recipient_override` `reason="active"` at start-up | `EVENTS_MAIL_RECIPIENT_OVERRIDE` is set | E6 |
 | Email share fails otherwise | `mail.send_failed` or `mail.render_failed` | The mail service, or the message | Mail service owner |
 
 To follow one request, take its `X-Request-Id` (or the audit row's
@@ -1218,15 +1327,19 @@ table in operation".
 - **The session secret** signs every session; whoever holds it can sign one
   for anyone, an admin included. It exists only in `.env` on the host,
   is generated for production only, and changing it ends every session.
-- **Development personas and the local identity** (M15) exist only under
-  `next dev`, in `personas` or `local` mode: a production build
-  renders no switcher, `/api/session` answers 404, a persona token is
-  refused (E3), and `local` or `personas` configured in `.env.production`
-  sends every sign-in to `/server-error`. This holds even if the server is
-  started with
-  `NODE_ENV=development`: the check also asks the build itself, whose mode
-  `next build` fixes (M13 final review I1; checked on a local production
-  build).
+- **Development personas** (M15) exist only under `next dev`, in
+  `personas` mode: a production build renders no switcher, `/api/session`
+  answers 404, a persona token is refused (E3), and `personas` configured in
+  `.env.production` sends every sign-in to `/server-error`. This holds even
+  if the server is started with `NODE_ENV=development`: the check also asks
+  the build itself, whose mode `next build` fixes (M13 final review I1;
+  checked on a local production build).
+- **The local identity** (`local` mode) is accepted under a production build
+  since M16 S3 (M16-D8, D10). It is a configured identity, not
+  authentication; its two header tripwires are not network access control
+  (see "Authentication modes"). Organizational QA and Production must log
+  `auth.mode` `iis` at start; `auth.mode` `local` there is a
+  misconfiguration (F3).
 - **A username is a person for good.** The board identifies a person only by
   their People username, so it relies on the organization never giving a
   username that belonged to one employee to another (confirmed by the Owner,

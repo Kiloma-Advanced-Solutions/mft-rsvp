@@ -131,7 +131,6 @@ export type PeopleSearchSources = {
 export function createPeopleSearch(sources: PeopleSearchSources) {
   return async function searchPeople(
     event: EventRecord,
-    viewer: User,
     { q, purpose }: { q: string; purpose: SearchPurpose },
   ): Promise<PeopleSearchResult> {
     const personas = personasEnabled(sources.env);
@@ -147,7 +146,7 @@ export function createPeopleSearch(sources: PeopleSearchSources) {
     const accept =
       purpose === "invite"
         ? (candidate: Candidate) => canOfferInvitation(event, candidate, environment)
-        : (candidate: Candidate) => canOfferShare(event, candidate, viewer, environment);
+        : (candidate: Candidate) => canOfferShare(event, candidate, environment);
 
     return pickResults([...fixtures, ...employees], truncated, accept);
   };

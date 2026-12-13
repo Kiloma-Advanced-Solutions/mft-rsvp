@@ -12,7 +12,8 @@
  * Since M15 the header is required in `iis` mode under `next dev` too; only
  * personas mode, where there is no IIS, accepts a request without one.
  *
- * LOCAL MODE (M15, `./mode.ts`). The identity is the configured
+ * LOCAL MODE (M15, `./mode.ts`; also under a local production build since
+ * M16 S3). The identity is the configured
  * `EVENTS_LOCAL_USERNAME`, which authenticates nobody: it is applied to every
  * request that reaches the server. Two tripwires refuse the requests that
  * show the server is being reached some other way than from the developer's
@@ -26,9 +27,13 @@
  *     refused, and so is DNS rebinding.
  *
  * They are tripwires, not access control: a client chooses its own `Host`,
- * and the server cannot see which interface it is bound to. Keeping a
- * development server unreachable from other people is the infrastructure's
- * job (docs/deployment.md, "Authentication modes").
+ * so a direct HTTP client reaching the port passes both by sending a
+ * loopback `Host` and no `Authorization`; the absence of the header does not
+ * show the request came from this machine; a reverse proxy may rewrite either
+ * header; and the server cannot see which interface it is bound to. Keeping a
+ * local-mode server -- `next dev` or `next start` -- unreachable from other
+ * people is the infrastructure's job (docs/deployment.md, "Authentication
+ * modes"; `npm start -- -H 127.0.0.1` is recommended, M16-D10).
  *
  * PARSING. The raw value is bounded in length, then:
  *

@@ -77,5 +77,5 @@ export const POST = withErrorHandling(async (request: Request, context: Context)
     }
   }
 
-  return jsonOk(await searchPeople(event, viewer, { q, purpose }));
+  return jsonOk(await searchPeople(event, { q, purpose }));
 });

@@ -336,21 +336,36 @@ async function asProductionBuildAsync<T>(work: () => Promise<T>): Promise<T> {
       settings({ NODE_ENV: "production", EVENTS_AUTH_MODE: "iis", EVENTS_LOCAL_USERNAME: USERNAME }) === "iis:-",
   );
   add(
-    "mode: local and personas need NODE_ENV=development at runtime",
+    "mode: personas needs NODE_ENV=development at runtime",
+    ["production", "test", undefined].every((nodeEnv) => settings({ NODE_ENV: nodeEnv, EVENTS_AUTH_MODE: "personas" }) === "auth_mode_requires_development"),
+  );
+  add(
+    "mode (M16-D8): local is accepted at runtime outside development -- the matrix is iis and local everywhere, personas in development only",
     ["production", "test", undefined].every(
-      (nodeEnv) =>
-        settings({ NODE_ENV: nodeEnv, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME }) === "auth_mode_requires_development" &&
-        settings({ NODE_ENV: nodeEnv, EVENTS_AUTH_MODE: "personas" }) === "auth_mode_requires_development",
+      (nodeEnv) => settings({ NODE_ENV: nodeEnv, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME }) === `local:${USERNAME}`,
     ),
   );
   add(
-    "mode: a production build refuses local and personas even when started with NODE_ENV=development",
+    "mode (M16-D8, D9): in a production build local keeps every username rule -- missing, blank and invalid all fail closed",
     asProductionBuild(
       () =>
-        settings({ ...DEV_BUILD, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME }) === "auth_mode_requires_development" &&
+        settings({ NODE_ENV: "production", EVENTS_AUTH_MODE: "local" }) === "local_username_missing" &&
+        settings({ NODE_ENV: "production", EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: " " }) === "local_username_missing" &&
+        [`${DOMAIN}\\${USERNAME}`, `Bearer ${USERNAME}`, "synth.user@example.invalid", `dev:${UID}`].every(
+          (value) => settings({ NODE_ENV: "production", EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: value }) === "local_username_invalid",
+        ) &&
+        settings({ NODE_ENV: "production", EVENTS_AUTH_MODE: "Local", EVENTS_LOCAL_USERNAME: USERNAME }) === "auth_mode_invalid",
+    ),
+  );
+  add(
+    "mode: a production build refuses personas even when started with NODE_ENV=development, and accepts local and iis",
+    asProductionBuild(
+      () =>
+        settings({ ...DEV_BUILD, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME }) === `local:${USERNAME}` &&
         settings({ ...DEV_BUILD, EVENTS_AUTH_MODE: "personas" }) === "auth_mode_requires_development" &&
         settings({ ...DEV_BUILD, EVENTS_AUTH_MODE: "iis" }) === "iis:-" &&
-        !personasEnabled({ ...DEV_BUILD, EVENTS_AUTH_MODE: "personas" }),
+        !personasEnabled({ ...DEV_BUILD, EVENTS_AUTH_MODE: "personas" }) &&
+        !personasEnabled({ ...DEV_BUILD, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME }),
     ),
   );
   add(
@@ -364,8 +379,10 @@ async function asProductionBuildAsync<T>(work: () => Promise<T>): Promise<T> {
   add(
     "mode: the session configuration refuses a refused mode, naming the rule and never the value",
     (() => {
-      const result = readSessionConfig({ EVENTS_SESSION_SECRET: SECRET_TEXT, NODE_ENV: "production", EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME });
-      return !result.ok && result.problem === "auth_mode_requires_development" && !JSON.stringify(result).includes(USERNAME);
+      const result = readSessionConfig({ EVENTS_SESSION_SECRET: SECRET_TEXT, NODE_ENV: "production", EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: `${DOMAIN}\\${USERNAME}` });
+      const personas = readSessionConfig({ EVENTS_SESSION_SECRET: SECRET_TEXT, NODE_ENV: "production", EVENTS_AUTH_MODE: "personas" });
+      return !result.ok && result.problem === "local_username_invalid" && !JSON.stringify(result).includes(USERNAME) &&
+        !personas.ok && personas.problem === "auth_mode_requires_development";
     })(),
   );
   add(
@@ -1007,27 +1024,55 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
     outcome(personasOrg),
   );
 
-  // M15: a production build never runs local or personas, even started with NODE_ENV=development.
-  for (const [label, env] of [
-    ["local, started with NODE_ENV=development", DEV_LOCAL_ENV],
-    ["personas, started with NODE_ENV=development", DEV_ENV],
-  ] as const) {
-    const refused = await asProductionBuildAsync(() => attempt({ env, cookie: label.startsWith("local") ? org : dev, host: LOOPBACK }));
-    add(
-      `session: a production build in ${label} -> 500 session_misconfigured, no fallback`,
-      outcome(refused) === "500 internal session_misconfigured" && refused.user === undefined,
-      outcome(refused),
-    );
-  }
+  // M15: a production build never runs personas, even started with NODE_ENV=development.
+  const prodBuildPersonas = await asProductionBuildAsync(() => attempt({ env: DEV_ENV, cookie: dev, host: LOOPBACK }));
+  add(
+    "session: a production build in personas, started with NODE_ENV=development -> 500 session_misconfigured, no fallback",
+    outcome(prodBuildPersonas) === "500 internal session_misconfigured" && prodBuildPersonas.user === undefined,
+    outcome(prodBuildPersonas),
+  );
+
+  // M16 S3 (D8, D9): local under a production build -- the same identity, tripwires and isolation as under next dev.
+  const PROD_LOCAL_ENV = { ...PROD_ENV, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME };
+  const prodLocal = await asProductionBuildAsync(async () => ({
+    ok: await attempt({ env: PROD_LOCAL_ENV, cookie: org, host: LOOPBACK }),
+    header: await attempt({ env: PROD_LOCAL_ENV, cookie: org, host: LOOPBACK, authorization: IIS_SELF }),
+    host: await attempt({ env: PROD_LOCAL_ENV, cookie: org, host: "events.example.invalid" }),
+    noHost: await attempt({ env: PROD_LOCAL_ENV, cookie: org }),
+    other: await attempt({ env: { ...PROD_LOCAL_ENV, EVENTS_LOCAL_USERNAME: "other.user" }, cookie: org, host: LOOPBACK }),
+    persona: await attempt({ env: PROD_LOCAL_ENV, cookie: dev, host: LOOPBACK }),
+    missing: await attempt({ env: PROD_LOCAL_ENV, host: LOOPBACK }),
+    devStarted: await attempt({ env: DEV_LOCAL_ENV, cookie: org, host: LOOPBACK }),
+  }));
+  add(
+    "session (M16 S3): local in a production build, the configured user's token on loopback resolves with the same identity and role",
+    outcome(prodLocal.ok) === "ok" && prodLocal.ok.user?.id === UID && prodLocal.ok.user?.role === "organizer" &&
+      outcome(prodLocal.devStarted) === "ok",
+    `${outcome(prodLocal.ok)} / ${outcome(prodLocal.devStarted)}`,
+  );
+  add(
+    "session (M16 S3): local in a production build keeps both tripwires -- an Authorization header, a non-loopback or missing Host -> 401",
+    outcome(prodLocal.header) === "401 identity_unavailable local_authorization_present" &&
+      outcome(prodLocal.host) === "401 identity_unavailable local_host_refused" &&
+      outcome(prodLocal.noHost) === "401 identity_unavailable local_host_refused",
+    [prodLocal.header, prodLocal.host, prodLocal.noHost].map(outcome).join(" / "),
+  );
+  add(
+    "session (M16 S3): local in a production build -- a changed username ends the session, a persona token and no cookie are refused",
+    outcome(prodLocal.other) === "401 session_expired identity_mismatch" &&
+      outcome(prodLocal.persona) === "401 session_expired dev_token" &&
+      outcome(prodLocal.missing) === "401 session_expired missing",
+    [prodLocal.other, prodLocal.persona, prodLocal.missing].map(outcome).join(" / "),
+  );
   for (const env of [
-    { ...PROD_ENV, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME },
+    { ...PROD_ENV, EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: `${DOMAIN}\\${USERNAME}` },
     { ...PROD_ENV, EVENTS_AUTH_MODE: "personas" },
     { ...DEV_IIS_ENV, EVENTS_AUTH_MODE: "Windows" },
     { ...DEV_LOCAL_ENV, EVENTS_LOCAL_USERNAME: `${DOMAIN}\\${USERNAME}` },
   ]) {
     const refused = await attempt({ env, cookie: org, authorization: IIS_SELF, host: LOOPBACK });
     add(
-      `session: mode ${env.EVENTS_AUTH_MODE} with NODE_ENV=${env.NODE_ENV}${env.EVENTS_AUTH_MODE === "local" ? " and that username" : ""} -> 500, never iis`,
+      `session: mode ${env.EVENTS_AUTH_MODE} with NODE_ENV=${env.NODE_ENV}${env.EVENTS_AUTH_MODE === "local" ? " and an invalid username" : ""} -> 500, never iis`,
       outcome(refused) === "500 internal session_misconfigured" && refused.user === undefined,
       outcome(refused),
     );
@@ -1098,6 +1143,14 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
     "personas: the route is 404 on a development server in iis or local mode",
     status({ NODE_ENV: "development" }) === "404" &&
       status({ NODE_ENV: "development", EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME }) === "404",
+  );
+  add(
+    "personas (M16 S3): the route is 404 in a production build in local or iis mode",
+    asProductionBuild(
+      () =>
+        status({ NODE_ENV: "production", EVENTS_AUTH_MODE: "local", EVENTS_LOCAL_USERNAME: USERNAME }) === "404" &&
+        status({ NODE_ENV: "production" }) === "404",
+    ),
   );
   add(
     "personas: the route is 404 in production, test, or with NODE_ENV unset -- personas mode included",
@@ -1237,12 +1290,12 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
   const rejected = parsed.filter((line) => line.event === "auth.session_rejected");
   const misconfigured = parsed.filter((line) => line.event === "auth.misconfigured");
   add("log: every line the resolver wrote is a JSON auth.* line", parsed.every((line) => String(line.event ?? "").startsWith("auth.")), JSON.stringify(parsed[0]));
-  // 14 before M15, and 9 more for the authentication modes.
-  add("log: one auth.session_rejected line per refusal (23 here)", rejected.length === 23, String(rejected.length));
+  // 14 before M15, 9 more for the authentication modes, and 6 for local under a production build (M16 S3).
+  add("log: one auth.session_rejected line per refusal (29 here)", rejected.length === 29, String(rejected.length));
   add(
-    "log: the local-mode tripwires log their own reasons",
-    rejected.filter((line) => line.reason === "local_authorization_present").length === 1 &&
-      rejected.filter((line) => line.reason === "local_host_refused").length === 1,
+    "log: the local-mode tripwires log their own reasons, under next dev and a production build alike",
+    rejected.filter((line) => line.reason === "local_authorization_present").length === 2 &&
+      rejected.filter((line) => line.reason === "local_host_refused").length === 3,
   );
   add(
     "log: each carries component auth, a reason code and the request id",
@@ -1263,8 +1316,7 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
     JSON.stringify(misconfigured.filter((line) => line.reason !== "secret_missing").map((line) => line.reason)) ===
       JSON.stringify([
         "auth_mode_requires_development",
-        "auth_mode_requires_development",
-        "auth_mode_requires_development",
+        "local_username_invalid",
         "auth_mode_requires_development",
         "auth_mode_invalid",
         "local_username_invalid",
@@ -1850,8 +1902,30 @@ const NOT_ELIGIBLE = "/unauthorized?reason=not_eligible";
       reasonOf(refused),
     );
   }
+  // M16 S3 (D8): a production build signs in as the configured username, behind the same tripwires.
+  const PROD_LOCAL_SIGN_IN = { ...LOCAL_ENV, NODE_ENV: "production" };
+  const prodSignIn = await asProductionBuildAsync(async () => ({
+    ok: await signInCase({ env: PROD_LOCAL_SIGN_IN, authorization: null }),
+    header: await signInCase({ env: PROD_LOCAL_SIGN_IN }),
+    host: await signInCase({ env: PROD_LOCAL_SIGN_IN, authorization: null, host: "events.example.invalid" }),
+    missing: await signInCase({ env: { ...PROD_LOCAL_SIGN_IN, EVENTS_LOCAL_USERNAME: "" }, authorization: null }),
+  }));
+  add(
+    "sign-in (M16 S3): local in a production build -> the configured username through People, an organizational session, logged as local",
+    prodSignIn.ok.location === "/events" && prodSignIn.ok.lookups.join() === SIGN_IN_USER && prodSignIn.ok.issued.length === 1 &&
+      prodSignIn.ok.issued[0].kind === "organizational" && (prodSignIn.ok.issued[0] as { username?: string }).username === "S3.Member" &&
+      reasonOf(prodSignIn.ok) === "auth.sign_in:first_sign_in_local",
+    JSON.stringify({ location: prodSignIn.ok.location, reason: reasonOf(prodSignIn.ok) }),
+  );
+  add(
+    "sign-in (M16 S3): local in a production build keeps the tripwires and the username rule -- nothing looked up or issued",
+    reasonOf(prodSignIn.header) === "auth.sign_in_refused:local_authorization_present" &&
+      reasonOf(prodSignIn.host) === "auth.sign_in_refused:local_host_refused" &&
+      prodSignIn.missing.location === "/server-error" &&
+      [prodSignIn.header, prodSignIn.host, prodSignIn.missing].every((run) => run.lookups.length === 0 && run.issued.length === 0),
+    [prodSignIn.header, prodSignIn.host, prodSignIn.missing].map(reasonOf).join(" / "),
+  );
   for (const [label, env] of [
-    ["a production build", { ...LOCAL_ENV, NODE_ENV: "production" }],
     ["a missing username", { ...LOCAL_ENV, EVENTS_LOCAL_USERNAME: "" }],
     ["an invalid username", { ...LOCAL_ENV, EVENTS_LOCAL_USERNAME: `${DOMAIN}\\${SIGN_IN_USER}` }],
   ] as const) {
@@ -2603,7 +2677,6 @@ const PROD_BUILD = { personas: false };
       category: "social", accent: "blue", capacity: null, access: "invite", status: "published", organizerId: HOST_ID,
       coHostIds: [], invitedUserIds: [], createdAt: FUTURE, updatedAt: FUTURE, ...fields,
     }) as Event;
-  const HOST = { id: HOST_ID, name: "Host Person", email: "", title: "", role: "organizer" as const, initials: "HP", accent: "blue" as const };
 
   /** A People search row: an active employee, mapped when `mapping` is given. */
   const searchRow = (n: number, fields: Partial<Row> & { mapping?: string } = {}): Row => {
@@ -2776,12 +2849,12 @@ const PROD_BUILD = { personas: false };
   // The search, against fakes.
   type Fakes = { rows: Row[]; fixtures?: Person[]; env?: Record<string, string> };
   const asked = { local: 0, directory: 0 };
-  const run = (fakes: Fakes, ev: Event, purpose: "invite" | "share", viewer = HOST) =>
+  const run = (fakes: Fakes, ev: Event, purpose: "invite" | "share") =>
     createPeopleSearch({
       searchDirectory: async () => ((asked.directory += 1), fakes.rows),
       searchLocalUsers: async () => ((asked.local += 1), fakes.fixtures ?? []),
       env: fakes.env ?? { NODE_ENV: "production" },
-    })(ev, viewer, { q: "em", purpose });
+    })(ev, { q: "em", purpose });
   const ids = (result: { people: { username?: string; userId?: string }[] }) => result.people.map((person) => person.username ?? person.userId).join();
 
   const invitedIds = Array.from({ length: 30 }, (_, index) => sid(1000 + index));
@@ -2859,15 +2932,41 @@ const PROD_BUILD = { personas: false };
   );
   const shareInvite = await run({ rows: mixed }, event({ invitedUserIds: [sid(808)] }), "share");
   add(
-    "search, share on an invite-only event: only who can see it -- the invited and an admin -- never the host, never someone without an address",
-    ids(shareInvite) === "Emp.0007,Emp.0008",
+    "search, share on an invite-only event (M16 S2): who can see it -- the invited, an admin and the host themselves -- not someone uninvited, with or without an address",
+    ids(shareInvite) === "Emp.0007,Emp.0008,Emp.0011",
     ids(shareInvite),
   );
   const shareOpen = await run({ rows: mixed }, event({ access: "open" }), "share");
   add(
-    "search, share on an open event: everyone addressable with an address, people already invited included",
-    ids(shareOpen) === "Emp.0007,Emp.0008,Emp.0013",
+    "search, share on an open event (M16 S2): everyone addressable -- the host, an admin, the already invited and someone with no address included",
+    ids(shareOpen) === "Emp.0007,Emp.0008,Emp.0011,Emp.0012,Emp.0013",
     ids(shareOpen),
+  );
+  // M16 S2 (D15, D16): a recipient's role, relation to the event or address never hides them from a share search.
+  const CO_HOST_ID = sid(950);
+  const ORGANIZER_ROW = searchRow(20, { mapping: HOST_ID, DirectoryRole: "organizer" });
+  const CO_HOST_ROW = searchRow(21, { mapping: CO_HOST_ID });
+  const INVITED_NOMAIL = searchRow(22, { mapping: sid(922), PeopleEmail: null });
+  const INVITED_BADMAIL = searchRow(23, { mapping: sid(923), PeopleEmail: "not-an-address" });
+  const INVITED_INACTIVE = searchRow(24, { mapping: sid(924), IsActive: false });
+  const UNINVITED_ADMIN = searchRow(25, { DirectoryRole: "admin" });
+  const UNINVITED_MEMBER = searchRow(26);
+  const managed = event({ coHostIds: [CO_HOST_ID], invitedUserIds: [sid(922), sid(923), sid(924)] });
+  const managers = await run(
+    { rows: [ORGANIZER_ROW, CO_HOST_ROW, INVITED_NOMAIL, INVITED_BADMAIL, INVITED_INACTIVE, UNINVITED_ADMIN, UNINVITED_MEMBER] },
+    managed,
+    "share",
+  );
+  add(
+    "search, share (M16 S2): the organizer, a co-host and an admin are offered on an invite-only event without being invited; invited people with a missing or malformed address are offered; an inactive invitee and an uninvited member are not",
+    ids(managers) === "Emp.0020,Emp.0021,Emp.0022,Emp.0023,Emp.0025",
+    ids(managers),
+  );
+  const managersInvite = await run({ rows: [ORGANIZER_ROW, CO_HOST_ROW, UNINVITED_ADMIN, UNINVITED_MEMBER] }, managed, "invite");
+  add(
+    "search, invite (unchanged by M16 S2): whoever manages the event is still never offered an invitation -- only the uninvited member",
+    ids(managersInvite) === "Emp.0026",
+    ids(managersInvite),
   );
   add(
     "search: a result carries a name, initials, an accent and its identifier -- never an address, title, role or standing",

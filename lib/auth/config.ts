@@ -16,9 +16,10 @@
  *   EVENTS_IIS_DOMAIN      optional. The Windows domain IIS prefixes to an
  *                          identity (`DOMAIN\username`); see `identity.ts`.
  *   EVENTS_AUTH_MODE,      the authentication mode and, in `local` mode, the
- *   EVENTS_LOCAL_USERNAME  username it signs in as; see `./mode.ts`. `local`
- *                          and `personas` outside a development server are
- *                          refused here like any other misconfiguration.
+ *   EVENTS_LOCAL_USERNAME  username it signs in as; see `./mode.ts`.
+ *                          `personas` outside a development server is refused
+ *                          here like any other misconfiguration (`local` is
+ *                          accepted in a production build since M16 S3).
  *
  * A configuration that fails these rules is refused, and the caller fails
  * closed: no token is signed or accepted, in development too. The failure

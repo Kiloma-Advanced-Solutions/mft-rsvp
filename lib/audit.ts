@@ -126,6 +126,11 @@ export type AuditMetadata = {
   fieldErrors?: string[];
   /** True only when the persona fell back to the default user. */
   actorFallback?: boolean;
+  /**
+   * True only when the request's email went to `EVENTS_MAIL_RECIPIENT_OVERRIDE`
+   * instead of the subject (M16 S1). Never the address.
+   */
+  mailRedirected?: boolean;
 };
 
 /** What a caller hands `writeAudit`: one audited request, complete. */
@@ -214,6 +219,7 @@ export function serializeMetadata(metadata: unknown): string | null {
     if (names.length > 0) safe.fieldErrors = names;
   }
   if (source.actorFallback === true) safe.actorFallback = true;
+  if (source.mailRedirected === true) safe.mailRedirected = true;
 
   return Object.keys(safe).length === 0 ? null : JSON.stringify(safe);
 }

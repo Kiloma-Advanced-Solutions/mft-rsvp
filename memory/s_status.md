@@ -5,6 +5,30 @@ progresses — it is current state, not a changelog.
 
 ## Active milestone
 
+**M16, local testing, email configuration and branding** — planned and
+approved on 2026-12-13 ([dec_log.md](dec_log.md), 2026-12-13, "M16"). **All
+three PR 1 slices are implemented and verified locally on
+`yardenah/local-testing-email-config` (from `e5fc182`), not committed, and
+await the owner's approval to commit:** S1, the email recipient override
+(approved, with D5a); S2, Email Recipient Eligibility (approved: anyone who
+may share may email any addressable person who can see the event,
+themselves and other managers included; a missing or malformed address is
+refused at sending with a clear message); S3, `local` authentication under a
+local production build (M16-D8–D10: `iis` and `local` in every build,
+`personas` only under `next dev`; the owner accepted the residual network
+exposure; loopback binding recommended, not enforced). The cross-mode check
+(personas and local under `next dev`, local under a production build, iis
+simulated under both) passed. **The owner approved S3, D8–D10 and D17
+(2026-12-13)**; the two remaining checks -- the argument-free `npm start`
+and a root-path production build in `local` mode, with sharing, links and
+the override -- passed the same day (dec_log.md, "S3 approved, and the
+verification closed"). PR 1 awaits approval to commit; it is not opened or
+merged; PR 2 (logo,
+favicon, email logo, sidebar logo, email wording) is not started; M16 is not
+complete. Unverified: the real IIS (headers simulated), real delivery
+through the organization's mail service, and whether that service adds
+recipients of its own.
+
 **M13, organizational users and sign-in — all eight local slices (S0–S7)
 done, accepted and committed locally; the pre-PR DEV integration checks
 (V18–V20) passed on 2026-11-30 and are accepted. M13 is not complete. PR #57
@@ -19,10 +43,9 @@ tables, fail-closed, `db:check` checking both targets and their collation.
 Verified on DEV with both strings equal — two pools on one database, **not**
 a two-server verification (V7, V8, V9, V33 stay open).
 
-**M15, environment configuration and authentication modes** — implemented on
-`yardenah/env-config-auth-modes` (from `6ea74bc`), **approved by you on
-2026-12-10, committed and opened as a PR into `yardenah/events-board`; not
-merged** ([dec_log.md](dec_log.md), 2026-12-09, "M15", and 2026-12-10, "M15
+**M15, environment configuration and authentication modes** — **merged**
+into `yardenah/events-board` by PR #60 as `e5fc182` (2026-12-10); nothing is
+deployed ([dec_log.md](dec_log.md), 2026-12-09, "M15", and 2026-12-10, "M15
 targeted verification and approval"). Three env
 files (`.env`, `.env.development`, `.env.production`) replace `.env.local`,
 with the database settings in `.env` only and the layout enforced by the
@@ -197,7 +220,7 @@ there.
 | V32 | The offline Windows deployment: preparation on a connected Windows computer matching the host (A6), the transfer, `npm ls --all` and the build on the host without internet (D1), start under PM2 (D2), fonts and assets served locally (E3) | Open | The host's Windows version and CPU architecture, its Node.js version and the preparation computer are not yet confirmed (ORG-1, ORG-2, ORG-18); PM2's availability on the host is unknown (ORG-4); never run on Windows | A6 recorded (commit, Node version, architecture, `npm ls --all` exit 0 on both sides); D1 build exit 0 inside the network; D2 `app.started`; E3 network panel shows only the board's own address | Org (A6, D1, D2, E3) | Ops | — | Blocker |
 | V33 | M14: People and Events on two SQL Server instances — the People pool reaching SQL Server 2008 R2 (TLS, TDS) and running the user read's `VALUES` constructor and the search there; the Events pool on SQL Server 2022 `EventsBoard`; `db:check` "different servers" and "username collation" OK; a fresh-installation run of 0001–0005 (C-fresh) | Open; on DEV only with both strings equal (2026-12-07): two pools on one database, not two servers | DEV proves the split, not the servers; collations verified by hand as `Hebrew_CI_AS` on both | `db:check` exit 0 with both sections on their own servers; C-fresh's `--status`; E3–E4 sign-in and user reads | Org (B1–B3, C-fresh, E3–E4) | DBA, Ops | Your approval to connect and to migrate | Blocker |
 | V34 | M15: the three-file layout and its guards — the app stops at start (`config.env_layout`) and every `db:*` script refuses before connecting when a `.local` file exists or a mode file sets a database setting; seed and reset refuse without `EVENTS_FIXTURE_DATABASE=yes` in `.env`; Git ignores every real env file | **Verified locally** (2026-12-09): `check:env` 42/42 in scratch directories with dummy values (no case connects); **2026-12-10**, after PR #60's Copilot review, 58/58: seed and reset refuse an inherited connection string that differs from `.env`'s, and every name comparison ignores letter case as Windows does (Windows' own semantics reasoned from Next's loader, not run on Windows; the case-insensitive file system tested on macOS); a real `next start` with a stray `.env.local` exited with `config.env_layout`; `next build`/`next start` read the base path from `.env.production` while `next dev` read it (empty) from `.env.development` | Next.js's own precedence is verified by real starts, not re-implemented; Windows untested | On the host: the moved files, the start-up log, `db:seed` refusing (docs/deployment.md, "Moving from `.env.local`") | Org (D1, D2) | Ops | — | Blocker |
-| V35 | M15: authentication modes — `iis` (default) under `next dev` and `next start` with no development exemption; `local` and `personas` only on a genuine development server; a production build refusing both even when started with `NODE_ENV=development`; the local-mode tripwires (`Authorization` header, non-loopback `Host`); cross-mode sessions refused | **Verified locally** (2026-12-09): `check:auth` 548/548; `next dev` in each mode with simulated headers and synthetic usernames; production builds in `local` and `personas` (started normally and with `NODE_ENV=development`) and in `iis` under `/MFT_Events`. **2026-12-10:** a real People account (named by you) signed in through `local` mode under `next dev` against the shared external DEV database — eligible, a one-hour session, role `member`, the board and an event page served, an authenticated API request reaching its handler, both tripwires refusing that session; the same account through a simulated IIS header on a `/MFT_Events` production build in `iis` mode; share links `http://localhost:3000/events/<id>` from `.env.development` and `http://company/MFT_Events/events/<id>` from `.env.production` (the latter computed under Next's env loader, as only managers see the link and no role was granted) | Not on an organizational workstation or the organization's DEV; the residual risks of `local` mode are documented and accepted, not removed | On DEV/QA/Prod only `iis` (E3's `auth.mode` line) | Org (E3) | Ops | — | Blocker (E3) |
+| V35 | M15: authentication modes — `iis` (default) under `next dev` and `next start` with no development exemption; `local` and `personas` only on a genuine development server (**superseded for `local` by M16 S3**: `local` is now accepted under a production build, re-verified 2026-12-13, see [dec_log.md](dec_log.md) "M16"); a production build refusing `personas` even when started with `NODE_ENV=development`; the local-mode tripwires (`Authorization` header, non-loopback `Host`); cross-mode sessions refused | **Verified locally** (2026-12-09): `check:auth` 548/548; `next dev` in each mode with simulated headers and synthetic usernames; production builds in `local` and `personas` (started normally and with `NODE_ENV=development`) and in `iis` under `/MFT_Events`. **2026-12-10:** a real People account (named by you) signed in through `local` mode under `next dev` against the shared external DEV database — eligible, a one-hour session, role `member`, the board and an event page served, an authenticated API request reaching its handler, both tripwires refusing that session; the same account through a simulated IIS header on a `/MFT_Events` production build in `iis` mode; share links `http://localhost:3000/events/<id>` from `.env.development` and `http://company/MFT_Events/events/<id>` from `.env.production` (the latter computed under Next's env loader, as only managers see the link and no role was granted) | Not on an organizational workstation or the organization's DEV; the residual risks of `local` mode are documented and accepted, not removed | On DEV/QA/Prod only `iis` (E3's `auth.mode` line) | Org (E3) | Ops | — | Blocker (E3) |
 | V36 | M15: an organizational workstation in `local` mode against the organization's DEV databases | Open | Whether workstations may reach the organization's DEV databases (network, logins) is the organization's | A sign-in as the developer's own account; the `auth.mode` warning; refusal of a request through any other host name | Org | Dev, DBA | The organization's approval to connect | Not a go-live blocker |
 
 Known limitations from M13 that are facts rather than checks:
@@ -257,12 +280,16 @@ Known limitations from M13 that are facts rather than checks:
   received the same connection string. The operator checks the populated
   file; a value that cannot be supplied without `$` cannot be used until the
   loading is made consistent (V28, deferred; not part of M13).
-- **`local` authentication mode identifies nobody** (M15): every request
-  that reaches a `local`-mode development server acts as the configured
-  employee, and the audit log cannot tell it from an IIS sign-in. The
-  application refuses requests with an `Authorization` header or a
-  non-loopback `Host`; keeping the server unreachable from other people is
+- **`local` authentication mode identifies nobody** (M15; under production
+  builds too since M16 S3): every request that reaches a `local`-mode server
+  acts as the configured employee, and the audit log cannot tell it from an
+  IIS sign-in. The application refuses requests with an `Authorization`
+  header or a non-loopback `Host` -- checks any direct client can satisfy,
+  not access control; keeping the server unreachable from other people is
   the infrastructure's job (docs/deployment.md, "Authentication modes").
+  Allowing it in production builds removed its development-only protection;
+  the owner accepted that residual exposure (M16-D10). `npm start -- -H
+  127.0.0.1` is recommended, not enforced. QA and Production run `iis`.
 - **One SQL login for the application and migrations** (M13-D-S7-8): the
   approved configuration, matching the organization's setup. If migration
   0005's permissions stay granted, the running board holds schema-change
@@ -784,7 +811,10 @@ Outlook 2016 — including the `data:` URI logo — none of which was available.
 M11 PR 5's redesign was checked against the approved mockup in browsers only.
 That covered desktop and phone widths, a simulated Outlook view (square
 corners, no media query), images off and long content, plus static checks of
-the rendered markup. Outlook 2016 rendering is still not verified.
+the rendered markup. Outlook 2016 rendering is still not verified. On
+2026-12-13 the owner reported that the `tohenWhite` `data:` URI logo **is**
+displayed in emails received in the organization's real environment (M16-D12);
+the rest of the Outlook 2016 rendering has not been checked by this project.
 
 Sharing needs configuration in every deployment: `EVENTS_APP_BASE_URL` for the
 link at all, and `MAIL_SERVICE_URL`, `EVENTS_MAIL_SENDER_NAME`,
@@ -833,9 +863,11 @@ Verification requirements and their sources are in
 
 ---
 
-Last updated: 2026-12-10 — M15 (environment files and authentication modes)
-approved, committed on `yardenah/env-config-auth-modes` and opened as a PR
-into `yardenah/events-board`, not merged; M14 merged (PR #59, `6ea74bc`). Before that, 2026-11-30 — M13 S0–S6 committed locally on
+Last updated: 2026-12-13 — M16 planned and approved; PR 1 S1, S2 and S3
+(override, recipient eligibility, local production build) implemented and
+verified locally on `yardenah/local-testing-email-config`, uncommitted. M15 merged (PR #60,
+`e5fc182`). Before that, 2026-12-10 — M15 approved and opened as a PR; M14
+merged (PR #59, `6ea74bc`). Before that, 2026-11-30 — M13 S0–S6 committed locally on
 `yardenah/m13-organizational-auth`, and S7 (documentation) accepted and
 committed locally on 2026-11-30; the pre-PR DEV integration checks (V18–V20)
 run, passed (85 of 86 checks, the miss a wrong test expectation) and accepted

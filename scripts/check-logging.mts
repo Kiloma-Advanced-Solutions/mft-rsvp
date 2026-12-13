@@ -15,8 +15,12 @@
  *   5. the API boundary (`withErrorHandling`) -- one correlated line per failed
  *      request and none otherwise, unchanged responses, and route labels that
  *      never carry the URL;
+ *   5c. the mail recipient override (M16 S1) -- what each value of
+ *      `EVENTS_MAIL_RECIPIENT_OVERRIDE` means, and a source scan of the one
+ *      transport that applies it;
  *   6. the instrumentation hooks -- `app.started`, `auth.mode`,
- *      `config.env_layout` and `next.request_error`;
+ *      `mail.recipient_override`, `config.env_layout` and
+ *      `next.request_error`;
  *   7-10. the audit records and the D15 writer (S3);
  *   11. the audit step of the API boundary (S4) -- the approved operation on
  *      each of the 16 audited handlers and none on the session routes, outcome
@@ -102,9 +106,15 @@ import {
   noteActor,
   noteAuditEventId,
   noteCommitted,
+  noteMailRedirected,
   outsideRequestContext,
   runWithRequestContext,
 } from "../lib/requestContext.ts";
+import {
+  isSingleOverrideAddress,
+  readRecipientOverride,
+  RECIPIENT_OVERRIDE_VAR,
+} from "../lib/emails/recipientOverride.ts";
 import { isRequestId, newRequestId, REQUEST_ID_HEADER, requestIdFrom } from "../lib/requestId.ts";
 
 // The shared logger reads its configuration on first use; JSON lines are what
@@ -940,6 +950,129 @@ function apiRequest(path: string, requestId?: string, method = "POST"): Request 
   );
 }
 
+
+/* ------------------------------ 5c. mail recipient override (M16 S1) */
+
+{
+  // Synthetic addresses on reserved names; nothing is contacted.
+  const read = (value: string | undefined) =>
+    readRecipientOverride(value === undefined ? {} : { [RECIPIENT_OVERRIDE_VAR]: value });
+
+  add("override: the variable is EVENTS_MAIL_RECIPIENT_OVERRIDE", RECIPIENT_OVERRIDE_VAR === "EVENTS_MAIL_RECIPIENT_OVERRIDE");
+  add("override: absent is off -- normal delivery", read(undefined).state === "off");
+  add("override: empty is off -- normal delivery", read("").state === "off");
+  const blank = ["   ", "\t", " \n "].map((value) => read(value).state);
+  add(
+    "override: whitespace only is invalid, never off (it is not empty)",
+    blank.every((state) => state === "invalid"),
+    JSON.stringify(blank),
+  );
+  const valid = read("qa-inbox@example.test");
+  add(
+    "override: one plain address is active, with that address",
+    valid.state === "active" && valid.address === "qa-inbox@example.test",
+    JSON.stringify(valid),
+  );
+  const padded = read("  qa-inbox@example.test  ");
+  add(
+    "override: whitespace around one address is trimmed",
+    padded.state === "active" && padded.address === "qa-inbox@example.test",
+    JSON.stringify(padded),
+  );
+
+  const invalidValues = [
+    "qa-inbox@example.test,someone@example.test",
+    "qa-inbox@example.test;someone@example.test",
+    "qa-inbox@example.test someone@example.test",
+    "qa-inbox@example.test,",
+    ";qa-inbox@example.test",
+    "QA Inbox <qa-inbox@example.test>",
+    "<qa-inbox@example.test>",
+    '"qa"@example.test',
+    "qa-inbox@@example.test",
+    "qa@inbox@example.test",
+    "qa-inbox@example",
+    "qa-inbox",
+    "@example.test",
+    "qa-inbox@",
+    "qa(inbox)@example.test",
+    "qa-inbox@[192.0.2.1]",
+    "mailto:qa-inbox@example.test",
+    "qa\\inbox@example.test",
+    `${"a".repeat(250)}@example.test`,
+  ];
+  const accepted = invalidValues.filter((value) => read(value).state !== "invalid");
+  add(
+    "override: lists, delimiters, display names, quoting and malformed values are invalid",
+    accepted.length === 0,
+    JSON.stringify(accepted),
+  );
+  add(
+    "override: the single-address rule is stricter than the plausibility check",
+    !isSingleOverrideAddress("qa-inbox@example.test,x") && !isSingleOverrideAddress("qa-inbox@example.test;x"),
+  );
+  add(
+    "override: read on every call, never cached",
+    readRecipientOverride({ [RECIPIENT_OVERRIDE_VAR]: "one@example.test" }).state === "active" &&
+      readRecipientOverride({}).state === "off",
+  );
+
+  // The transport cannot be loaded under bare Node (`server-only`, `@/`
+  // paths), so its use of the override is held by its source. Comments are
+  // stripped so a sentence about `cc` cannot satisfy the scan.
+  const transport = readFileSync(new URL("../lib/services/emailService.ts", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/.*$/gm, "");
+  const fetchAt = transport.indexOf("await fetch(");
+  const overrideAt = transport.indexOf("readRecipientOverride()");
+  const refusalAt = transport.indexOf('reason: "recipient_override_invalid" }');
+  const body = transport.slice(transport.indexOf("JSON.stringify({"), transport.indexOf("signal:"));
+  add(
+    "override: sendMail reads the override and refuses an invalid one before the only fetch",
+    (transport.match(/await fetch\(/g) ?? []).length === 1 &&
+      overrideAt !== -1 && refusalAt !== -1 && overrideAt < refusalAt && refusalAt < fetchAt,
+    `${overrideAt} ${refusalAt} ${fetchAt}`,
+  );
+  add(
+    "override: the request's to is the resolved recipients, and cc and bcc are always empty",
+    /\bto: recipients,/.test(body) &&
+      /\bcc: \[\],/.test(body) &&
+      /\bbcc: \[\],/.test(body) &&
+      !/\bto,/.test(body) &&
+      /const recipients = redirected \? \[override\.address\] : to;/.test(transport),
+    body,
+  );
+  add(
+    "override: the address is never handed to the log",
+    !/log\.[a-z]+\([^)]*override\.address/.test(transport) && !/address/.test(
+      [...transport.matchAll(/log\.[a-z]+\([^;]*;/g)].map((match) => match[0]).join("\n"),
+    ),
+  );
+  const shareHelper = readFileSync(new URL("../lib/shareEmail.ts", import.meta.url), "utf8");
+  add(
+    "override: an invalid override is the existing 503 email_not_configured, with its own audit reason",
+    /case "recipient_override_invalid":\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*return new ApiError\(503, SHARE_EMAIL_ACTION_COPY\.notConfigured, \{\s*code: "email_not_configured",\s*reason: "recipient_override_invalid",/.test(shareHelper),
+  );
+  add(
+    "override: shareEvent still sends to the person named, and notes a redirect from the transport's result",
+    /recipientEmail: person\.email,/.test(shareHelper) && /if \(result\.redirected\) noteMailRedirected\(\);/.test(shareHelper),
+  );
+  // M16 S2 (D15, D16): the recipient's identity, role or relation to the event refuses nothing; a missing address does, before any send.
+  const shareCode = shareHelper.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const addressCheck = shareCode.indexOf("if (!resolved.hasEmail) {");
+  add(
+    "recipients (M16 S2): shareEvent has no self refusal and asks nothing of the recipient's role or management of the event",
+    !/viewer\.id/.test(shareCode) && !/"self"/.test(shareCode) && !/canManageEvent\(event, person\)|isHost\(|\.role\b/.test(shareCode),
+  );
+  add(
+    "recipients (M16 S2): a missing or malformed address is a 409 invalid_recipient_email, after visibility and before the URL and the send",
+    addressCheck > shareCode.indexOf("canViewEvent(event, person)") &&
+      addressCheck < shareCode.indexOf("buildEventShareUrl(") &&
+      addressCheck < shareCode.indexOf("await sendEventShareEmail(") &&
+      /if \(!resolved\.hasEmail\) \{\s*throw ApiError\.conflict\(\s*SHARE_EMAIL_ACTION_COPY\.invalidRecipientEmail,\s*"invalid_recipient_email",\s*\);/.test(shareCode),
+  );
+}
+
 /* ------------------------------------------- 6. instrumentation hooks (S2) */
 
 {
@@ -953,17 +1086,53 @@ function apiRequest(path: string, requestId?: string, method = "POST"): Request 
     const cwd = process.cwd();
     const empty = mkdtempSync(join(tmpdir(), "check-logging-"));
     const savedMode = process.env.EVENTS_AUTH_MODE;
+    const savedOverride = process.env[RECIPIENT_OVERRIDE_VAR];
     let started: Awaited<ReturnType<typeof captureOutput>>;
+    const overrideRuns: Array<Awaited<ReturnType<typeof captureOutput>>> = [];
     try {
       process.chdir(empty);
       delete process.env.EVENTS_AUTH_MODE;
+      delete process.env[RECIPIENT_OVERRIDE_VAR];
       started = await captureOutput(() => instrumentation.register());
+      // M16 S1: the override's state at start-up -- never the address.
+      for (const value of ["qa-inbox@example.test", "qa-inbox@example.test;someone@example.test", ""]) {
+        process.env[RECIPIENT_OVERRIDE_VAR] = value;
+        overrideRuns.push(await captureOutput(() => instrumentation.register()));
+      }
     } finally {
       process.chdir(cwd);
       rmSync(empty, { recursive: true, force: true });
       if (savedMode === undefined) delete process.env.EVENTS_AUTH_MODE;
       else process.env.EVENTS_AUTH_MODE = savedMode;
+      if (savedOverride === undefined) delete process.env[RECIPIENT_OVERRIDE_VAR];
+      else process.env[RECIPIENT_OVERRIDE_VAR] = savedOverride;
     }
+    const [active, invalid, emptyOverride] = overrideRuns;
+    const overrideLine = (run: (typeof overrideRuns)[number] | undefined) => run?.lines[2]?.record;
+    add(
+      "instrumentation: an active override is a warning with the state only (M16 S1)",
+      active?.lines.length === 3 &&
+        overrideLine(active)?.level === "warn" &&
+        overrideLine(active)?.event === "mail.recipient_override" &&
+        overrideLine(active)?.reason === "active" &&
+        Object.keys(overrideLine(active) ?? {}).sort().join(",") === "component,event,level,pid,reason,ts" &&
+        !active.lines.some((line) => line.text.includes("example.test")),
+      active?.lines.map((line) => line.text).join(" | "),
+    );
+    add(
+      "instrumentation: an invalid override is an error, without the value, and the process carries on",
+      invalid?.lines.length === 3 &&
+        overrideLine(invalid)?.level === "error" &&
+        overrideLine(invalid)?.event === "mail.recipient_override" &&
+        overrideLine(invalid)?.reason === "invalid" &&
+        !invalid.lines.some((line) => line.text.includes("example.test")),
+      invalid?.lines.map((line) => line.text).join(" | "),
+    );
+    add(
+      "instrumentation: an empty override logs nothing about mail",
+      emptyOverride?.lines.length === 2 && !emptyOverride.lines.some((line) => line.text.includes("mail.")),
+      emptyOverride?.lines.map((line) => line.text).join(" | "),
+    );
     const record = started.lines[0]?.record;
     const mode = started.lines[1]?.record;
     add(
@@ -1285,6 +1454,12 @@ function auditInput(overrides: Partial<AuditInput> = {}): AuditInput {
     serializeMetadata({ section: "x".repeat(101), view: "a\nb" }) === null,
   );
   add("audit: metadata with nothing allowed left is NULL", serializeMetadata({ email: "a@b.c" }) === null && serializeMetadata(null) === null);
+  add(
+    "audit: mailRedirected is kept only as true (M16 S1)",
+    serializeMetadata({ mailRedirected: true }) === '{"mailRedirected":true}' &&
+      serializeMetadata({ mailRedirected: "qa-inbox@example.test" }) === null &&
+      serializeMetadata({ mailRedirected: false }) === null,
+  );
 }
 
 /* ---------------------------------------------- 9. the D15 write (S3) */
@@ -2309,6 +2484,66 @@ const s4Lines: Captured[] = [];
       JSON.stringify(fallback.records[0].metadata) === JSON.stringify({ actorFallback: true }) &&
       fallback.records[0].subject === null,
     JSON.stringify(fallback.records[0]),
+  );
+}
+
+{
+  // M16 S1: a share sent to the override. The subject stays the person named;
+  // the metadata says the email went elsewhere.
+  const redirected = await auditedCall(
+    "share.email",
+    `/api/events/${S4_EVENT}/share-emails/${S4_USER}`,
+    { id: S4_EVENT, userId: S4_USER },
+    async () => {
+      noteActor(S4_ACTOR, false);
+      noteMailRedirected();
+      noteCommitted();
+      return jsonOk({ sent: true });
+    },
+  );
+  const row = redirected.records[0];
+  add(
+    "s4: a share sent to the override keeps the named subject and records mailRedirected (M16 S1)",
+    row?.operation === "share.email" &&
+      row.outcome === "success" &&
+      row.subject?.type === "user" &&
+      row.subject.id === S4_USER &&
+      JSON.stringify(row.metadata) === JSON.stringify({ mailRedirected: true }),
+    JSON.stringify(row),
+  );
+
+  const failed = await auditedCall(
+    "share.email",
+    `/api/events/${S4_EVENT}/share-emails/${S4_USER}`,
+    { id: S4_EVENT, userId: S4_USER },
+    async () => {
+      noteActor(S4_ACTOR, false);
+      throw new ApiError(503, "not configured", { code: "email_not_configured", reason: "recipient_override_invalid" });
+    },
+  );
+  add(
+    "s4: an invalid override is audited as recipient_override_invalid, with no redirect marker",
+    failed.records[0]?.httpStatus === 503 &&
+      failed.records[0].reasonCode === "recipient_override_invalid" &&
+      failed.records[0].metadata?.mailRedirected === undefined &&
+      failed.response.status === 503,
+    JSON.stringify(failed.records[0]),
+  );
+
+  const plain = await auditedCall(
+    "share.email",
+    `/api/events/${S4_EVENT}/share-emails/${S4_USER}`,
+    { id: S4_EVENT, userId: S4_USER },
+    async () => {
+      noteActor(S4_ACTOR, false);
+      noteCommitted();
+      return jsonOk({ sent: true });
+    },
+  );
+  add(
+    "s4: a share without the override has no redirect marker",
+    plain.records[0]?.outcome === "success" && plain.records[0].metadata?.mailRedirected === undefined,
+    JSON.stringify(plain.records[0]),
   );
 }
 

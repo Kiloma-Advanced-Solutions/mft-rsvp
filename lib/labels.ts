@@ -859,11 +859,12 @@ export function shareEmailsFailedLabel(tried: number): string {
  * or the sender configuration, which stay in the server log.
  */
 export const SHARE_EMAIL_ACTION_COPY = {
-  self: "אי אפשר לשלוח את המייל לעצמכם.",
   /** Agrees with the noun "האדם", not with anybody's gender. */
   recipientCannotView:
     "האדם הזה לא יכול לראות את האירוע, ולכן אי אפשר לשלוח אליו את הקישור. באירוע בהזמנה בלבד צריך להזמין אותו קודם.",
-  invalidRecipientEmail: "כתובת המייל של הנמען לא תקינה.",
+  /** Missing and malformed alike: either way there is no address to send to. */
+  invalidRecipientEmail:
+    "לאדם הזה אין כתובת מייל תקינה במערכת, ולכן אי אפשר לשלוח אליו את המייל.",
   notConfigured: "שליחת מיילים לא מוגדרת בשרת הזה.",
   deliveryFailed: "שירות הדואר לא זמין כרגע. אפשר לנסות שוב מאוחר יותר.",
   renderFailed: "לא הצלחנו להכין את המייל.",

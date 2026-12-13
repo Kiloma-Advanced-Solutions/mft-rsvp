@@ -17,15 +17,31 @@
  *        start something new with (`isAddressable`): an inactive employee, one
  *        the directory cannot identify, or -- outside a development server --
  *        a development fixture (M13 S4; S5, D2);
- *   409  the recipient is the caller, or cannot see the event, or their
- *        address is not a plausible one;
- *   503  this server cannot send (no application URL or mail configuration);
+ *   409  the recipient cannot see the event (on an invite-only event: is
+ *        neither invited nor someone who manages it), or has no address on
+ *        file that is a plausible one (`hasEmail`) -- the same check the
+ *        transport makes, made here so the answer does not depend on how
+ *        the server is configured;
+ *   503  this server cannot send (no application URL or mail configuration,
+ *        or an `EVENTS_MAIL_RECIPIENT_OVERRIDE` that is not one address);
  *   502  the mail service failed -- timed out, unreachable or refused;
  *   500  the email could not be rendered.
+ *
+ * Nothing else about the recipient is asked (M16 S2, D15): the caller may
+ * email themselves, a co-host, the organizer or an admin like anyone else who
+ * can see the event. Who may send is `canManageEvent()`, and only that.
  *
  * Every refusal up to the 503 comes before the mail service is contacted, and
  * nothing is written: an employee with no user row stays without one (D12).
  * Operational failures carry only a short, fixed message.
+ *
+ * The recipient override (M16 S1) is applied in the transport, after all of
+ * the above: the checks here are always about the person named, never the
+ * override address -- so the override never lets an email go to somebody
+ * with no usable address of their own (M16-D16). When the email went to the
+ * override instead, the audit row's subject stays the person named -- that is
+ * who the host chose -- and its metadata says `mailRedirected`, so the row
+ * does not claim a delivery to them that never happened.
  */
 
 import "server-only";
@@ -48,7 +64,11 @@ import {
   getSharingAvailability,
   isAddressable,
 } from "./permissions";
-import { noteAuditSubjectUser, noteCommitted } from "./requestContext";
+import {
+  noteAuditSubjectUser,
+  noteCommitted,
+  noteMailRedirected,
+} from "./requestContext";
 import { sendEventShareEmail } from "./services/emails/sendEventShareEmail";
 import { buildEventShareUrl } from "./shareLinks";
 import type { EventRecord, ResolvedUser, User } from "./types";
@@ -70,6 +90,13 @@ function sendFailure(
     case "no_sender_config":
       return new ApiError(503, SHARE_EMAIL_ACTION_COPY.notConfigured, {
         code: "email_not_configured",
+      });
+    case "recipient_override_invalid":
+      // The same answer as any other configuration gap (M16-D3); the audit
+      // reason and the server log say which one it was.
+      return new ApiError(503, SHARE_EMAIL_ACTION_COPY.notConfigured, {
+        code: "email_not_configured",
+        reason: "recipient_override_invalid",
       });
     case "timeout":
     case "network":
@@ -128,13 +155,18 @@ export async function shareEvent<Named>(
   const person = resolved.user;
   if (person.id !== "") noteAuditSubjectUser(person.id);
 
-  if (person.id === viewer.id) {
-    throw ApiError.conflict(SHARE_EMAIL_ACTION_COPY.self, "self");
-  }
   if (!canViewEvent(event, person)) {
     throw ApiError.conflict(
       SHARE_EMAIL_ACTION_COPY.recipientCannotView,
       "recipient_cannot_view",
+    );
+  }
+  // The People search offers people with no usable address (M16-D16), so this
+  // is where they are told why nothing was sent.
+  if (!resolved.hasEmail) {
+    throw ApiError.conflict(
+      SHARE_EMAIL_ACTION_COPY.invalidRecipientEmail,
+      "invalid_recipient_email",
     );
   }
 
@@ -153,6 +185,8 @@ export async function shareEvent<Named>(
     eventUrl,
     timeoutMs: EMAIL_API_FETCH_TIMEOUT_MS,
   });
+
+  if (result.redirected) noteMailRedirected();
 
   if (result.ok) {
     // Nothing is stored, but the email has gone and cannot be called back.
