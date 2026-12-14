@@ -875,13 +875,13 @@ export const SHARE_EMAIL_ACTION_COPY = {
 /**
  * The words the shared email shell renders around every message, in
  * `emails/BaseEmail/BaseEmail.tsx`. The footer is the organization's standard
- * line, kept as the reference implementation has it; the alt texts are what a
- * client shows while it is blocking images.
+ * line, kept as the reference implementation has it; the alt text is what a
+ * client shows for the organization's logo while it is blocking images. The
+ * application logo beside the header label is decorative and has none.
  */
 export const EMAIL_LABELS = {
   autoSentFooter: "הודעה זו נשלחה אוטומטית, אין להשיב למייל זה.",
   organizationLogoAlt: "לוגו הארגון",
-  appLogoAlt: "לוגו המערכת",
 };
 
 /**
@@ -899,7 +899,7 @@ export const EVENT_SHARE_EMAIL_LABELS = {
   time: "שעה",
   location: "מיקום",
   openEvent: "לצפייה באירוע",
-  linkFallback: "אם הכפתור לא נפתח, אפשר להעתיק את הקישור הזה לדפדפן:",
+  linkFallback: "אם הכפתור אינו עובד, ניתן להעתיק את הקישור הבא ולהדביק אותו בדפדפן.",
   /** The plain-text part's stand-in for the button. */
   linkLine: "קישור לאירוע:",
 };
@@ -1332,6 +1332,8 @@ export const APP_LABELS = {
     "יצירה, פרסום והרשמה לאירועי החברה — פתוחים, באישור מארח או בהזמנה בלבד.",
   /** The navigation rail's landmark name. */
   mainNavigation: "ניווט ראשי",
+  /** The organization's logo at the bottom of the rail (M16-D21). */
+  organizationLogoAlt: "לוגו הארגון",
 };
 
 /**

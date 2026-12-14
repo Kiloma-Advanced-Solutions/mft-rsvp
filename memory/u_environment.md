@@ -93,6 +93,40 @@ organizational database**, not a disposable local one.
   [docs/sql-server-2008r2-compatibility.md](../docs/sql-server-2008r2-compatibility.md)
   "Shared-database safety rules".
 
+### Verifying against DEV: what audit rows are acceptable
+
+Policy since 2026-12-14, set by the owner. It applies to all development
+verification in this project; the decision is in
+[dec_log.md](dec_log.md), 2026-12-14 (M16-D27).
+
+**Allowed without asking** on the shared DEV database, in controlled
+testing:
+
+- signing in as an existing development persona;
+- opening and refreshing authenticated pages;
+- navigation and other read-only interactions;
+- the normal audit rows these produce, including those from Fast Refresh
+  reloads and dev-server restarts.
+
+These rows are expected. They are neither a side effect to report nor a
+reason to hold back verification.
+
+**Still needs the owner's approval:**
+
+- creating, updating or deleting business data, including events,
+  registrations, users and permissions;
+- schema changes or migrations;
+- touching audit rows by hand, whether inserting, updating or deleting;
+- sending real email, since transport is verified against a local mock;
+- any test against a QA or production database.
+
+Audit logging is never disabled or bypassed to make a test quieter.
+
+**Confirm it is DEV first.** Before signed-in testing, check that `.env`'s
+connection strings point at DEV without printing them: compare the server
+and database names against "dev", "qa" and "prod", and print only the
+result. On DEV the two strings are equal (see "The database").
+
 ## Migration operating contract
 
 The migration runner applies each pending file in `migrations/` once, in order,

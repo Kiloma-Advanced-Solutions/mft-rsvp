@@ -28,9 +28,14 @@
  * `scripts/base64convertor.mts`, because the organization's mail environment
  * does not fetch remote images. `tohenWhite` is the organization's logo and
  * is always shown, at half size; its alt text is styled to read on the navy
- * header when a client does not show the image. The smaller application-logo
- * slot beside the header label is kept from the reference but renders only
- * when a template passes `logoSrc`; no application logo has been supplied.
+ * header when a client does not show the image. The smaller slot beside the
+ * header label holds the application logo (M16-D20): `eventsBoardLogo`, a
+ * 64x64 PNG made from `docs/brand/events-board-logo.svg` and shown at
+ * `APP_LOGO_SIZE`, 32. It is the default; a template may pass another image as
+ * `logoSrc`, which is shown in the same slot at the same size. Whatever image
+ * fills the slot is decorative, with an empty `alt` (M16-D25): the header
+ * label beside it already names the application, and alt text in a 32px cell
+ * was clipped when images were blocked.
  */
 
 import { Body, Head, Html, Preview } from "@react-email/components";
@@ -38,8 +43,9 @@ import type { CSSProperties, ReactNode } from "react";
 
 import { EMAIL_LABELS } from "@/lib/labels";
 
+import { eventsBoardLogo } from "../images/eventsBoardLogo";
 import { tohenWhiteLogo } from "../images/tohenWhite";
-import { MOBILE_STYLES, styles } from "./BaseEmailStyles";
+import { APP_LOGO_SIZE, MOBILE_STYLES, styles } from "./BaseEmailStyles";
 
 export { styles };
 
@@ -48,6 +54,11 @@ interface BaseEmailProps {
   headerLabel: string;
   title: string;
   children: ReactNode;
+  /**
+   * The image beside the header label; the application logo by default.
+   * Decorative, beside the label that names the application: it is given an
+   * empty `alt`, so pass only an image that adds nothing the label does not.
+   */
   logoSrc?: string;
 }
 
@@ -56,7 +67,7 @@ export function BaseEmail({
   headerLabel,
   title,
   children,
-  logoSrc,
+  logoSrc = eventsBoardLogo,
 }: BaseEmailProps) {
   return (
     <Html lang="he" dir="rtl">
@@ -131,18 +142,15 @@ ${MOBILE_STYLES}
                                 >
                                   <tbody>
                                     <tr>
-                                      {logoSrc ? (
-                                        <td style={styles.headerSubtitleLogoCell}>
-                                          <img
-                                            src={logoSrc}
-                                            alt={EMAIL_LABELS.appLogoAlt}
-                                            style={{
-                                              display: "block",
-                                              verticalAlign: "middle",
-                                            }}
-                                          />
-                                        </td>
-                                      ) : null}
+                                      <td style={styles.headerSubtitleLogoCell}>
+                                        <img
+                                          src={logoSrc}
+                                          alt=""
+                                          width={APP_LOGO_SIZE}
+                                          height={APP_LOGO_SIZE}
+                                          style={styles.headerSubtitleLogo}
+                                        />
+                                      </td>
                                       <td style={styles.headerSubtitleTextCell}>
                                         <p style={styles.headerLabel}>
                                           {headerLabel}

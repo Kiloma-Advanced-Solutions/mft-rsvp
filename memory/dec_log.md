@@ -4511,10 +4511,10 @@ after S3.
 | M16-D8 | `local` allowed under a production build by changing only `readAuthSettings()`; `personas` stays development-only. **Supersedes the part of M15-D5** that confined `local` to `next dev` | Approved, **implemented (S3)** |
 | M16-D9 | Every other guard unchanged: `personasEnabled()` and its callers, iis without fallback, both tripwires, sign-in, cookie, proxy, base-path and env-layout guards, seed/reset refusals, the `auth.mode` warning. No new flag, script or required launch argument | Approved, **implemented (S3)** |
 | M16-D10 | The owner explicitly accepts the residual network exposure of `local` under `next start` (it binds 0.0.0.0; the Authorization and Host tripwires do not limit the interface). `npm start -- -H 127.0.0.1` is recommended, not required; no binding enforcement. Organizational QA and Production stay on `iis`. The owner re-confirmed the acceptance on 2026-12-13 when approving S3 | Approved, **implemented (S3)** |
-| M16-D11 | Replace `app/favicon.ico` in place (16/32/48); no `icon.*` files and no proxy-matcher change; keep the approved SVG master in the repository | Approved, not implemented (PR 2) |
-| M16-D12 | The new email logo uses the existing PNG `data:` URI mechanism in the `logoSrc` slot, with `width`/`height` attributes. The owner confirmed `tohenWhite` displays in emails received in the organization; the new logo is still verified visually after implementation | Approved, not implemented (PR 2) |
-| M16-D13 | Sidebar: reuse `tohenWhiteLogo`, at the bottom of the desktop rail, hidden when the rail becomes the mobile top bar, ratio and layout conventions kept | Approved, not implemented (PR 2) |
-| M16-D14 | The fallback-link label becomes exactly "אם הכפתור אינו עובד, ניתן להעתיק את הקישור הבא ולהדביק אותו בדפדפן." (period, not colon), HTML label only | Approved, not implemented (PR 2) |
+| M16-D11 | Replace `app/favicon.ico` in place (16/32/48); no `icon.*` files and no proxy-matcher change; keep the approved SVG master in the repository | Approved; sizes extended to 16/32/48/256 by M16-D19; **implemented (PR2-S1, 2026-12-14, uncommitted)** |
+| M16-D12 | The new email logo uses the existing PNG `data:` URI mechanism in the `logoSrc` slot, with `width`/`height` attributes. The owner confirmed `tohenWhite` displays in emails received in the organization; the new logo is still verified visually after implementation | Approved; **implemented (PR2-S2, 2026-12-14, uncommitted)**; the owner's visual check of the email is pending |
+| M16-D13 | Sidebar: reuse `tohenWhiteLogo`, at the bottom of the desktop rail, hidden when the rail becomes the mobile top bar, ratio and layout conventions kept | Approved; **implemented and visually approved (PR2-S3, 2026-12-14)** |
+| M16-D14 | The fallback-link label becomes exactly "אם הכפתור אינו עובד, ניתן להעתיק את הקישור הבא ולהדביק אותו בדפדפן." (period, not colon), HTML label only | Approved; **implemented (PR2-S2, 2026-12-14, uncommitted)** |
 | M16-D15 | **Sender authorization and recipient eligibility are separate questions.** Who may send is `canManageEvent()` and sharing availability, unchanged. A recipient is eligible when `isAddressable()` and `canViewEvent()` say so, and nothing else: being the sender, their role, and whether they create, co-host or manage the event refuse nothing. On an invite-only event someone who sees it by managing it (organizer, co-host, admin) needs no invitation; anyone else still must be invited. No creator-only exception (the first proposal, `event.organizerId === viewer.id`, was withdrawn). Supersedes the "yourself" part of M13-D11 | Approved, **implemented (S2)** |
 | M16-D16 | **A missing or malformed address refuses the send, not the search.** `canOfferShare` no longer asks `hasEmail`, so such a person is found and picked; `shareEvent` refuses them with 409 `invalid_recipient_email` and the Hebrew sentence "לאדם הזה אין כתובת מייל תקינה במערכת, ולכן אי אפשר לשלוח אליו את המייל.", after visibility and before the URL, the render and the transport. The transport's own plausibility check stays. The override (S1) applies only after this check, so it never stands in for a missing address | Approved, **implemented (S2)** |
 | M16-D17 | **Found in S3 verification, documented, no code change:** browsers keep cookies per host, not per port, and `cookies().get()` returns the last of two same-named cookies, so a root-path `eb_session` from any `localhost` dev server shadows a local production build's `/MFT_Events` cookie on `localhost` (sign-in loops to `session_not_stored`). Pre-existing, made common by S3. Changing the cookie's name or how it is read would change session-cookie behaviour, which the owner asked to keep, so the docs say to open a local production build at `127.0.0.1` | **Approved by the owner 2026-12-13**, with the instruction not to change the session-cookie architecture for it; documented (S3) |
@@ -4748,3 +4748,502 @@ No defect was found and no code changed. Cleaned up: the servers, the mock,
 the captured bodies, the temporary `.env.production` and launch entry.
 Side effects: audit rows on DEV from these requests only. The owner may
 switch the firewall's block-all setting back.
+
+## 2026-12-14 — M16 PR 2: branding decisions, and PR2-S1 (logo and favicon)
+
+PR 1 merged into `yardenah/events-board` as `1864825` (PR #61, 2026-12-13).
+PR 2 was planned from that commit in a read-only session. The owner approved
+the plan and the decisions below on 2026-12-13 and 2026-12-14, and chose the
+logo over several rounds of concepts.
+
+**Slice identifiers.** M16's two PRs each number their slices from 1, so
+from now on a slice is written with its PR: **PR1-S1–S3** (override,
+recipient eligibility, local production build) and **PR2-S1–S3** (logo and
+favicon, email branding, sidebar logo). Every "S1", "S2" or "S3" in the
+2026-12-13 entry above means a PR 1 slice. That entry is left unchanged.
+
+| Id | Decision | State |
+|---|---|---|
+| M16-D18 | **The application logo is the borderless "V1".** It shows a three-quarter view of a standing event board (purple stand, blue cover, white page, coral-to-orange header with two rings, four agenda rows, a raised check) on a rounded-square pastel tile. It contains no text. It was traced from an owner-supplied generated reference, with the reference's celebration elements removed. The owner rejected three earlier rounds of concepts, a Glass restyle and a dark variant. The final step removed only the tile's thin white rim: rendered at 1024 px, no pixel more than 26 px in from the tile's edge differs between the two versions. | Approved 2026-12-14; **implemented (PR2-S1)** |
+| M16-D19 | **One shared master at `docs/brand/events-board-logo.svg`**, self-contained (no external image, font or link). Every raster comes from it. The favicon carries **16, 32, 48 and 256 px**, all the same design. There is **no separate dark-mode logo and no simplified small-size logo**. The 128, 512 and 1024 px exports are not committed, and no generation script is committed: `docs/brand/README.md` records how to make them. | Approved; **implemented (PR2-S1)** |
+| M16-D20 | **Email logo (PR2-S2).** The new logo becomes BaseEmail's default `logoSrc`. A caller may still pass another logo explicitly. It is a PNG `data:` URI made with `scripts/base64convertor.mts` from a 48×48 PNG and shown at 24×24 with `width` and `height`. That size is provisional, and the owner approves the final one after seeing an email preview. The Variant C layout stays as it is. Before the change, every other BaseEmail consumer is checked so the default does not alter it unintentionally. The fallback wording is M16-D14. | Approved; **implemented (PR2-S2)**; size finalized at 32×32 by M16-D24 |
+| M16-D21 | **Sidebar logo (PR2-S3).** `tohenWhite` is reused from its existing `data:` URI module; the owner accepts about 9 KB of extra HTML per page. It sits at the bottom of the desktop rail, and navigation and user controls keep priority. Its dimensions live in `AppShell.module.css`, not in a global token, with the intrinsic aspect ratio kept. Any new responsive rule is proposed before it is added. Elaborates M16-D13. | Approved; **implemented and visually approved (PR2-S3, 2026-12-14)**; the size of the extra HTML is corrected in the PR 2 review below |
+| M16-D22 | The PR is titled "feat: M16 application and email branding", never "PR 2". | Approved |
+| M16-D23 | **Final refinement of M16-D18: the board is 25% larger within the tile.** The owner checked the first favicon in their own Chrome and found the board too small next to other sites' icons. Inspection showed two causes. The board covered about 63% of the tile (about 10×10 px of a 16 px icon), and the pale tile is barely visible against a white tab. Variants at +15% and +25% were compared, and the owner chose +25%. The change is one wrapping transform, `translate(512.5 512.5) scale(1.25) translate(-512.5 -512.5)`, around the unchanged board group, so the whole composition grows about the tile's centre (layers, rings, check, markers and floor shadow). The tile, gradient, colours and every other element are unchanged. Result: the board is about 79% × 80% of the tile; the smallest gap to the tile's outline is 5.4% (the soft floor shadow); nothing is clipped; at 16 px the board is about 12×13 px and at 32 px 26×26. The tile's paleness is not changed: that would be a colour change, which was not asked for. | Approved 2026-12-14; **implemented (PR2-S1)** — supersedes the first, unscaled master |
+| M16-D24 | **The email's application logo is shown at 32×32, from a 64×64 PNG.** The owner compared complete renders of the real email at 24, 28 and 32 px, identical apart from the logo, and chose 32. The implementer had recommended 28. At 32 the board's details read clearly beside the 17 px header label, while the 70 px header (set by the 52×46 organization logo) keeps its height. The image stays at twice the display size for high-density screens. Supersedes M16-D20's provisional 24×24 and its 48×48 image. | Approved by the owner 2026-12-14; **implemented (PR2-S2)** |
+| M16-D25 | **The application logo in `BaseEmail` is decorative: `alt=""`.** The visible header label beside it, "לוח האירועים", already names the application, so the logo adds no information. Its alt text, "לוגו המערכת", was clipped by the 32 px cell when images were blocked (Chrome showed only "לוגו"). This applies to any image passed as `logoSrc` too, since the slot always sits beside the same label, and `BaseEmail`'s prop documentation says so. `EMAIL_LABELS.appLogoAlt` was removed as unused, and so was the alt-text styling of `headerSubtitleLogo`. The organization's logo keeps its alt text and styling. **Trade-off:** what a client shows for an empty alt with images blocked varies. Chrome draws an empty 32×32 frame, and Outlook may show a placeholder box. This removes the clipped, redundant text without promising the same result in every client. | Approved by the owner 2026-12-14; **implemented (PR2-S2)** |
+| M16-D26 | **The sidebar logo has meaningful alt text: "לוגו הארגון"** (`APP_LABELS.organizationLogoAlt`). Unlike the email's application logo (M16-D25), nothing visible beside it names the organization. The text is the email's, kept as a separate key because the application and the email keep their labels apart. The logo is not a link and has no interaction. | Owner's instruction for PR2-S3, 2026-12-14; **implemented** |
+| M16-D27 | **DEV verification policy.** Controlled testing on the shared DEV database may, without asking: sign in as existing personas, open, refresh and navigate authenticated pages, and produce the normal audit rows that follow, including those from Fast Refresh reloads and dev-server restarts. Still needs approval: changing business data (events, registrations, users, permissions), schema changes or migrations, touching audit rows by hand, real email, and any QA or production database. Audit logging is never disabled or bypassed. Before signed-in testing, check that the environment is DEV. The earlier side-effect records above stay as written. Operating rule: [u_environment.md](u_environment.md) "Verifying against DEV". | Owner's decision, 2026-12-14; applies to all later verification |
+| M16-D28 | **On an exceptionally short desktop window the sidebar logo is hidden**, with `@media (max-height: 404px)` in `AppShell.module.css`: the navigation and user controls come before the branding, and the logo neither shrinks nor causes scrolling. 404 px is measured in the running application with the real fonts. An organizer's rail, with "new event" and a one-line name (every DEV persona), needs 404.4 px with the logo, padding included, and 336.4 px without it. The earlier 418 px estimate came from an isolated render with a fallback font and is superseded. | Owner approved hiding, 2026-12-14; threshold measured and **implemented** |
+
+**PR2-S1 implemented (2026-12-14, uncommitted)** on
+`yardenah/application-email-branding`, created from `1864825`:
+
+- `docs/brand/events-board-logo.svg` (new): the master, with the +25%
+  board scale (M16-D23).
+- `docs/brand/README.md` (new): its provenance, and how the favicon was
+  derived.
+- `app/favicon.ico` (replaced, 94,782 bytes; the first, unscaled version
+  was 81,188): the 16, 32 and 48 px images
+  are 32-bit BGRA bitmaps with AND masks, and 256 px is stored as PNG. This
+  is the layout of the Create Next App icon it replaced.
+
+No application code, metadata, proxy matcher or authentication changed.
+Next's file convention already emits `<link rel="icon">` with the base
+path, and the proxy matcher already excludes `favicon.ico`.
+
+**How it was made.** Throwaway scratchpad scripts used the `sharp` that Next
+already installs.
+
+1. Each size was rendered from the SVG at no less than twice its size (at
+   least 1024 px), then downscaled once with Lanczos.
+2. The ICO was packed from those PNGs.
+3. A separate decoder re-read the ICO and checked it: four entries and no
+   others; the right sizes; alpha kept (transparent corners); each bitmap
+   identical to its PNG pixel for pixel; and the 256 px entry byte-identical
+   to its PNG.
+
+**Verified (2026-12-14), on production builds** in `iis` mode, with a
+temporary worktree-only `.env.production` that was removed afterwards and a
+server on `127.0.0.1:3011`:
+
+- **Root path.**
+  - `<link rel="icon" href="/favicon.ico?favicon.…ico" sizes="256x256">` on
+    the open pages.
+  - `/favicon.ico` returns 200 `image/x-icon` without a cookie, and its
+    bytes are identical to `app/favicon.ico`.
+  - `/`, `/events` and `/events/new` still return 307 to sign-in.
+- **`/MFT_Events`.**
+  - The link carries the prefix exactly once.
+  - `/MFT_Events/favicon.ico` returns 200 without a cookie, with identical
+    bytes.
+  - The unprefixed `/favicon.ico` returns 404.
+  - The protected pages still return 307 to the prefixed sign-in.
+- **In the browser pane** (Chromium), in both builds and both colour
+  schemes:
+  - The page's own favicon URL was fetched without the cache and decoded as
+    a 256×256 image.
+  - It was displayed at 16, 32 and 48 px on light and dark chrome colours.
+  - Every request went to the local server only.
+
+**Not verified:** the favicon in a real browser's tab strip. The pane does
+not show one, so a stale-cache check through a fresh profile there was not
+possible either. The hashed `?favicon.…` URL Next adds changes with the
+file, which is what defeats a cached icon. The organization's IIS and
+browsers were also not checked.
+
+**Refinement integrated and re-verified (2026-12-14, M16-D23).** The +25%
+SVG replaced the first master and the favicon was regenerated the same way,
+with these results:
+
+- Every export is byte-identical to the approved variant.
+- The ICO again has exactly four entries, each identical pixel for pixel to
+  its PNG.
+- Next's favicon URL hash changed from `10b1c7lk6fmsx` to `1h-qdohn9xl_3`,
+  so browsers do not reuse the old cached icon.
+
+The root-path and `/MFT_Events` production builds were checked again, as
+above, with the same results: the new bytes served without a cookie, the
+prefix exactly once, the protected pages redirecting to sign-in, and only
+local requests. The owner's own Chrome check of the refined icon is
+pending.
+
+**PR2-S1 approved (2026-12-14).** The owner checked the +25% favicon in
+their own Chrome and approved the logo and PR2-S1, with no further design
+changes. The development server's port briefly moved to 3010 through
+`.claude/launch.json` and was then restored, at the owner's choice: the file
+is unchanged from `1864825`, no Git index flag is set on it, and the
+worktree's `.env.development` names `http://localhost:3000`.
+
+**PR2-S2 implemented (2026-12-14, uncommitted; awaiting the owner's visual
+approval).**
+
+- **The logo image.** `emails/images/eventsBoardLogo.ts` is new, exporting
+  `eventsBoardLogo`.
+  - It was written by `scripts/base64convertor.mts` from a 48×48 RGBA PNG
+    (6,036 bytes, 8,070 characters as a `data:` URI).
+  - That PNG was rendered from `docs/brand/events-board-logo.svg` by the
+    same pipeline as the favicon, and is identical pixel for pixel to the
+    favicon's 48 px image.
+- **`BaseEmail`.**
+  - `logoSrc` defaults to `eventsBoardLogo`. An explicitly passed image is
+    still used, in the same slot.
+  - The logo cell is always rendered, sized by `APP_LOGO_SIZE`, a new
+    constant in `BaseEmailStyles.ts` that is provisionally 24.
+  - The `<img>` gains `width` and `height` attributes and an inline style,
+    `headerSubtitleLogo`, that styles its alt text for the navy header the
+    way `headerLogo` does for the organization's logo.
+  - Nothing else in the header, card or footer changed. `tohenWhite`, its
+    52×46 size and its position are as before.
+- **The label.** `EVENT_SHARE_EMAIL_LABELS.linkFallback` is M16-D14's
+  sentence. The plain-text `linkLine` is unchanged.
+- **Consumers.** The only template using `BaseEmail` is
+  `emails/eventShareEmail.tsx`, which passes no `logoSrc` and so gets the
+  default.
+
+**Verified, by level:**
+
+- **Template level.** A scratch harness, not committed, ran the real code:
+  `EventShareEmail` and `BaseEmail` rendered with `@react-email/render`,
+  `buildEventShareEmailText`, `buildEventShareUrl`, bundled with the
+  repository's esbuild, against synthetic data. Compared with a baseline
+  rendered from `1864825`:
+  - The HTML differs only in the new logo cell and the fallback sentence.
+  - The plain text is byte-identical.
+  - The embedded PNG is the approved 48 px image.
+  - `tohenWhite`'s `<img>` is unchanged.
+  - The document is still `<html dir="rtl" lang="he">`.
+  - There is no `http(s)` image source; the only URL is the event link,
+    `http://localhost:3000/events/<id>`.
+  - An explicit `logoSrc` is honoured.
+- **Mock transport.**
+  - **Setup:** `sendEventShareEmail()` and `sendMail()`, with only the
+    synthetic `.env.development` loaded (mail service
+    `http://127.0.0.1:3999`, sender `events-board@example.test`, override
+    `override@example.test`), against an in-process loopback mock.
+  - **Result:** one request, `{ok: true, redirected: true}`, to the override
+    only, with `cc` and `bcc` empty. Every field of the request except
+    `html` is identical to the baseline's, and `html` equals the direct
+    render.
+- **Not run.**
+  - **End to end through the application's share route:** it would have
+    written audit rows to the shared DEV database, which this slice
+    excludes.
+  - **The organization's Outlook:** remains pending.
+
+**Previews.** The real rendered HTML was shown in headless Chrome, with a
+throwaway profile, at 24×24, and at 28×28 and 32×32 by changing only the
+logo's size and image (56 and 64 px PNGs from the master) in that same
+output. All three fit the existing 70 px header without changing its height.
+
+With images blocked, the 24 px cell clips the alt text "לוגו המערכת".
+`tohenWhite`'s alt text fits its 52 px cell.
+
+**PR2-S2 email logo finalized at 32×32 (2026-12-14, M16-D24; uncommitted).**
+
+- **The image.** `emails/images/eventsBoardLogo.ts` was regenerated through
+  the converter's documented delete-then-convert route: the converter
+  refuses to overwrite, and the module was this slice's own uncommitted
+  file.
+  - Its source is a 64×64 RGBA PNG (9,306 bytes, 12,465 bytes as a module)
+    rendered from the SVG master, with transparent corners.
+  - It is identical to the asset of the approved 32 px preview.
+- **The size.** `APP_LOGO_SIZE` is 32, which sets the `<img>` attributes,
+  its inline style and the cell's width. The 48×48 and 56×56 images are not
+  kept in the repository.
+
+**Verified (2026-12-14):**
+
+- **Same harness and baseline.** The final HTML is byte-identical to the
+  approved 32×32 preview. Chrome's screenshot of it (1400×1526 at 2×) has
+  no differing pixel from the approved one, and the navy header is still
+  70 px tall.
+  - The embedded logo is a 64×64 RGBA PNG with `width` and `height` 32,
+    identical to the master's export.
+  - The `tohenWhite` tag is unchanged, the fallback sentence is exact and
+    the plain text is byte-identical to `1864825`'s.
+  - The event link is `http://localhost:3000/events/<id>`, the document is
+    `rtl`/`he`, and no image is loaded over `http(s)`.
+  - An explicit `logoSrc` is honoured.
+  - The mock transport received one request, to the override only, with
+    `cc` and `bcc` empty and every field except `html` identical to the
+    baseline's.
+- **The check chain** in [CLAUDE.md](../CLAUDE.md) passed.
+- **Not verified:** the share route end to end (audit writes), and the
+  organization's Outlook.
+
+**Open, not decided: the alt text with images blocked.** At 32 px Chrome
+shows only "לוגו" of "לוגו המערכת", so the text is still clipped. The
+visible header label already names the application, so the logo could be
+treated as decorative with `alt=""`. That would also apply to an explicit
+`logoSrc`, which always sits beside the same label. It was proposed to the
+owner and not implemented; what an email client shows for an empty alt
+with images blocked varies.
+
+**Side effect.** While the development server restarted, the browser pane
+reloaded `/events` with a persona session (Sara Klein) that was already in
+it. The board page is audited, so that probably wrote one page-view audit
+row to the configured database. No other request was made.
+
+**PR2-S2 complete (2026-12-14, uncommitted).** The owner approved the final
+32×32 appearance (M16-D24) and the decorative `alt=""` (M16-D25). The open
+alt-text question recorded above is resolved by M16-D25. Changes:
+
+- `alt=""` on the application logo;
+- `EMAIL_LABELS.appLogoAlt` removed, with no remaining reference in code;
+- the alt-text styling removed from `headerSubtitleLogo`;
+- the comments in `BaseEmail.tsx`, `BaseEmailStyles.ts` and `lib/labels.ts`
+  updated.
+
+**Verified (2026-12-14), template level** (the same harness and baseline):
+
+- The logo's `<img>` has an explicit `alt=""`, is the final 64×64 PNG and
+  is shown at 32×32. Its tag is the only HTML difference from the approved
+  32×32 render.
+- The header label is present.
+- An explicit `logoSrc` fills the slot.
+- The organization's logo tag and alt text are identical to `1864825`'s.
+- "לוגו המערכת" no longer appears anywhere.
+- The fallback sentence is exact, and the plain text is byte-identical to
+  the baseline's.
+- No image is loaded over `http(s)`, and the document is `rtl`/`he`.
+
+**Verified, Chrome screenshots** (1400×1526 at 2×):
+
+- With images on, no pixel differs from the approved 32×32 preview.
+- With images blocked, the clipped text is gone. Chrome draws an empty
+  frame instead, the header is still 70 px tall, and nothing below it
+  changed.
+
+**Verified, mock transport.** One request, to the override only, with `cc`
+and `bcc` empty and every field except `html` identical to the baseline's.
+
+The check chain in [CLAUDE.md](../CLAUDE.md) passed.
+
+**Not verified:** sending through the application's share route end to end
+(it writes audit rows), and rendering in the organization's Outlook,
+including with images blocked. Both remain open for the final PR 2
+verification.
+
+The possible page-view audit row noted above was left as it is, as the
+owner instructed. During this close-out no application page was requested
+with a session, and no browser-pane tab was open while the server started.
+
+**PR2-S3 implemented (2026-12-14, uncommitted), awaiting the owner's visual
+approval.** The owner approved PR2-S2 and asked for PR2-S3 under M16-D13,
+D21 and D26.
+
+**Implementation:**
+
+- `AppShell.tsx` renders a plain `<img>` as the last child of the rail. It
+  uses the existing `tohenWhiteLogo` `data:` URI from
+  `emails/images/tohenWhite.ts`, with no second copy and no request.
+  - Its natural size is 104×92. It is shown at `width={52} height={46}`,
+    half the natural size, so the aspect ratio is kept exactly.
+  - It has `alt={APP_LABELS.organizationLogoAlt}`.
+  - One `eslint-disable-next-line @next/next/no-img-element` comment, with
+    the reason in the component's doc comment: `next/image` would add
+    client code and has nothing to optimise in a fixed inline image.
+- In `AppShell.module.css`, `.railLogo` sets `flex: none`, `display: block`,
+  52×46 px and `margin-block-start: auto`.
+  - The auto margin takes the rail column's free space, so the logo sits at
+    the bottom.
+  - The rail's existing `align-items: center` centres it, and its existing
+    block padding (`--space-card-gap`, 22 px) keeps it off the bottom edge.
+  - The size stays local to the module (M16-D21); no token was added.
+- The existing 760 px breakpoint hides it with the divider and the
+  navigation. The breakpoint itself is unchanged.
+- AppShell is still a Server Component, and no `"use client"` was added.
+  - The image appears in no client bundle under `.next/static`. It is
+    rendered into the server HTML only, about 9 KB per page, as M16-D21
+    accepted.
+
+**Verified (2026-12-14).** These are isolated renders, not the running
+application:
+
+- **Method.** The real `AppShell` and its real CSS Modules, together with
+  `app/globals.css` and the tokens, were bundled with the repository's
+  esbuild. Session, persona mode and the router were stubbed with two
+  synthetic people, so no database and no cookie were involved. The result
+  was rendered with React's server renderer inside the root layout's
+  `ToastProvider` and measured in headless Chrome.
+- **Placement** at 1440×900, both themes: the logo is 52×46, and its
+  natural size is 104×92. It is centred, 14 px from each side of the 80 px
+  rail, and its bottom is 22 px above the viewport's bottom.
+- **Layout unchanged:**
+  - Rail width 80, navigation at the same position.
+  - The main column is unchanged (x 0–1360).
+  - No horizontal overflow at any width tested.
+- **Themes:** the logo is visible on both rail colours (#0d163a light,
+  #060a1c dark).
+- **Short viewports:**
+  - At 600 and 400 px, the logo stays inside the viewport. At 400 px it is
+    22 px below the last navigation item.
+  - **Below about 419 px viewport height, on a page shorter than the
+    viewport, it adds vertical scrolling of up to 47 px, with the logo
+    partly below the fold.** Without the logo, the rail needs about 351 px
+    before it overflows.
+  - It never overlaps or pushes the navigation or the user controls.
+  - The persona menu (z-index 30, opening beside the rail) draws over it.
+  - **Unresolved; the owner decides.** M16-D21 asks for any new responsive
+    rule to be proposed first.
+- **Mobile:**
+  - At 760 px the logo is `display: none` and the 56 px top bar is
+    unchanged.
+  - At 761 px it is shown.
+  - At 500 px, in both themes, it is hidden.
+
+**Not verified:** the logged-in application in a browser. Signing in as a
+persona and opening a board page writes audit rows to the shared database,
+so it waits for the owner's approval.
+
+**Regression:**
+
+- The check chain in [CLAUDE.md](../CLAUDE.md) passed.
+- `next build` ran beside the running dev server, which Next 16 supports.
+- `tohenWhite.ts`, `package.json`, the lockfile and `launch.json` are
+  unchanged.
+- The S1 master and favicon, and the S2 email logo, have their approved
+  checksums.
+- The S2 email files were not touched.
+
+**Side effect.** The owner's own browser had a persona session open on
+`localhost:3000`. When `lib/labels.ts` changed, Fast Refresh fully reloaded
+that tab, and the dev log shows two `GET /events` with that session. Each
+probably wrote one page-view audit row. Nothing was cleaned up.
+
+**PR2-S3 complete (2026-12-14).** The owner checked the sidebar in the
+running application and approved its appearance, size and placement. They
+approved hiding the logo on exceptionally short windows (M16-D28) and set
+the DEV verification policy (M16-D27). The open short-window item recorded
+above is resolved by M16-D28.
+
+**Threshold measured in the running application** (Chrome in the browser
+pane, signed in as the organizer Maya Cohen, with the real fonts):
+
+- The navigation ends 314.4 px below the rail's top. Adding the 22 px gap,
+  the 46 px logo and 22 px of padding, the rail needs 404.4 px. Without the
+  logo it needs 336.4 px, so any overflow below that is not S3's.
+- Every DEV persona's name fits on one line.
+- Chrome leaves the rail's bottom padding out of its scrollable overflow,
+  so in Chrome the logo alone causes scrolling only below about 382 px.
+  Between 383 and 404 px it would instead crowd the padding. Browsers that
+  follow the specification, which counts that padding, would scroll from
+  404 px. Hiding at 404 px and below covers both.
+
+**Verified in the running application** (2026-12-14, signed in as personas,
+under M16-D27):
+
+- **1440×900, light and dark:**
+  - the logo is 52×46 (natural 104×92), 14 px from each side of the 80 px
+    rail and 22 px above its bottom;
+  - the rail is #0d163a in light and #060a1c in dark;
+  - no rail overflow, no horizontal scroll, and the main column is 1360 px
+    wide.
+- **Short windows:**
+  - at 600 and 405 px the logo is shown and the rail fits exactly;
+  - at 404, 400 and 360 px it is hidden, with no rail overflow and the
+    navigation intact.
+- **The 760 px breakpoint:**
+  - at 761 px wide the logo is shown on the rail;
+  - at 760 px the rail is the 56 px top bar and the logo is hidden.
+- **Mobile, 375×812, light and dark:** hidden; the bar is 56 px; no
+  horizontal scroll.
+- **The persona menu** opens beside the rail without overlapping the logo,
+  lists all five personas and closes with Escape.
+- **Switching** to the member Tom Alvarez worked. His rail has one link and
+  the logo is at the bottom.
+- **No requests leave `localhost`,** and the logo makes no request at all.
+
+The only data written: persona sign-ins and page-view audit rows, which
+M16-D27 allows. No business data was changed.
+
+**Residual.** The threshold covers a name that fits on one line. A real
+employee's name that wraps to two lines (in `iis` or `local` mode) adds
+about 15 px. Between 405 and about 419 px that rail would crowd the padding
+or scroll by up to 15 px. Accepted as a limitation and not handled.
+
+**Comprehensive PR 2 review (2026-12-14).** All three slices were reviewed
+together against the code and the assets, not against earlier reports. The
+integration branch `yardenah/events-board` is still at `1864825`, so
+nothing has to be reconciled. Findings, by severity, all low or nit; none
+affects correctness or security.
+
+1. **Low, documentation.** M16-D21 and the S3 entry above put the extra
+   HTML at about 9 KB per page. Measured on `/events`, the `data:` URI
+   appears twice in a full document load: in the `<img>` and in the server
+   component payload carried in the HTML. That is about 17.6 KB
+   uncompressed. A separate RSC request carries it once, about 8.8 KB.
+   Client-side navigation inside the board keeps its layout, so it is not
+   sent again. **Corrected here; the implementation is unchanged.** Serving
+   it as a static file instead would be a new decision, and it was not
+   taken.
+2. **Low, documentation.** The table of derived files in
+   `docs/brand/README.md` did not list `emails/images/eventsBoardLogo.ts`.
+   **Added.**
+3. **Low, documentation.** `s_status.md` still listed "the new favicon in a
+   real browser's tab strip" as unverified. The owner checked it in their
+   own Chrome before approving S1. **Corrected**; the organization's
+   browsers remain unverified.
+4. **Nit.** One paragraph of `AppShell`'s doc comment was unevenly wrapped.
+   **Reflowed.**
+
+Reviewed with no finding:
+
+- **S1:**
+  - the SVG master is self-contained;
+  - the ICO has 4 entries, 16/32/48 as 32-bit bitmaps and 256 as PNG;
+  - the favicon has no duplicate, no `icon.*` file and no change to the
+    proxy matcher;
+  - root and `/MFT_Events` serving were verified in S1, and the file and
+    the matcher are unchanged since.
+- **S2:**
+  - the logo is the 64×64 RGBA PNG at 32×32, with `alt=""`;
+  - the `logoSrc` override still works;
+  - the Tohen tag is unchanged and the fallback wording is exact;
+  - the plain text is unchanged, and RTL is unchanged;
+  - the Outlook measures are kept: inline styles, tables, `data:` images,
+    and `width`/`height` attributes as well as styles.
+- **S3:**
+  - one shared asset;
+  - a Server Component with no new client code;
+  - the meaningful alt text from `APP_LABELS`;
+  - styles local to the module;
+  - the existing 760 px breakpoint reused.
+- **Cross-cutting:**
+  - no references to the removed `appLogoAlt` remain, and nothing is left
+    unused;
+  - no change to authentication, permissions, data, transport, recipient
+    eligibility, configuration or dependencies;
+  - nothing outside the approved scope and its documentation.
+- **Duplicate alt text.** `APP_LABELS.organizationLogoAlt` repeats
+  `EMAIL_LABELS.organizationLogoAlt`'s text, as M16-D26 intends: the
+  application and the email keep their labels apart.
+
+**Final verification (2026-12-14):**
+
+- **Automated:** the check chain in [CLAUDE.md](../CLAUDE.md) passed (exit
+  0). Neither image is in a client bundle under `.next/static`.
+  `package.json`, the lockfile, `launch.json`, `.gitignore`,
+  `next.config.ts` and `proxy.ts` are unchanged from `1864825`. All four
+  asset checksums match their approved values.
+- **Isolated template:**
+  - the share email's HTML is byte-identical to the S2 close-out render,
+    and the override render is identical as well;
+  - its plain text is identical to `1864825`'s;
+  - no image is loaded over `http(s)`;
+  - the alt values are "" and "לוגו הארגון".
+- **Mock transport:** one request, to the override only, with `cc` and
+  `bcc` empty and every field except `html` identical to `1864825`'s. The
+  mock is stopped.
+- **Running application:** S3 as above. The favicon is served without a
+  cookie, with its approved checksum.
+
+**Not verified:** the organization's Outlook (with images on and blocked),
+real delivery through the organization's mail service, the real IIS, and
+the organization's browsers.
+
+**PR 2 status:** reviewed and verified. It **awaits the owner's approval to
+commit**. Nothing is committed, pushed or opened.
+
+**PR 2 approved for commit (2026-12-14).** The owner approved:
+
+- all three PR 2 slices;
+- the comprehensive review, its fixes, and the final verification.
+
+They explicitly accepted:
+
+- the 404 px height threshold for the sidebar logo (M16-D28), the same for
+  every role, though a member's shorter rail could show the logo lower;
+- the residual short-window behaviour for names that wrap to two lines
+  (about 405–419 px);
+- about 17.6 KB of uncompressed overhead per full page load from the
+  embedded Tohen image;
+- the remaining organizational limitations: the organization's Outlook,
+  real mail delivery, the real IIS and the organization's browsers.
+
+No further implementation changes. The owner authorized one commit, "feat:
+M16 application and email branding", a push of
+`yardenah/application-email-branding` and a pull request into
+`yardenah/events-board`. PR 2's review and merge are still pending, and
+M16 is not closed.

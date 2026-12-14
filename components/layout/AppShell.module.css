@@ -43,6 +43,37 @@
   gap: var(--space-4);
 }
 
+/*
+  The organization's logo, at the bottom of the rail: `margin-block-start: auto`
+  takes the column's free space, so it sits under everything else and never
+  pushes it. Half the 104x92 image, kept sharp on high-density screens, as the
+  emails show it; the rail's own padding keeps it off the bottom edge, and its
+  centring keeps it off the sides. The size is this logo's alone, so it stays
+  here rather than becoming a token (M16-D21).
+*/
+.railLogo {
+  flex: none;
+  display: block;
+  width: 52px;
+  height: 46px;
+  margin-block-start: auto;
+}
+
+/*
+  On an exceptionally short window the logo gives way (M16-D28): the
+  navigation and the person's controls come first. 404px is measured, not
+  chosen. An organizer's rail, with "new event" and a one-line name, needs
+  404.4px with the logo, padding included, and 336.4px without it. Any
+  shorter and the logo would crowd the rail's bottom padding (Chrome) or make
+  the page scroll (browsers that count that padding as overflow, as the
+  specification does).
+*/
+@media (max-height: 404px) {
+  .railLogo {
+    display: none;
+  }
+}
+
 /* ---- main --------------------------------------------------------------- */
 
 /*
@@ -91,7 +122,8 @@
   }
 
   .railDivider,
-  .railNav {
+  .railNav,
+  .railLogo {
     display: none;
   }
 

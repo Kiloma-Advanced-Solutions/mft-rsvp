@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { Icon } from "@/components/ui";
+import { tohenWhiteLogo } from "@/emails/images/tohenWhite";
 import { personasEnabled } from "@/lib/auth/mode";
 import { APP_LABELS, MANAGE_LABELS } from "@/lib/labels";
 import { canCreateEvent } from "@/lib/permissions";
@@ -29,6 +30,15 @@ import styles from "./AppShell.module.css";
  * anywhere else the same place shows who is signed in, with nothing to
  * switch. It is rendered by `app/(board)/layout.tsx`, so the pages that need
  * no session never pass through it.
+ *
+ * The organization's logo closes the rail on wide screens (M16-D13, D21),
+ * pushed to the bottom by the column's free space; on a narrow screen it is
+ * hidden with the destinations, and on a very short one it gives way to them
+ * (M16-D28). It is the same `data:` URI the emails use, so it costs no
+ * request and no second copy of the image. It is a plain `<img>` rather than
+ * `next/image`, which would bring client code and has nothing to optimise in
+ * a fixed-size inline image. It comes last in the rail so the navigation and
+ * the person's controls always come first.
  */
 export async function AppShell({ children }: { children: ReactNode }) {
   const [currentUser, users] = await Promise.all([
@@ -63,6 +73,15 @@ export async function AppShell({ children }: { children: ReactNode }) {
             />
           )}
         </nav>
+
+        {/* eslint-disable-next-line @next/next/no-img-element -- see the note above */}
+        <img
+          src={tohenWhiteLogo}
+          alt={APP_LABELS.organizationLogoAlt}
+          width={52}
+          height={46}
+          className={styles.railLogo}
+        />
       </header>
 
       <main className={styles.main}>
