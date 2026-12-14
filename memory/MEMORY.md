@@ -99,6 +99,7 @@ are the truth.
 | Question | Where |
 | --- | --- |
 | How do I run the dev server, reset data, or switch persona? | [u_environment.md](u_environment.md) |
+| Which DEV audit rows may verification create without asking? | [u_environment.md](u_environment.md) "Verifying against DEV" |
 | Database setup, migrate, seed or reset? | [u_environment.md](u_environment.md) → [README.md](../README.md) "The database" — **authoritative** for the workflow · variables in [.env.example](../.env.example) |
 | Which variables do sharing and email need? | [u_environment.md](u_environment.md) "Sharing and email" → [.env.example](../.env.example) — **authoritative** |
 | Which commands verify my work? | the scripts in [package.json](../package.json), run in the order [CLAUDE.md](../CLAUDE.md) requires |

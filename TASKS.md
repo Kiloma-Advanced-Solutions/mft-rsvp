@@ -653,14 +653,76 @@ build; the app and every database script refuse a wrong env-file layout
 before connecting; and the runbook, README, templates and Memory Bank
 describe the three files and the modes.
 
-**Status: implemented and approved (2026-12-10); in a PR into the
-integration branch, not merged.** Verified locally and against the shared
+**Status: merged** into the integration branch (PR #60, `e5fc182`);
+implemented and approved on 2026-12-10. Verified locally and against the shared
 DEV database, including a real employee's `local`-mode sign-in; nothing in
 the organization's IIS, PM2 or Windows environment. After the merge every
 existing checkout moves from `.env.local` as [README.md](README.md)
 describes. Decisions:
 [memory/dec_log.md](memory/dec_log.md), 2026-12-09; verification (V34–V36):
 [memory/s_status.md](memory/s_status.md).
+
+#### M16 — Local testing, email configuration and branding
+
+**Goal.** Email can be tested safely outside the organization, and the board
+looks like itself in the browser tab, the emails it sends and its sidebar.
+
+Two PRs, each with its own slices. The slice numbers restart in each PR, so
+they are always written with their PR: **PR1-S1** to **PR1-S3** and
+**PR2-S1** to **PR2-S3**. Older text that says "M16 S1" means PR1-S1.
+
+- **PR 1, "Local Testing & Email Configuration":**
+  - **PR1-S1:** the email recipient override (`EVENTS_MAIL_RECIPIENT_OVERRIDE`).
+  - **PR1-S2:** Email Recipient Eligibility. Anyone who may share may email
+    any addressable person who can see the event.
+  - **PR1-S3:** `local` authentication under a production build.
+- **PR 2, "feat: M16 application and email branding":**
+  - **PR2-S1:** the application logo and favicon. There is one SVG master,
+    [`docs/brand/events-board-logo.svg`](docs/brand/events-board-logo.svg),
+    and `app/favicon.ico` is replaced in place with 16, 32, 48 and 256 px
+    images of the same design.
+  - **PR2-S2:** the logo in BaseEmail's `logoSrc` slot as its default, and
+    the HTML fallback-link wording.
+  - **PR2-S3:** the white Tohen logo at the bottom of the desktop sidebar.
+- **Not in scope:** a separate dark-mode or simplified small-size logo,
+  `icon.*` files, a proxy-matcher change, new dependencies or committed
+  generation scripts.
+
+**Done when** each PR's slices pass the command chain in
+[CLAUDE.md](CLAUDE.md) and their own checks: the favicon under the root path
+and under `/MFT_Events`, the email in a preview, the sidebar in both themes.
+
+**Status:**
+- **PR 1:** merged (PR #61, `1864825`).
+- **PR 2:**
+  - PR2-S1 (with the final +25% logo) is implemented, verified locally and
+    approved by the owner after a check in their own Chrome (2026-12-14).
+  - PR2-S2 is complete. The email logo is 32×32 from a 64×64 PNG and
+    decorative (`alt=""`), and the fallback wording is updated; the owner
+    approved it on 2026-12-14. It was verified at the template and
+    mock-transport levels; the share route end to end and the
+    organization's Outlook are not verified.
+  - PR2-S3 is complete and visually approved by the owner (2026-12-14). The
+    white Tohen logo, reused from `emails/images/tohenWhite.ts`, is at 52×46
+    at the bottom of the desktop rail, with alt "לוגו הארגון". It is hidden
+    at 760 px wide and below, and at 404 px tall and below (M16-D28): the
+    navigation comes first. It was verified in the running application in
+    both themes.
+  - The comprehensive review of PR 2 is done. Its findings were
+    documentation fixes only, and the final verification passed. **The
+    owner approved PR 2 for commit on 2026-12-14**, accepting:
+    - the 404 px threshold for every role;
+    - the residual case of names that wrap to two lines;
+    - about 17.6 KB of initial page overhead;
+    - the organizational limits: the organization's Outlook, mail delivery,
+      IIS and browsers remain unverified.
+
+    It is committed and opened as a pull request into
+    `yardenah/events-board`; its review and merge are pending.
+  - Everything is on `yardenah/application-email-branding` and not committed.
+
+M16 is not complete. Decisions:
+[memory/dec_log.md](memory/dec_log.md), 2026-12-13 and 2026-12-14.
 
 ---
 

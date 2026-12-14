@@ -32,6 +32,15 @@
 
 import type { CSSProperties } from "react";
 
+/**
+ * The application logo's displayed size in the header, in pixels (M16-D20,
+ * M16-D24). Its image is twice this, 64x64, so it stays sharp on
+ * high-density screens. Read by the `<img>` attributes, its inline style and
+ * its cell's width, because Outlook honours one and other clients the other.
+ * The owner chose 32 from full-email previews at 24, 28 and 32.
+ */
+export const APP_LOGO_SIZE = 32;
+
 const colors = {
   /** `--color-navy`: the header. */
   navy: "#0D163A",
@@ -100,10 +109,21 @@ export const styles: StyleMap = {
     borderCollapse: "collapse",
   },
   headerSubtitleLogoCell: {
-    width: "22px",
+    width: `${APP_LOGO_SIZE}px`,
     padding: "0 0 0 8px",
     verticalAlign: "middle",
     textAlign: "right",
+  },
+  /**
+   * The application logo beside the header label. Decorative (`alt=""`), so,
+   * unlike the organization's logo below, it has no alt-text styling.
+   */
+  headerSubtitleLogo: {
+    display: "block",
+    verticalAlign: "middle",
+    border: "0",
+    width: `${APP_LOGO_SIZE}px`,
+    height: `${APP_LOGO_SIZE}px`,
   },
   headerSubtitleTextCell: {
     verticalAlign: "middle",

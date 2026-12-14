@@ -5,29 +5,58 @@ progresses — it is current state, not a changelog.
 
 ## Active milestone
 
-**M16, local testing, email configuration and branding** — planned and
-approved on 2026-12-13 ([dec_log.md](dec_log.md), 2026-12-13, "M16"). **All
-three PR 1 slices are implemented and verified locally on
-`yardenah/local-testing-email-config` (from `e5fc182`), not committed, and
-await the owner's approval to commit:** S1, the email recipient override
-(approved, with D5a); S2, Email Recipient Eligibility (approved: anyone who
-may share may email any addressable person who can see the event,
-themselves and other managers included; a missing or malformed address is
-refused at sending with a clear message); S3, `local` authentication under a
-local production build (M16-D8–D10: `iis` and `local` in every build,
-`personas` only under `next dev`; the owner accepted the residual network
-exposure; loopback binding recommended, not enforced). The cross-mode check
-(personas and local under `next dev`, local under a production build, iis
-simulated under both) passed. **The owner approved S3, D8–D10 and D17
-(2026-12-13)**; the two remaining checks -- the argument-free `npm start`
-and a root-path production build in `local` mode, with sharing, links and
-the override -- passed the same day (dec_log.md, "S3 approved, and the
-verification closed"). PR 1 awaits approval to commit; it is not opened or
-merged; PR 2 (logo,
-favicon, email logo, sidebar logo, email wording) is not started; M16 is not
-complete. Unverified: the real IIS (headers simulated), real delivery
-through the organization's mail service, and whether that service adds
-recipients of its own.
+**M16, local testing, email configuration and branding** — two PRs, with
+slices written PR1-S1–S3 and PR2-S1–S3 ([TASKS.md](../TASKS.md) "M16";
+decisions in [dec_log.md](dec_log.md), 2026-12-13 and 2026-12-14).
+
+- **PR 1 is merged** into `yardenah/events-board` as `1864825` (PR #61,
+  2026-12-13). It covers the recipient override, Email Recipient
+  Eligibility, and `local` under a production build.
+- **PR 2** ("feat: M16 application and email branding") is on
+  `yardenah/application-email-branding`, created from `1864825`.
+  - **PR2-S1** (the logo and favicon) is implemented, verified locally and
+    **approved by the owner** (2026-12-14), after their check of the favicon
+    in their own Chrome. It is not committed. It adds the SVG master
+    `docs/brand/events-board-logo.svg` (the borderless V1, M16-D18, with
+    the board 25% larger, M16-D23) and
+    replaces `app/favicon.ico` with 16, 32, 48 and 256 px images (M16-D19).
+    It was checked on production builds under the root path and
+    `/MFT_Events`.
+  - **PR2-S2** (the email logo as BaseEmail's default, and the fallback
+    wording; M16-D14 and D20) is implemented and verified at the template
+    and mock-transport levels, with the logo at **32×32 from a 64×64 PNG**
+    (M16-D24) and **decorative, `alt=""`** (M16-D25). **The owner approved
+    it on 2026-12-14; the slice is complete.** It is not committed, and it
+    has not been checked end to end in the application or in the
+    organization's Outlook.
+  - **PR2-S3** (the sidebar `tohenWhite`; M16-D13, D21, D26 and D28) is
+    **complete and visually approved by the owner** (2026-12-14). The logo
+    is 52×46 at the bottom of the desktop rail. It is hidden at 760 px wide
+    and below, and at 404 px tall and below. It was verified in the running
+    application.
+  - **The comprehensive review of PR 2 is done** (documentation fixes
+    only), and the final verification passed. **The owner approved PR 2
+    for commit (2026-12-14).** They accepted:
+    - the 404 px threshold for every role;
+    - the residual case of names that wrap to two lines;
+    - about 17.6 KB of initial page overhead;
+    - the organizational limitations.
+
+    It is committed and pushed, with a pull request into
+    `yardenah/events-board`. **Its review and merge are pending.**
+  - DEV verification may sign in as personas and produce the normal audit
+    rows (M16-D27; [u_environment.md](u_environment.md) "Verifying against
+    DEV").
+
+M16 is not complete.
+
+**Unverified:**
+- the real IIS (headers simulated);
+- real delivery through the organization's mail service, and whether that
+  service adds recipients of its own;
+- the new favicon in the organization's browsers (the owner checked it in
+  their own Chrome);
+- the email in the organization's Outlook, with images on and blocked.
 
 **M13, organizational users and sign-in — all eight local slices (S0–S7)
 done, accepted and committed locally; the pre-PR DEV integration checks
@@ -863,7 +892,14 @@ Verification requirements and their sources are in
 
 ---
 
-Last updated: 2026-12-13 — M16 planned and approved; PR 1 S1, S2 and S3
+Last updated: 2026-12-14 — M16 PR 1 merged (PR #61, `1864825`); PR2-S1
+(logo and favicon) implemented, verified locally and approved by the owner;
+PR2-S2 (email branding) complete, with a 32×32 decorative logo, and
+approved; PR2-S3 (sidebar logo) complete and approved; PR 2 reviewed,
+verified and approved by the owner, then committed on
+`yardenah/application-email-branding` with a pull request into
+`yardenah/events-board` (review and merge pending). Before that, 2026-12-13
+— M16 planned and approved; PR 1 S1, S2 and S3
 (override, recipient eligibility, local production build) implemented and
 verified locally on `yardenah/local-testing-email-config`, uncommitted. M15 merged (PR #60,
 `e5fc182`). Before that, 2026-12-10 — M15 approved and opened as a PR; M14
