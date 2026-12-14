@@ -717,9 +717,9 @@ and under `/MFT_Events`, the email in a preview, the sidebar in both themes.
     - the organizational limits: the organization's Outlook, mail delivery,
       IIS and browsers remain unverified.
 
-    It is committed and opened as a pull request into
-    `yardenah/events-board`; its review and merge are pending.
-  - Everything is on `yardenah/application-email-branding` and not committed.
+    It is committed on `yardenah/application-email-branding`, pushed, and
+    open as PR #62 into `yardenah/events-board`. Its review and merge are
+    pending.
 
 M16 is not complete. Decisions:
 [memory/dec_log.md](memory/dec_log.md), 2026-12-13 and 2026-12-14.

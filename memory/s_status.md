@@ -16,7 +16,7 @@ decisions in [dec_log.md](dec_log.md), 2026-12-13 and 2026-12-14).
   `yardenah/application-email-branding`, created from `1864825`.
   - **PR2-S1** (the logo and favicon) is implemented, verified locally and
     **approved by the owner** (2026-12-14), after their check of the favicon
-    in their own Chrome. It is not committed. It adds the SVG master
+    in their own Chrome. It adds the SVG master
     `docs/brand/events-board-logo.svg` (the borderless V1, M16-D18, with
     the board 25% larger, M16-D23) and
     replaces `app/favicon.ico` with 16, 32, 48 and 256 px images (M16-D19).
@@ -26,9 +26,8 @@ decisions in [dec_log.md](dec_log.md), 2026-12-13 and 2026-12-14).
     wording; M16-D14 and D20) is implemented and verified at the template
     and mock-transport levels, with the logo at **32×32 from a 64×64 PNG**
     (M16-D24) and **decorative, `alt=""`** (M16-D25). **The owner approved
-    it on 2026-12-14; the slice is complete.** It is not committed, and it
-    has not been checked end to end in the application or in the
-    organization's Outlook.
+    it on 2026-12-14; the slice is complete.** It has not been checked end
+    to end in the application or in the organization's Outlook.
   - **PR2-S3** (the sidebar `tohenWhite`; M16-D13, D21, D26 and D28) is
     **complete and visually approved by the owner** (2026-12-14). The logo
     is 52×46 at the bottom of the desktop rail. It is hidden at 760 px wide
@@ -42,7 +41,7 @@ decisions in [dec_log.md](dec_log.md), 2026-12-13 and 2026-12-14).
     - about 17.6 KB of initial page overhead;
     - the organizational limitations.
 
-    It is committed and pushed, with a pull request into
+    It is committed and pushed, and open as PR #62 into
     `yardenah/events-board`. **Its review and merge are pending.**
   - DEV verification may sign in as personas and produce the normal audit
     rows (M16-D27; [u_environment.md](u_environment.md) "Verifying against
