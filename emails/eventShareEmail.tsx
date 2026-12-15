@@ -15,11 +15,10 @@
  *
  * The event's title opens `BaseEmail`'s card. Below the greeting, the intro and
  * the summary, the date, time and location sit side by side with their labels
- * in a tinted panel. The access note follows only for an access mode that has
- * one -- an approval event has none, and no empty paragraph or spacing is left
- * for it. The call to action is a link inside a coloured table cell, the full
- * link is printed under it for a client that will not open the button, and the
- * rest is `BaseEmail`'s shell. See there for why it is all tables.
+ * in a tinted panel. The call to action is a link inside a coloured table cell,
+ * the full link is printed under it for a client that will not open the
+ * button, and the rest is `BaseEmail`'s shell. See there for why it is all
+ * tables.
  */
 
 import { APP_LABELS, EVENT_SHARE_EMAIL_LABELS } from "@/lib/labels";
@@ -38,7 +37,6 @@ export default function EventShareEmail({
   date,
   time,
   location,
-  accessNote,
   eventUrl,
 }: EventShareEmailContent) {
   return (
@@ -82,13 +80,6 @@ export default function EventShareEmail({
           </tr>
         </tbody>
       </table>
-
-      {accessNote ? (
-        <>
-          <Spacer height={24} />
-          <p style={styles.note}>{accessNote}</p>
-        </>
-      ) : null}
 
       <Spacer height={28} />
 
@@ -139,7 +130,6 @@ EventShareEmail.PreviewProps = toEventShareEmailContent(
       venue: "חדר ישיבות לדוגמה",
       address: "רחוב הדוגמה 1, תל אביב",
     },
-    access: "approval",
   },
   {
     recipientName: "נמען לדוגמה",

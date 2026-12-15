@@ -18,7 +18,6 @@
 import { formatEmailDate, formatEmailTimeRange } from "@/lib/date";
 import {
   LOCATION_KIND_LABELS,
-  eventShareAccessNote,
   eventShareEmailGreeting,
   eventShareEmailIntro,
   eventShareEmailSubject,
@@ -35,15 +34,13 @@ export type EventShareEmailContent = {
   date: string;
   time: string;
   location: string;
-  /** What registering will do, or `null` for an access mode with no note. */
-  accessNote: string | null;
   eventUrl: string;
 };
 
 export function toEventShareEmailContent(
   event: Pick<
     EventRecord,
-    "title" | "summary" | "startsAt" | "endsAt" | "location" | "access"
+    "title" | "summary" | "startsAt" | "endsAt" | "location"
   >,
   {
     recipientName,
@@ -60,7 +57,6 @@ export function toEventShareEmailContent(
     date: formatEmailDate(event.startsAt),
     time: formatEmailTimeRange(event.startsAt, event.endsAt),
     location: emailLocation(event.location),
-    accessNote: eventShareAccessNote(event.access),
     eventUrl,
   };
 }

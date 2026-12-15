@@ -182,6 +182,16 @@ export function formatEmailDate(iso: string): string {
  * word pins the order in either direction. The isolates themselves are not an
  * option in mail -- Outlook 2016 cannot be counted on to honour them, and in
  * the plain-text part they are invisible characters in a copied time.
+ *
+ * One mark is still added: U+200F (RLM) straight after the start time. In the
+ * organization the range was reported as "11:40עד 13:40", although the string
+ * has a plain space on both sides of "עד" and a browser draws both. A browser
+ * shows the same lost space when the space after the start time is forced into
+ * the number's left-to-right run. The suspected cause is that the reporting
+ * client -- probably Outlook's Word engine -- splits the text that way; this
+ * is not confirmed. The RLM is a right-to-left character, so the space falls
+ * between two right-to-left characters whichever run it is given to. Whether
+ * it fixes the organization's Outlook has not been verified.
  */
 export function formatEmailTimeRange(startIso: string, endIso: string): string {
   const start = new Date(startIso);
@@ -190,9 +200,9 @@ export function formatEmailTimeRange(startIso: string, endIso: string): string {
   const endTime = emailTime.format(end);
 
   if (emailDayKey.format(start) === emailDayKey.format(end)) {
-    return `${startTime} עד ${endTime}`;
+    return `${startTime}\u200F עד ${endTime}`;
   }
-  return `${startTime} עד ${emailDate.format(end)}, ${endTime}`;
+  return `${startTime}\u200F עד ${emailDate.format(end)}, ${endTime}`;
 }
 
 /* --------------------------------------------------------------- greeting */

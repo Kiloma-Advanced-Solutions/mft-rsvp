@@ -5378,3 +5378,49 @@ The unused `b14` filter stays.
 
 The pull request's review and merge are pending. The organizational
 limitations above still apply.
+
+## 2026-12-15 — The share email loses its last access notes; an RLM for the time range's lost space
+
+Context: testing the event-share email in the organization, the owner asked
+for two sentences to be removed: the open event's "בהרשמה לאירוע הזה המקום
+שלך מאושר מיד." and the invite-only event's "האירוע הזה מיועד למוזמנים
+בלבד.". The time range also showed as "11:40עד 13:40": the space before
+"עד" was lost.
+
+What is known, and how well:
+
+- **Verified:** the formatted string and the rendered HTML hold a plain
+  space on both sides of "עד", and Chrome draws both.
+- **Reproduced:** in Chrome, forcing the space after the start time into the
+  number's left-to-right run (a `dir="ltr"` span) shows exactly the reported
+  "עד" touching the number; with an RLM after the number the space returns.
+- **Suspected, not confirmed:** the client that showed the bug splits the
+  text that way. Outlook's Word engine is the likely candidate, but the
+  client and its layout were not examined.
+- **Not verified:** how the organization's Outlook renders the fixed range.
+
+Decision: with no note left for any access mode, the note goes entirely:
+`EVENT_SHARE_ACCESS_NOTES` and `eventShareAccessNote()` from
+[lib/labels.ts](../lib/labels.ts), `accessNote` from the content object, its
+block and spacer from the HTML template, and its line from the plain text.
+`access` also leaves the event fields that `toEventShareEmailContent()` and
+`sendEventShareEmail()` accept, and the preview's sample: the content module
+takes only the fields the message shows. This supersedes the 2026-11-05
+entry. `formatEmailTimeRange()` in [lib/date.ts](../lib/date.ts) puts
+U+200F (RLM) straight after the start time, in both parts of the message.
+
+Rationale: a `null` map with a conditional that never renders is dead
+code. An RLM before the space keeps it between right-to-left characters
+whichever run the client gives it to, which is the reproduced failure's
+fix and does not depend on which client it is. Only the space after the
+start time is affected -- the one after "עד" follows a Hebrew letter.
+Adding whitespace in JSX would not have helped: the space was already
+there.
+
+Consequences: the subject, the link, the button, the branding and the other
+details are unchanged, and so are the access rules, registration and who
+may be emailed. Narrowing the two `Pick` types changes no runtime
+behaviour: the share route still passes the whole event. `styles.note` in
+`BaseEmailStyles.ts` is left in the shared styles. Verified in rendered
+HTML, plain text and Chrome only; the time range in the organization's
+Outlook still needs checking there.

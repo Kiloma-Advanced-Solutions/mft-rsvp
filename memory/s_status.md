@@ -866,6 +866,10 @@ the rendered markup. Outlook 2016 rendering is still not verified. On
 2026-12-13 the owner reported that the `tohenWhite` `data:` URI logo **is**
 displayed in emails received in the organization's real environment (M16-D12);
 the rest of the Outlook 2016 rendering has not been checked by this project.
+The owner also saw the share email's time range as "11:40עד 13:40"; the RLM
+added for it on 2026-12-15 ([dec_log.md](dec_log.md)) was checked in Chrome
+only, and whether it restores the space in the organization's Outlook still
+has to be verified there.
 
 Sharing needs configuration in every deployment: `EVENTS_APP_BASE_URL` for the
 link at all, and `MAIL_SERVICE_URL`, `EVENTS_MAIL_SENDER_NAME`,
@@ -914,7 +918,12 @@ Verification requirements and their sources are in
 
 ---
 
-Last updated: 2026-12-15 — PR 2 merged as PR #62 (`53cdcf1`); branding
+Last updated: 2026-12-15 — event-share email fixes (access notes removed,
+RLM in the time range) on `yardenah/event-sharing-email-fixes`, with a pull
+request into `yardenah/events-board` pending review; the time range in the
+organization's Outlook is unverified. The branding refinements merged as
+PR #63 (`bcd03a6`). Before that, PR 2 merged as PR #62
+(`53cdcf1`); branding
 refinements on `yardenah/branding-refinements`: fallback wording,
 transparent SVG derivative, favicon (variant C) and transparent email
 logo approved, implemented, reviewed and verified; the owner authorized
