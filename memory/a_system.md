@@ -1088,9 +1088,15 @@ card. The colours are the M11 tokens' values written as literals. Rounded
 corners are progressive enhancement, square in Outlook. The one `<style>` block
 adds a narrow-screen media query to the MSO resets. Its `em-*` classes only
 override values that are already inline, so a client that ignores it shows the
-620px layout. The event-share email has an access note only for open and
-invite-only events; an approval event has none, in the HTML and in the plain
-text.
+620px layout. The event-share email has no access note for any access mode,
+in the HTML or in the plain text. Its "when" is a list of labelled rows built
+once by `toEventShareEmailContent()` and printed as is by both parts: a
+same-day event shows "תאריך" and "שעה", and an event that ends on a later
+calendar day in Jerusalem shows "התחלה" and "סיום", each a full date and time.
+The same-day range carries an RLM after the start time, for a lost space whose
+suspected cause is Outlook's text layout; the headers of the email functions in
+[lib/date.ts](../lib/date.ts) explain both, and the organization's Outlook
+rendering is not yet verified.
 
 `npm run email:preview` serves the templates locally; see
 [u_environment.md](u_environment.md).

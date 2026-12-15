@@ -897,33 +897,15 @@ export const EMAIL_LABELS = {
 export const EVENT_SHARE_EMAIL_LABELS = {
   date: "תאריך",
   time: "שעה",
+  /** The two rows that replace date and time for an event over several days. */
+  start: "התחלה",
+  end: "סיום",
   location: "מיקום",
   openEvent: "לצפייה באירוע",
   linkFallback: "אם הכפתור אינו עובד, ניתן ללחוץ על הקישור.",
   /** The plain-text part's stand-in for the button. */
   linkLine: "קישור לאירוע:",
 };
-
-/**
- * What registering will do, said to somebody who has not done it yet. Not
- * `ACCESS_DESCRIPTIONS`, which speaks to the host ("you decide who gets in").
- * Nothing here promises a place: the event may be full by the time the link is
- * opened, and the page says so then.
- *
- * An approval event has no note: its sentence was removed in M11 PR 5 by the
- * product owner's decision, and nothing replaces it. The email shows no note
- * at all for one, rather than an empty line. Every access mode is listed, so a
- * new one cannot be added without deciding its note.
- */
-const EVENT_SHARE_ACCESS_NOTES: Record<EventAccess, string | null> = {
-  open: "בהרשמה לאירוע הזה המקום שלך מאושר מיד.",
-  approval: null,
-  invite: "האירוע הזה מיועד למוזמנים בלבד.",
-};
-
-export function eventShareAccessNote(access: EventAccess): string | null {
-  return EVENT_SHARE_ACCESS_NOTES[access];
-}
 
 /**
  * The subject is a mail header, and a title is host-authored text the event

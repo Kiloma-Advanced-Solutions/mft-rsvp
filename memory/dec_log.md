@@ -5378,3 +5378,88 @@ The unused `b14` filter stays.
 
 The pull request's review and merge are pending. The organizational
 limitations above still apply.
+
+## 2026-12-15 — The share email loses its last access notes; an RLM for the time range's lost space
+
+Context: testing the event-share email in the organization, the owner asked
+for two sentences to be removed: the open event's "בהרשמה לאירוע הזה המקום
+שלך מאושר מיד." and the invite-only event's "האירוע הזה מיועד למוזמנים
+בלבד.". The time range also showed as "11:40עד 13:40": the space before
+"עד" was lost.
+
+What is known, and how well:
+
+- **Verified:** the formatted string and the rendered HTML hold a plain
+  space on both sides of "עד", and Chrome draws both.
+- **Reproduced:** in Chrome, forcing the space after the start time into the
+  number's left-to-right run (a `dir="ltr"` span) shows exactly the reported
+  "עד" touching the number; with an RLM after the number the space returns.
+- **Suspected, not confirmed:** the client that showed the bug splits the
+  text that way. Outlook's Word engine is the likely candidate, but the
+  client and its layout were not examined.
+- **Not verified:** how the organization's Outlook renders the fixed range.
+
+Decision: with no note left for any access mode, the note goes entirely:
+`EVENT_SHARE_ACCESS_NOTES` and `eventShareAccessNote()` from
+[lib/labels.ts](../lib/labels.ts), `accessNote` from the content object, its
+block and spacer from the HTML template, and its line from the plain text.
+`access` also leaves the event fields that `toEventShareEmailContent()` and
+`sendEventShareEmail()` accept, and the preview's sample: the content module
+takes only the fields the message shows. This supersedes the 2026-11-05
+entry. `formatEmailTimeRange()` in [lib/date.ts](../lib/date.ts) puts
+U+200F (RLM) straight after the start time, in both parts of the message.
+
+Rationale: a `null` map with a conditional that never renders is dead
+code. An RLM before the space keeps it between right-to-left characters
+whichever run the client gives it to, which is the reproduced failure's
+fix and does not depend on which client it is. Only the space after the
+start time is affected -- the one after "עד" follows a Hebrew letter.
+Adding whitespace in JSX would not have helped: the space was already
+there.
+
+Consequences: the subject, the link, the button, the branding and the other
+details are unchanged, and so are the access rules, registration and who
+may be emailed. Narrowing the two `Pick` types changes no runtime
+behaviour: the share route still passes the whole event. `styles.note` in
+`BaseEmailStyles.ts` is left in the shared styles. Verified in rendered
+HTML, plain text and Chrome only; the time range in the organization's
+Outlook still needs checking there.
+
+## 2026-12-15 — The share email shows an event over several days as a start and an end
+
+Context: in the organization's Outlook the owner saw a multi-day event as
+"שעה: 15:02עד יום חמישי, 17 בדצמבר 2026, 15:03", under a "תאריך" row that
+named only the start day. Beyond the lost space (the RLM, entry above), the
+"שעה" row carried a whole date, and at a 380px phone width the end time
+wrapped onto a line of its own. The owner compared three designs in rendered
+previews -- the RLM alone, a reworded "שעה" row, and separate start and end
+rows -- and approved the last ("Option C").
+
+Decision: a same-day event keeps "תאריך" and "שעה" exactly as before, RLM
+included. An event that ends on a later calendar day shows two rows instead:
+"התחלה" and "סיום" (`EVENT_SHARE_EMAIL_LABELS.start` and `.end`), each
+`formatEmailDateTime()` -- "יום רביעי, 16 בדצמבר 2026 בשעה 15:02", the year
+always included and U+00A0 after "בשעה". `isSameEmailDay()` in
+[lib/date.ts](../lib/date.ts) decides, by the calendar day in Asia/Jerusalem:
+not by duration and not by the UTC date, so 23:30 to 00:30 is two days and
+00:30 to 02:00 is one. `toEventShareEmailContent()` turns that into `when`, a
+list of labelled rows that replaces the content's `date` and `time`; the
+HTML template and the plain-text part print the rows without formatting
+anything. `formatEmailTimeRange()` loses its multi-day branch, which had no
+other caller, and is now same-day only. This supersedes the multi-day form
+of the time range from M10.
+
+Rationale: a single date and a time range, against two separate moments, is
+a distinction the reader can see. Each row is complete, so nothing has to be
+inferred from the row above it, and the rows fit a 380px screen on one line
+each. Building the rows once keeps the two parts of the message in
+agreement. The multi-day rows begin with a Hebrew word, so they do not have
+the digits-first line the RLM is for, and the no-break space follows a
+Hebrew word; both are reasoning from the reproduced failure, not Outlook
+evidence.
+
+Consequences: same-day HTML and plain text are byte-identical to those of
+`9ca6717`, the commit before this one. Nothing else in the application
+changes: the event page and the board card still show a multi-day event as
+its start date and a time range, which is deferred. Verified in Chrome at 700, 380, 320 and 300px, with no overflow
+and "בשעה" never parted from its time; the organization's Outlook is not.

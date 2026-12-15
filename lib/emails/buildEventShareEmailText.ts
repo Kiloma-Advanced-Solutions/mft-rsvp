@@ -22,12 +22,9 @@ export function buildEventShareEmailText(
     content.eventTitle,
     content.eventSummary,
     "",
-    `${EVENT_SHARE_EMAIL_LABELS.date}: ${content.date}`,
-    `${EVENT_SHARE_EMAIL_LABELS.time}: ${content.time}`,
+    ...content.when.map(({ label, value }) => `${label}: ${value}`),
     `${EVENT_SHARE_EMAIL_LABELS.location}: ${content.location}`,
     "",
-    // No line, and no blank line after it, when the event has no access note.
-    ...(content.accessNote ? [content.accessNote, ""] : []),
     EVENT_SHARE_EMAIL_LABELS.linkLine,
     content.eventUrl,
     "",

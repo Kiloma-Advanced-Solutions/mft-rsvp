@@ -167,14 +167,42 @@ const emailDayKey = new Intl.DateTimeFormat("en-CA", {
   timeZone: EMAIL_TIME_ZONE,
 });
 
+/**
+ * Whether an event starts and ends on the same calendar day in Jerusalem --
+ * the day the email names, not the UTC day and not "under 24 hours". 23:30 to
+ * 00:30 is two days; 00:30 to 02:00 is one, though in UTC it starts the day
+ * before.
+ */
+export function isSameEmailDay(startIso: string, endIso: string): boolean {
+  return (
+    emailDayKey.format(new Date(startIso)) ===
+    emailDayKey.format(new Date(endIso))
+  );
+}
+
 /** "יום ראשון, 18 באוקטובר 2026", in Jerusalem time. */
 export function formatEmailDate(iso: string): string {
   return emailDate.format(new Date(iso));
 }
 
 /**
- * "09:30 עד 17:00", in Jerusalem time. An event that ends on a later day names
- * that day: "22:00 עד יום ראשון, 19 באוקטובר 2026, 02:00".
+ * "יום רביעי, 16 בדצמבר 2026 בשעה 15:02", in Jerusalem time: one end of an
+ * event that spans more than one day, complete on its own.
+ *
+ * The space after "בשעה" is U+00A0, so a narrow screen never leaves the time
+ * alone on the next line. It follows a Hebrew word, so it is not the space
+ * after digits that needs an RLM in `formatEmailTimeRange`; the line starts
+ * with Hebrew, not with a number, for the same reason.
+ */
+export function formatEmailDateTime(iso: string): string {
+  const date = new Date(iso);
+  return `${emailDate.format(date)} בשעה\u00A0${emailTime.format(date)}`;
+}
+
+/**
+ * "09:30 עד 17:00", in Jerusalem time. Only for an event that starts and ends
+ * on the same day (`isSameEmailDay`); a longer event is shown as two
+ * `formatEmailDateTime` rows instead.
  *
  * Joined by a word rather than a dash, which is what lets it drop the bidi
  * isolates `formatTimeRange` relies on: a dash between two numbers is neutral,
@@ -182,17 +210,21 @@ export function formatEmailDate(iso: string): string {
  * word pins the order in either direction. The isolates themselves are not an
  * option in mail -- Outlook 2016 cannot be counted on to honour them, and in
  * the plain-text part they are invisible characters in a copied time.
+ *
+ * One mark is still added: U+200F (RLM) straight after the start time. In the
+ * organization the range was reported as "11:40עד 13:40", although the string
+ * has a plain space on both sides of "עד" and a browser draws both. A browser
+ * shows the same lost space when the space after the start time is forced into
+ * the number's left-to-right run. The suspected cause is that the reporting
+ * client -- probably Outlook's Word engine -- splits the text that way; this
+ * is not confirmed. The RLM is a right-to-left character, so the space falls
+ * between two right-to-left characters whichever run it is given to. Whether
+ * it fixes the organization's Outlook has not been verified.
  */
 export function formatEmailTimeRange(startIso: string, endIso: string): string {
-  const start = new Date(startIso);
-  const end = new Date(endIso);
-  const startTime = emailTime.format(start);
-  const endTime = emailTime.format(end);
-
-  if (emailDayKey.format(start) === emailDayKey.format(end)) {
-    return `${startTime} עד ${endTime}`;
-  }
-  return `${startTime} עד ${emailDate.format(end)}, ${endTime}`;
+  const startTime = emailTime.format(new Date(startIso));
+  const endTime = emailTime.format(new Date(endIso));
+  return `${startTime}\u200F עד ${endTime}`;
 }
 
 /* --------------------------------------------------------------- greeting */
