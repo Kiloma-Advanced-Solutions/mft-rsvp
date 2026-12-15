@@ -899,7 +899,7 @@ export const EVENT_SHARE_EMAIL_LABELS = {
   time: "שעה",
   location: "מיקום",
   openEvent: "לצפייה באירוע",
-  linkFallback: "אם הכפתור אינו עובד, ניתן להעתיק את הקישור הבא ולהדביק אותו בדפדפן.",
+  linkFallback: "אם הכפתור אינו עובד, ניתן ללחוץ על הקישור.",
   /** The plain-text part's stand-in for the button. */
   linkLine: "קישור לאירוע:",
 };

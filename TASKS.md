@@ -717,12 +717,22 @@ and under `/MFT_Events`, the email in a preview, the sidebar in both themes.
     - the organizational limits: the organization's Outlook, mail delivery,
       IIS and browsers remain unverified.
 
-    It is committed on `yardenah/application-email-branding`, pushed, and
-    open as PR #62 into `yardenah/events-board`. Its review and merge are
-    pending.
+    It was committed on `yardenah/application-email-branding` and merged
+    as PR #62 into `yardenah/events-board` (`53cdcf1`, 2026-12-14).
+- **Branding refinements** ("fix: refine application and email branding",
+  `yardenah/branding-refinements`), approved by the owner on 2026-12-15:
+  - **Approved and implemented:**
+    - the link fallback sentence "אם הכפתור אינו עובד, ניתן ללחוץ על הקישור.";
+    - `docs/brand/events-board-logo-transparent.svg`, which is the master
+      without its tile, with a 445×445 viewBox;
+    - the favicon and the email's application logo, both regenerated
+      from it.
+  - The final review and verification are done. They merge through their
+    own pull request into `yardenah/events-board`, whose review and merge
+    are pending.
 
 M16 is not complete. Decisions:
-[memory/dec_log.md](memory/dec_log.md), 2026-12-13 and 2026-12-14.
+[memory/dec_log.md](memory/dec_log.md), 2026-12-13, 2026-12-14 and 2026-12-15.
 
 ---
 

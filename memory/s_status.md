@@ -41,11 +41,34 @@ decisions in [dec_log.md](dec_log.md), 2026-12-13 and 2026-12-14).
     - about 17.6 KB of initial page overhead;
     - the organizational limitations.
 
-    It is committed and pushed, and open as PR #62 into
-    `yardenah/events-board`. **Its review and merge are pending.**
+    It was committed, pushed and **merged as PR #62 into
+    `yardenah/events-board` (`53cdcf1`, 2026-12-14).**
   - DEV verification may sign in as personas and produce the normal audit
     rows (M16-D27; [u_environment.md](u_environment.md) "Verifying against
     DEV").
+
+- **Branding refinements** ("fix: refine application and email branding")
+  are on `yardenah/branding-refinements`, created from `53cdcf1`. The owner
+  approved them and authorized their commit (2026-12-15). They merge into
+  `yardenah/events-board` through their own pull request. **Not merged
+  yet.**
+  - **Implemented:**
+    - the fallback sentence "אם הכפתור אינו עובד, ניתן ללחוץ על הקישור." (M16-D29);
+    - `docs/brand/events-board-logo-transparent.svg`, which is the master
+      without its tile, with a 445×445 viewBox (M16-D30);
+    - `app/favicon.ico`, regenerated from that derivative as variant C
+      (M16-D31). It was verified under the root path and `/MFT_Events` on
+      production builds.
+    - `emails/images/eventsBoardLogo.ts`, regenerated from the same
+      derivative (M16-D32). It is still a 64×64 PNG shown at 32×32, and
+      still decorative.
+  - The master SVG keeps its tile. The derivative is the shared source of
+    the favicon and the email logo.
+  - The comprehensive review and final verification are done
+    (2026-12-15), including the full CLAUDE.md chain.
+  - **Review and merge of the pull request are pending.**
+  - Not verified: the organization's Outlook, real mail delivery, the real
+    IIS and the organization's browsers.
 
 M16 is not complete.
 
@@ -891,7 +914,12 @@ Verification requirements and their sources are in
 
 ---
 
-Last updated: 2026-12-14 — M16 PR 1 merged (PR #61, `1864825`); PR2-S1
+Last updated: 2026-12-15 — PR 2 merged as PR #62 (`53cdcf1`); branding
+refinements on `yardenah/branding-refinements`: fallback wording,
+transparent SVG derivative, favicon (variant C) and transparent email
+logo approved, implemented, reviewed and verified; the owner authorized
+their commit and a pull request into `yardenah/events-board`, whose review
+and merge are pending. Before that, 2026-12-14 — M16 PR 1 merged (PR #61, `1864825`); PR2-S1
 (logo and favicon) implemented, verified locally and approved by the owner;
 PR2-S2 (email branding) complete, with a 32×32 decorative logo, and
 approved; PR2-S3 (sidebar logo) complete and approved; PR 2 reviewed,
