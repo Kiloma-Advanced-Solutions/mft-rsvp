@@ -15,8 +15,14 @@
  * the email is there to let somebody recognise the event and open it.
  */
 
-import { formatEmailDate, formatEmailTimeRange } from "@/lib/date";
 import {
+  formatEmailDate,
+  formatEmailDateTime,
+  formatEmailTimeRange,
+  isSameEmailDay,
+} from "@/lib/date";
+import {
+  EVENT_SHARE_EMAIL_LABELS,
   LOCATION_KIND_LABELS,
   eventShareEmailGreeting,
   eventShareEmailIntro,
@@ -25,14 +31,17 @@ import {
 } from "@/lib/labels";
 import type { EventLocation, EventRecord } from "@/lib/types";
 
+/** One labelled line of the details: a row in the HTML, a line in the text. */
+export type EventShareEmailDetail = { label: string; value: string };
+
 export type EventShareEmailContent = {
   subject: string;
   greeting: string;
   intro: string;
   eventTitle: string;
   eventSummary: string;
-  date: string;
-  time: string;
+  /** When: date and time, or start and end -- see `emailWhen()`. */
+  when: EventShareEmailDetail[];
   location: string;
   eventUrl: string;
 };
@@ -54,11 +63,41 @@ export function toEventShareEmailContent(
     intro: eventShareEmailIntro(senderName),
     eventTitle: event.title,
     eventSummary: event.summary,
-    date: formatEmailDate(event.startsAt),
-    time: formatEmailTimeRange(event.startsAt, event.endsAt),
+    when: emailWhen(event.startsAt, event.endsAt),
     location: emailLocation(event.location),
     eventUrl,
   };
+}
+
+/**
+ * When, as two labelled lines. A same-day event is one date and a time range;
+ * an event that ends on a later day in Jerusalem is a start and an end, each a
+ * complete date and time with its year, so no part of either has to be
+ * inferred from the other.
+ */
+function emailWhen(startsAt: string, endsAt: string): EventShareEmailDetail[] {
+  if (isSameEmailDay(startsAt, endsAt)) {
+    return [
+      {
+        label: EVENT_SHARE_EMAIL_LABELS.date,
+        value: formatEmailDate(startsAt),
+      },
+      {
+        label: EVENT_SHARE_EMAIL_LABELS.time,
+        value: formatEmailTimeRange(startsAt, endsAt),
+      },
+    ];
+  }
+  return [
+    {
+      label: EVENT_SHARE_EMAIL_LABELS.start,
+      value: formatEmailDateTime(startsAt),
+    },
+    {
+      label: EVENT_SHARE_EMAIL_LABELS.end,
+      value: formatEmailDateTime(endsAt),
+    },
+  ];
 }
 
 /**

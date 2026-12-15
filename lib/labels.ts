@@ -897,6 +897,9 @@ export const EMAIL_LABELS = {
 export const EVENT_SHARE_EMAIL_LABELS = {
   date: "תאריך",
   time: "שעה",
+  /** The two rows that replace date and time for an event over several days. */
+  start: "התחלה",
+  end: "סיום",
   location: "מיקום",
   openEvent: "לצפייה באירוע",
   linkFallback: "אם הכפתור אינו עובד, ניתן ללחוץ על הקישור.",

@@ -5424,3 +5424,42 @@ behaviour: the share route still passes the whole event. `styles.note` in
 `BaseEmailStyles.ts` is left in the shared styles. Verified in rendered
 HTML, plain text and Chrome only; the time range in the organization's
 Outlook still needs checking there.
+
+## 2026-12-15 — The share email shows an event over several days as a start and an end
+
+Context: in the organization's Outlook the owner saw a multi-day event as
+"שעה: 15:02עד יום חמישי, 17 בדצמבר 2026, 15:03", under a "תאריך" row that
+named only the start day. Beyond the lost space (the RLM, entry above), the
+"שעה" row carried a whole date, and at a 380px phone width the end time
+wrapped onto a line of its own. The owner compared three designs in rendered
+previews -- the RLM alone, a reworded "שעה" row, and separate start and end
+rows -- and approved the last ("Option C").
+
+Decision: a same-day event keeps "תאריך" and "שעה" exactly as before, RLM
+included. An event that ends on a later calendar day shows two rows instead:
+"התחלה" and "סיום" (`EVENT_SHARE_EMAIL_LABELS.start` and `.end`), each
+`formatEmailDateTime()` -- "יום רביעי, 16 בדצמבר 2026 בשעה 15:02", the year
+always included and U+00A0 after "בשעה". `isSameEmailDay()` in
+[lib/date.ts](../lib/date.ts) decides, by the calendar day in Asia/Jerusalem:
+not by duration and not by the UTC date, so 23:30 to 00:30 is two days and
+00:30 to 02:00 is one. `toEventShareEmailContent()` turns that into `when`, a
+list of labelled rows that replaces the content's `date` and `time`; the
+HTML template and the plain-text part print the rows without formatting
+anything. `formatEmailTimeRange()` loses its multi-day branch, which had no
+other caller, and is now same-day only. This supersedes the multi-day form
+of the time range from M10.
+
+Rationale: a single date and a time range, against two separate moments, is
+a distinction the reader can see. Each row is complete, so nothing has to be
+inferred from the row above it, and the rows fit a 380px screen on one line
+each. Building the rows once keeps the two parts of the message in
+agreement. The multi-day rows begin with a Hebrew word, so they do not have
+the digits-first line the RLM is for, and the no-break space follows a
+Hebrew word; both are reasoning from the reproduced failure, not Outlook
+evidence.
+
+Consequences: same-day HTML and plain text are byte-identical to those of
+`9ca6717`, the commit before this one. Nothing else in the application
+changes: the event page and the board card still show a multi-day event as
+its start date and a time range, which is deferred. Verified in Chrome at 700, 380, 320 and 300px, with no overflow
+and "בשעה" never parted from its time; the organization's Outlook is not.
