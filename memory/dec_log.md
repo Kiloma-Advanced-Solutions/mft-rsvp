@@ -5247,3 +5247,134 @@ M16 application and email branding", a push of
 `yardenah/application-email-branding` and a pull request into
 `yardenah/events-board`. PR 2's review and merge are still pending, and
 M16 is not closed.
+
+## 2026-12-15 — M16 branding refinements: fallback wording, transparent derivative, favicon
+
+PR #62 (PR 2) was merged into `yardenah/events-board` as `53cdcf1`. This
+work is on `yardenah/branding-refinements`, created from `53cdcf1`, and is
+**uncommitted**.
+
+| ID | Decision | Status |
+|---|---|---|
+| M16-D29 | **The share email's link fallback sentence is now "אם הכפתור אינו עובד, ניתן ללחוץ על הקישור."** (`EVENT_SHARE_EMAIL_LABELS.linkFallback`). It replaces M16-D14's "copy and paste" wording: the URL under it is already an `<a href>`, so it can be clicked. The link, its destination (the CTA's), the CTA and the plain-text email are unchanged. | Approved by the owner 2026-12-15; **implemented; committed on `yardenah/branding-refinements`** |
+| M16-D30 | **A transparent derivative of the master, `docs/brand/events-board-logo-transparent.svg`.** It differs from `events-board-logo.svg` only in its tile and canvas: the three background-tile `<rect>`s (`rx="108"`, filled with `bg`, `sheen` and `vign`) are removed, and the root `viewBox` is `298.65 297.30 445 445`, a square centred on the board's full extent, its soft shadows included. All other markup is the master's, unchanged: the board, its colours, rings, checkmark, agenda details and intrinsic shading and shadows. The three gradients only the tile used (`bg`, `sheen`, `vign`) were removed as well, after the owner asked for unused definitions to be reviewed. Nothing referenced them, and renders at 16, 32, 48, 64, 256 and 1024 px are byte-identical before and after. The unused blur filter `b14` comes from the master and is kept, since removing it would be unrelated cleanup. The master is unchanged. The derivative is the shared source for the favicon and the email logo. | Approved by the owner 2026-12-15 (as variant C); **implemented; committed on `yardenah/branding-refinements`** |
+| M16-D31 | **The favicon is generated from the transparent derivative (variant C).** Three crops were compared at 16, 32, 48 and 256 px on light and dark tabs: A was the current tiled favicon, B a 470-unit crop and C the 445-unit crop. Removing the tile enlarges the board less than expected, because in the master the board already covers about 80% of the canvas and its height (rings to ground shadow) is the limit. The visible board (alpha ≥ 32) is 79 × 84% of A's canvas, 83 × 88% in B (1.05×) and 88 × 93% in C (1.11×). **C was chosen over B** as the largest crop that clips nothing: its viewBox contains the whole drawing, its edge pixels are fully transparent at high resolution, and the clearance to the full extent is about 5.5 units at top and bottom and 18.7 at the sides. **Accepted:** at 16 and 32 px the anti-aliased ring tips reach the top edge pixel (peak alpha 130 and 85), so there is no spare pixel there. Cropping the faint shadow tail for more size was not done, because it would clip intrinsic shadow. Supersedes M16-D19's source (the tiled master); the ICO layout is unchanged. | Approved by the owner 2026-12-15; **implemented; committed on `yardenah/branding-refinements`** |
+| M16-D32 | **The email header's application logo is the transparent derivative (variant B of the email comparison).** Two complete renders of the share email were compared. They were identical apart from the logo: A was the tiled logo and B the transparent one. On the dark navy header, A's pale tile read as a separate square. B's board sits directly on the navy, matching the white organization logo, with stronger contrast for its page, header and checkmark. It appears about 1.1× larger in the same cell. Kept unchanged: a 64×64 RGBA PNG shown at 32×32, the same pipeline and Base64 module, `alt=""` (M16-D25), the `logoSrc` override, the 70 px header and every other part of the email. The owner found it "looks significantly better in the email header". Supersedes M16-D20/D24's source image only. | Approved by the owner 2026-12-15; **implemented; committed on `yardenah/branding-refinements`** |
+
+**Implemented (2026-12-15, uncommitted):**
+
+- `lib/labels.ts`: the fallback sentence (M16-D29).
+- `docs/brand/events-board-logo-transparent.svg` (new; M16-D30). A header
+  comment names the master and states the two differences.
+- `app/favicon.ico` (regenerated, 102,034 bytes; it was 94,782). It uses
+  the same pipeline and layout as PR2-S1:
+  - each size rendered from the SVG at no less than twice its size (at
+    least 1024 px), then one Lanczos downscale;
+  - 16, 32 and 48 px as 32-bit BGRA bitmaps with AND masks, and 256 px as
+    PNG.
+- `docs/brand/README.md`: the derivative and the new favicon source.
+
+**Verified:**
+
+- **The derivative.** The SVG equals the master with only the tile removed
+  and the root `viewBox`/size changed, checked programmatically. Its render
+  is byte-identical to the approved C preview. It references nothing
+  external.
+- **The ICO.** A separate decoder found:
+  - four entries;
+  - each entry pixel-identical to the approved C preview at its size;
+  - transparent corners, and the AND masks set exactly where alpha is 0.
+- **Root path, production build.** `iis` mode, a temporary worktree-only
+  `.env.production` (removed afterwards), on `127.0.0.1:3011`:
+  - `/favicon.ico` returns 200 `image/x-icon` without a cookie, with the
+    file's bytes;
+  - the link is `/favicon.ico?…`;
+  - `/events` still returns 307.
+- **`/MFT_Events`, production build.** Same set-up:
+  - `/MFT_Events/favicon.ico` returns 200 with identical bytes;
+  - the unprefixed path returns 404;
+  - the link carries the prefix once;
+  - `/MFT_Events/events` still returns 307.
+- **Development server.** The ICO was served with the same checksum. In the
+  browser pane, the page's own favicon URL was fetched and decoded at
+  256×256, then drawn at 16, 32 and 48 px on light and dark backgrounds.
+  The light and dark tab-strip comparisons are simulations.
+- **The email.**
+  - The isolated template's HTML differs from the merged render only in the
+    sentence.
+  - The link's `href` equals its text and the CTA's.
+  - The plain text is unchanged.
+  - The mock transport received one request, to the override only.
+
+**Not verified:** the favicon in a real browser's tab strip, whose cache may
+show the old icon until it is refreshed. The organizational limitations
+recorded for PR 2 also remain: the organization's Outlook, real mail
+delivery, the real IIS and the organization's browsers.
+
+**Pending owner approval:** using the transparent derivative as the email
+header's application logo. A 64×64 preview (shown at 32×32) was rendered
+outside the repository and compared with the current tiled logo.
+`emails/images/eventsBoardLogo.ts` is unchanged. Nothing is committed.
+
+**Email logo approved and implemented (2026-12-15, uncommitted).** The
+owner approved variant B. The pending item above is now settled. Changes:
+
+- `emails/images/eventsBoardLogo.ts` (regenerated). A 64×64 PNG was
+  rendered from the transparent derivative: 1024 px first, then one Lanczos
+  downscale. The old module was deleted and the PNG converted with
+  `scripts/base64convertor.mts`. The module is byte-identical to the
+  approved preview's.
+- `docs/brand/events-board-logo-transparent.svg`: its three unused tile
+  gradients were removed (M16-D30). This changes no rendered pixel, so the
+  favicon's verification still applies, and `app/favicon.ico` is unchanged.
+- `docs/brand/README.md`: the final asset relationships. The master (with
+  the tile) leads to the transparent derivative, which is the source of both
+  the favicon and the email PNG.
+
+**Verified:**
+
+- **The email**, through the isolated template and the mock transport:
+  - its HTML is byte-identical to the approved B preview, and Chrome's
+    screenshot of it is pixel-identical to B's;
+  - the logo is a 64×64 RGBA PNG at 32×32 with `alt=""`;
+  - the organization logo's tag is unchanged ("לוגו הארגון", 52×46);
+  - every image is a `data:` URI;
+  - the root is `<html dir="rtl" lang="he">`;
+  - the sentence is exact, and the link's `href` equals its text and the
+    CTA's;
+  - against the merged PR 2 render, with the logo data masked, only the
+    sentence differs;
+  - the plain text is unchanged;
+  - the `logoSrc` override render uses the passed image;
+  - the mock received one request, to the override only, with `cc` and
+    `bcc` empty and every field except `html` unchanged.
+- **The favicon.** Its checksum is unchanged since the verification above,
+  and the development server serves it.
+
+**Not verified:** the organization's Outlook (images on and blocked), real
+mail delivery, the real IIS, the organization's browsers, and the favicon
+in a real browser tab strip.
+
+**Status:** the refinements are implemented and approved. The final review
+and verification are recorded in [s_status.md](s_status.md). Nothing is
+committed; that waits for the owner.
+
+**Final approval (2026-12-15).** The owner approved the completed
+refinements, the final email, the comprehensive review and the
+verification. They authorized one commit, "fix: refine application and
+email branding", a push of `yardenah/branding-refinements` and a pull
+request into `yardenah/events-board`.
+
+Before the commit, at the owner's request, trailing whitespace was removed
+from seven lines of the transparent SVG. Those lines were inherited from
+the master, which is unchanged. The removal was verified:
+
+- renders at 16, 32, 48, 64, 256 and 1024 px are byte-identical before and
+  after;
+- each favicon entry and the email module's PNG still equal fresh renders
+  of the cleaned SVG, so neither was regenerated.
+
+The unused `b14` filter stays.
+
+The pull request's review and merge are pending. The organizational
+limitations above still apply.
