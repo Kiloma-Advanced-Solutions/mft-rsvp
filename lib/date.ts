@@ -193,9 +193,9 @@ export function formatDateRange(startIso: string, endIso: string): string {
  * it.
  *
  * The space after "בשעה" is U+00A0, so a narrow screen never leaves the time
- * alone on the next line. It follows a Hebrew word, so it is not the space
- * after digits that needs an RLM in `formatEmailTimeRange`; the line starts
- * with Hebrew, not with a number, for the same reason.
+ * alone on the next line. The organization's Outlook shows no gap for it, so
+ * the email swaps it for a plain space (`emailWhen()` in
+ * `lib/emails/eventShareEmailContent.ts`).
  */
 export function formatDateTime(iso: string): string {
   const date = new Date(iso);
@@ -250,8 +250,8 @@ export function formatEmailDate(iso: string): string {
  * the number's left-to-right run. The suspected cause is that the reporting
  * client -- probably Outlook's Word engine -- splits the text that way; this
  * is not confirmed. The RLM is a right-to-left character, so the space falls
- * between two right-to-left characters whichever run it is given to. Whether
- * it fixes the organization's Outlook has not been verified.
+ * between two right-to-left characters whichever run it is given to. With it,
+ * the organization's Outlook shows the range correctly.
  */
 export function formatEmailTimeRange(startIso: string, endIso: string): string {
   const startTime = timeOnly.format(new Date(startIso));

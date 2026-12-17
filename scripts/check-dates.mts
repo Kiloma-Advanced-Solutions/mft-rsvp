@@ -22,6 +22,9 @@
  * then store, and the date formats the API accepts. The form component itself
  * and the database are outside it.
  *
+ * And the share email's date rows, in its content and its plain text; the HTML
+ * template prints the same rows.
+ *
  * Node built-ins only; no database, server or environment file.
  */
 
@@ -49,9 +52,9 @@ import {
 } from "../lib/date.ts";
 import type { EventFormValues } from "../lib/eventInput.ts";
 
-// `lib/eventInput.ts` imports `./date` the way Next resolves it; bare Node needs
-// the extension. `registerHooks` is missing from `@types/node` 20, as in
-// `check-auth.mts`.
+// `lib/eventInput.ts` imports `./date`, and the email's modules `@/lib/date`,
+// the way Next resolves them; bare Node needs the path and the extension.
+// `registerHooks` is missing from `@types/node` 20, as in `check-auth.mts`.
 type ResolveHook = (
   specifier: string,
   context: unknown,
@@ -62,12 +65,19 @@ const { registerHooks } = nodeModule as unknown as {
 };
 registerHooks({
   resolve: (specifier, context, nextResolve) =>
-    nextResolve(/^\.\/\w+$/.test(specifier) ? `${specifier}.ts` : specifier, context),
+    nextResolve(
+      specifier.startsWith("@/")
+        ? new URL(`../${specifier.slice(2)}.ts`, import.meta.url).href
+        : /^\.\/\w+$/.test(specifier) ? `${specifier}.ts` : specifier,
+      context,
+    ),
 });
 
 const { keepStoredDates, parseEventBody, parseEventForm, toFormValues } =
   await import("../lib/eventInput.ts");
 const { checkEventSchedule } = await import("../lib/permissions.ts");
+const { toEventShareEmailContent } = await import("../lib/emails/eventShareEmailContent.ts");
+const { buildEventShareEmailText } = await import("../lib/emails/buildEventShareEmailText.ts");
 
 const ZONES = [
   "Asia/Jerusalem",
@@ -157,6 +167,29 @@ equal(
   "email: time range",
   formatEmailTimeRange(instant, "2026-12-17T00:00:00.000Z"),
   "00:30‏ עד 02:00",
+);
+
+// The share email's rows. Over several days, the space before the time is a
+// plain one: the organization's Outlook shows no gap for `formatDateTime`'s.
+const emailRows = (name: string, startsAt: string, endsAt: string, expected: string) => {
+  const content = toEventShareEmailContent(
+    { title: "", summary: "", startsAt, endsAt, location: { kind: "in_person", venue: "", address: "" } },
+    { recipientName: "", senderName: "", eventUrl: "" },
+  );
+  equal(name, content.when.map(({ label, value }) => `${label}: ${value}`).join("\n"), expected);
+  equal(`${name}, in the text part`, buildEventShareEmailText(content).includes(`\n${expected}\n`), true);
+};
+emailRows(
+  "email: rows over several days",
+  "2026-12-20T11:18:00.000Z",
+  "2026-12-21T12:18:00.000Z",
+  "התחלה: יום ראשון, 20 בדצמבר 2026 בשעה\u002013:18\nסיום: יום שני, 21 בדצמבר 2026 בשעה\u002014:18",
+);
+emailRows(
+  "email: rows on one day",
+  "2026-12-20T11:30:00.000Z",
+  "2026-12-20T12:00:00.000Z",
+  "תאריך: יום ראשון, 20 בדצמבר 2026\nשעה: 13:30\u200F עד 14:00",
 );
 
 /* ------------------------------------------------------ 3. relative labels */

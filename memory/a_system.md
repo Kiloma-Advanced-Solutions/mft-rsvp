@@ -1110,10 +1110,13 @@ in the HTML or in the plain text. Its "when" is a list of labelled rows built
 once by `toEventShareEmailContent()` and printed as is by both parts: a
 same-day event shows "תאריך" and "שעה", and an event that ends on a later
 calendar day in Jerusalem shows "התחלה" and "סיום", each a full date and time.
-The same-day range carries an RLM after the start time, for a lost space whose
-suspected cause is Outlook's text layout; the headers of the email functions in
-[lib/date.ts](../lib/date.ts) explain both, and the organization's Outlook
-rendering is not yet verified.
+Two spaces are kept for the organization's Outlook, where the owner has seen
+both display correctly: the same-day range carries an RLM after the start time,
+and a longer event's rows have a plain space before the time instead of
+`formatDateTime()`'s no-break one, which that Outlook showed as no gap. Why it
+loses them is not established. The comments in [lib/date.ts](../lib/date.ts) and
+[eventShareEmailContent.ts](../lib/emails/eventShareEmailContent.ts) explain
+each.
 
 `npm run email:preview` serves the templates locally; see
 [u_environment.md](u_environment.md).

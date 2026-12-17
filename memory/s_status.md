@@ -71,13 +71,28 @@ decisions in [dec_log.md](dec_log.md), 2026-12-13 and 2026-12-14).
 - **Event-share email fixes** (access notes removed, the RLM in the time
   range, start and end rows for an event over several days) **merged as PR #64
   into `yardenah/events-board` (`73db907`, 2026-12-15).**
+- **The space before the time in that email's "התחלה" and "סיום" rows**
+  (2026-12-17) — on `yardenah/multi-day-email-spacing-fix`, created from
+  `3441bc7`. **Implemented, verified and approved by the owner; it merges into
+  `yardenah/events-board` through its own pull request and is not merged yet.**
+  The organization already runs the same two lines of code, committed there by
+  the owner after seeing them work in its Outlook
+  ([dec_log.md](dec_log.md), 2026-12-17). Only this repository has the comments,
+  the `check:dates` checks and the Memory Bank updates that go with them.
+  - **For the next deployment package:** the organization's baseline is still
+    `3441bc7e03cfedffca9cb41571a6cf17072b9f5f`, but its
+    `lib/emails/eventShareEmailContent.ts` already has those two lines, so that
+    file's checksum there will not match the baseline's. The package's copy adds
+    only the comment above them. The notes must say that the difference is
+    expected and the file may be overwritten, once a comparison shows nothing
+    else in it was changed.
 
 M16 is not complete.
 
 **Multi-day event display** (2026-12-16) — on
-`yardenah/multi-day-event-display`, created from `73db907`. **Implemented,
-verified and approved by the owner (2026-12-17); it merges into
-`yardenah/events-board` through its own pull request. Not merged yet.** The board
+`yardenah/multi-day-event-display`, created from `73db907`. **Approved by the
+owner and merged as PR #65 into `yardenah/events-board` (`3441bc7`,
+2026-12-17), then deployed to the organization by the owner.** The board
 card shows an event over several days as dates without times, the detail page as
 a full start and end, no detail page shows a duration, and every date and
 relative label is Jerusalem's. The owner approved the display in the running
@@ -107,8 +122,9 @@ nobody changed ([dec_log.md](dec_log.md), 2026-12-16, two entries).
 - **Seconds and milliseconds** in a stored date are covered by automated checks
   only (`check:dates` and the in-memory build above): the form enters whole
   minutes, so every date the DEV test stored ended in `.000`.
-- **Not verified:** the organization's environment — its server's time zone, its
-  browsers and its Outlook; a screen reader; browsers other than Chrome.
+- **Not verified:** the screens and the form in the organization's environment,
+  including its server's time zone and its browsers; a screen reader; browsers
+  other than Chrome.
 
 **Unverified:**
 - the real IIS (headers simulated);
@@ -931,12 +947,12 @@ the rendered markup. Outlook 2016 rendering is still not verified. On
 2026-12-13 the owner reported that the `tohenWhite` `data:` URI logo **is**
 displayed in emails received in the organization's real environment (M16-D12);
 the rest of the Outlook 2016 rendering has not been checked by this project.
-The owner also saw the share email's time range as "11:40עד 13:40". Two
-changes of 2026-12-15 ([dec_log.md](dec_log.md)) were checked in Chrome only,
-at desktop and phone widths, and both still have to be verified in the
-organization's Outlook: the RLM in a same-day range, and the "התחלה" and
-"סיום" rows of an event over several days, with the no-break space after
-"בשעה".
+The owner also saw the share email's time range as "11:40עד 13:40", and after
+deploying PR #64 and PR #65 reported from the organization's Outlook
+(2026-12-17) that the RLM fixed the same-day range, that the "התחלה" and "סיום"
+rows had lost the space before the time, and that the rest of the email
+displayed correctly. With a plain space there, the owner reports those rows
+correct too ([dec_log.md](dec_log.md), 2026-12-17).
 
 Sharing needs configuration in every deployment: `EVENTS_APP_BASE_URL` for the
 link at all, and `MAIL_SERVICE_URL`, `EVENTS_MAIL_SENDER_NAME`,
@@ -985,10 +1001,11 @@ Verification requirements and their sources are in
 
 ---
 
-Last updated: 2026-12-17 — multi-day event display and the event form's time
-zone, on `yardenah/multi-day-event-display`, approved by the owner after a test
-against the DEV database; in a pull request, not merged. Before that, 2026-12-15 — event-share email fixes merged as PR #64 (`73db907`); the
-date and time in the organization's Outlook are unverified. The branding
+Last updated: 2026-12-17 — the space before the time in the share email's start
+and end rows, on `yardenah/multi-day-email-spacing-fix`, approved by the owner and
+not merged yet; the organization already has the fix. Before that, multi-day event display
+and the event form's time zone merged as PR #65 (`3441bc7`). Before that,
+2026-12-15 — event-share email fixes merged as PR #64 (`73db907`). The branding
 refinements merged as PR #63 (`bcd03a6`). Before that, PR 2 merged as PR #62
 (`53cdcf1`); branding
 refinements on `yardenah/branding-refinements`: fallback wording,
