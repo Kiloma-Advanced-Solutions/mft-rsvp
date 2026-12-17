@@ -88,14 +88,16 @@ function emailWhen(startsAt: string, endsAt: string): EventShareEmailDetail[] {
       },
     ];
   }
+  // A plain space before the time, on purpose: the organization's Outlook shows
+  // no gap for the no-break space `formatDateTime` puts there.
   return [
     {
       label: EVENT_SHARE_EMAIL_LABELS.start,
-      value: formatDateTime(startsAt),
+      value: formatDateTime(startsAt).replace("\u00A0", " "),
     },
     {
       label: EVENT_SHARE_EMAIL_LABELS.end,
-      value: formatDateTime(endsAt),
+      value: formatDateTime(endsAt).replace("\u00A0", " "),
     },
   ];
 }

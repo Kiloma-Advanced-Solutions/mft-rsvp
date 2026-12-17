@@ -5560,3 +5560,42 @@ form, since both read the same; the API can, with an offset. Dates this moved in
 the past are not repaired and cannot be found automatically: a shifted time
 looks like any other. `check:dates` covers the conversions, the edit and the
 API's formats in five zones.
+
+## 2026-12-17 — The share email's start and end rows use a plain space before the time
+
+Context: after deploying PR #64 and PR #65, the owner reported from the
+organization's Outlook that an event over several days read "20 בדצמבר 2026
+בשעה13:18", in both rows, while the same-day range and the rest of the email
+were correct.
+
+What is known, and how well:
+
+- **Verified:** the content, the rendered HTML and the plain text all hold a
+  space there, U+00A0, with no direction mark beside it. Chrome draws it.
+- **Observed:** the other spaces in the same line are plain and that Outlook
+  shows them, "בדצמבר 2026" among them: a Hebrew letter, a space and digits, as
+  here.
+- **Not established:** why. Two causes fit. Outlook may lay the no-break space
+  out with the left-to-right number, which gives the same picture when forced in
+  Chrome; or the mail service or Outlook may drop the character.
+- **Verified in the organization:** the owner made the two-line change there by
+  hand, reports both rows correct in its Outlook, and committed it.
+
+Decision: `emailWhen()` in
+[eventShareEmailContent.ts](../lib/emails/eventShareEmailContent.ts) replaces
+the no-break space with a plain one, for the HTML and the plain text alike.
+`formatDateTime()` in [lib/date.ts](../lib/date.ts) is unchanged. This
+supersedes the U+00A0 of the 2026-12-15 entry, in the email only.
+
+Rejected: an RLM beside the no-break space, which helps only if direction is the
+cause and then depends on where Outlook splits the text; and a plain space in
+`formatDateTime()`, which would let the detail page leave the time alone on a
+line.
+
+Consequences: on a narrow display the email's time may wrap onto its own line,
+at widths of about 308 to 364px for the dates measured. The owner accepted this;
+the desktop layout is unaffected. Same-day emails and the screens are
+byte-identical to `3441bc7`'s. `check:dates` now covers the email's rows. Until a
+package containing this is applied, the organization's copy of the file differs
+from this repository's; [s_status.md](s_status.md) says what the next package's
+notes must state.
