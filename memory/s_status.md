@@ -49,9 +49,8 @@ decisions in [dec_log.md](dec_log.md), 2026-12-13 and 2026-12-14).
 
 - **Branding refinements** ("fix: refine application and email branding")
   are on `yardenah/branding-refinements`, created from `53cdcf1`. The owner
-  approved them and authorized their commit (2026-12-15). They merge into
-  `yardenah/events-board` through their own pull request. **Not merged
-  yet.**
+  approved them and authorized their commit (2026-12-15). **Merged as PR #63
+  into `yardenah/events-board` (`bcd03a6`, 2026-12-15).**
   - **Implemented:**
     - the fallback sentence "אם הכפתור אינו עובד, ניתן ללחוץ על הקישור." (M16-D29);
     - `docs/brand/events-board-logo-transparent.svg`, which is the master
@@ -66,11 +65,50 @@ decisions in [dec_log.md](dec_log.md), 2026-12-13 and 2026-12-14).
     the favicon and the email logo.
   - The comprehensive review and final verification are done
     (2026-12-15), including the full CLAUDE.md chain.
-  - **Review and merge of the pull request are pending.**
   - Not verified: the organization's Outlook, real mail delivery, the real
     IIS and the organization's browsers.
 
+- **Event-share email fixes** (access notes removed, the RLM in the time
+  range, start and end rows for an event over several days) **merged as PR #64
+  into `yardenah/events-board` (`73db907`, 2026-12-15).**
+
 M16 is not complete.
+
+**Multi-day event display** (2026-12-16) — on
+`yardenah/multi-day-event-display`, created from `73db907`. **Implemented,
+verified and approved by the owner (2026-12-17); it merges into
+`yardenah/events-board` through its own pull request. Not merged yet.** The board
+card shows an event over several days as dates without times, the detail page as
+a full start and end, no detail page shows a duration, and every date and
+relative label is Jerusalem's. The owner approved the display in the running
+application. **The event form's time zone** was then added to the same branch:
+the form reads and writes Jerusalem time, and an edit never re-sends a date
+nobody changed ([dec_log.md](dec_log.md), 2026-12-16, two entries).
+- **Mock data** (the real components in an isolated copy, fixed clock): the
+  board and detail page at 320, 375 and 1440 px in both themes, as a member;
+  the host's detail page and approval queue at 1440 and 375 px; the same page
+  text from servers in UTC and in Jerusalem.
+- **DEV** (read-only, a development server in UTC): every board card and its
+  detail page, 45 as an organizer and 40 as a member, 14 and 11 of them over
+  several days.
+- **The email**: HTML and plain text byte-identical to `73db907`'s, again after
+  the form's change.
+- **The form** (the real form, pages and API routes in an isolated production
+  build, with the session and the store replaced by in-memory ones): creating,
+  editing and the request bodies in Chrome set to Israel, UTC, London and Los
+  Angeles, against servers in Israel time and in UTC.
+- **The form against the real DEV SQL Server** (2026-12-17, with the owner's
+  approval to write one event): the real interface, API and database, nothing
+  replaced. One draft was created, then saved with only a new title and with only
+  a new end, in Chrome set to Israel and again set to London. `StartsAt` and
+  `EndsAt` were read back after each save: neither moved with the title, and only
+  the end moved with the end. Every other event, registration and user was the
+  same before and after. The draft, "TZ smoke test 3", is still on DEV.
+- **Seconds and milliseconds** in a stored date are covered by automated checks
+  only (`check:dates` and the in-memory build above): the form enters whole
+  minutes, so every date the DEV test stored ended in `.000`.
+- **Not verified:** the organization's environment — its server's time zone, its
+  browsers and its Outlook; a screen reader; browsers other than Chrome.
 
 **Unverified:**
 - the real IIS (headers simulated);
@@ -438,7 +476,9 @@ not started (M10).
 Since C4, a new or moved start must be in the future, a draft whose start has
 passed cannot be published until it is moved, and a published event that has
 started or a cancelled one keeps its dates — the form shows them disabled and
-says why. The rules are in [TASKS.md](../TASKS.md) §4 "Scheduling".
+says why. The rules are in [TASKS.md](../TASKS.md) §4 "Scheduling". The form's
+dates are Jerusalem's on any computer, and a date nobody changed stays exactly as
+stored.
 
 Since C5, deleting an event is **soft**. The event row
 stays, stamped with `DeletedAt`, and from then on it does not exist for anyone
@@ -816,10 +856,35 @@ Concurrent edits to the same event are last-write-wins: `EventRecord` carries no
 version, so M4 did not attempt optimistic concurrency, and M6 kept that. Named,
 not solved.
 
-The edit form's dates are produced in the server's time zone and read back in
-the browser's. When the two differ, an untouched date on an event whose dates
-may still change is re-sent shifted. C4 keeps it from blocking edits of a
-started or cancelled event — those dates are not sent — but does not fix it.
+Until 2026-12-16 the edit form could move an event's stored dates by the
+difference between the server's and the browser's time zones, or by an hour in
+autumn's repeated one. That is fixed, but dates it moved earlier are still
+stored as moved, and nothing in the data tells them from dates a host chose. If
+the server or a host's browser was ever outside Israel time, only the hosts can
+say which events are wrong.
+
+From the form, an event cannot be moved between autumn's two 01:30s: both read
+the same, so the stored one is kept. A time the spring change skips is saved an
+hour later without a message. Both accepted by the owner on 2026-12-16.
+
+An event over several days counts as past from its start: it moves to "עברו",
+is labelled "עבר" and closes registration while it is still running. So does any
+other event in progress. Deferred by the owner to a pull request of its own on
+2026-12-16. What the investigation found, for that task:
+- The board's sections, the "עבר" badge and the headcount read
+  `isPast(event.startsAt)` directly; every action rule in
+  [lib/permissions.ts](../lib/permissions.ts), and publishing, reads the same
+  predicate. The board can move to the end time on its own, leaving `isPast` and
+  the rules as they are.
+- The board's two ordering helpers also order the cancelled section, so they
+  would have to be separated. The empty past section says events move there when
+  they start, and six messages say "האירוע כבר עבר" of an event that has only
+  started.
+- Proposed, **not decided**: an event is past once it has ended, and
+  registration still closes at the start.
+- Open, **not decided**: the badge of an event in progress; where it sorts, and
+  whether a weeks-long one may stay first; a draft whose start has passed but
+  not its end; and the relative day on its page, "אתמול" on the second day.
 
 A request left pending on an event that has been cancelled or has already
 started can no longer be decided by anyone, which is the accepted cost of
@@ -920,18 +985,16 @@ Verification requirements and their sources are in
 
 ---
 
-Last updated: 2026-12-15 — event-share email fixes (access notes removed,
-RLM in the time range, start and end rows for an event over several days) on
-`yardenah/event-sharing-email-fixes`, in PR #64 into `yardenah/events-board`,
-open and awaiting review; the date and time in the organization's Outlook
-are unverified. The branding refinements merged as
-PR #63 (`bcd03a6`). Before that, PR 2 merged as PR #62
+Last updated: 2026-12-17 — multi-day event display and the event form's time
+zone, on `yardenah/multi-day-event-display`, approved by the owner after a test
+against the DEV database; in a pull request, not merged. Before that, 2026-12-15 — event-share email fixes merged as PR #64 (`73db907`); the
+date and time in the organization's Outlook are unverified. The branding
+refinements merged as PR #63 (`bcd03a6`). Before that, PR 2 merged as PR #62
 (`53cdcf1`); branding
 refinements on `yardenah/branding-refinements`: fallback wording,
 transparent SVG derivative, favicon (variant C) and transparent email
 logo approved, implemented, reviewed and verified; the owner authorized
-their commit and a pull request into `yardenah/events-board`, whose review
-and merge are pending. Before that, 2026-12-14 — M16 PR 1 merged (PR #61, `1864825`); PR2-S1
+their commit and the pull request (PR #63). Before that, 2026-12-14 — M16 PR 1 merged (PR #61, `1864825`); PR2-S1
 (logo and favicon) implemented, verified locally and approved by the owner;
 PR2-S2 (email branding) complete, with a 32×32 decorative logo, and
 approved; PR2-S3 (sidebar logo) complete and approved; PR 2 reviewed,

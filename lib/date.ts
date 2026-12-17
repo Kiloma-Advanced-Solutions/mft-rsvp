@@ -10,36 +10,103 @@
  * `he-IL` resolves to Latin digits, so a date still looks like "24" and the
  * calendar tile keeps its design.
  *
+ * The time zone is pinned too, to Asia/Jerusalem: the people reading are in
+ * Israel, and neither the server's own zone nor the browser's is assumed.
+ * Every calendar day, date and time shown comes from it -- on the screens, in
+ * the email and in the relative labels -- so none of them can disagree about
+ * which day it is, and the event form's `datetime-local` values are read and
+ * written in it too. Daylight saving is the zone database's job: `Intl` applies
+ * whichever offset Jerusalem had on the date, so there is no offset here to
+ * keep in step.
+ *
  * The `relative*` helpers read the clock, so they belong in Server Components
  * or in an effect. Calling them during a client render can also drift from what
  * the server produced.
  */
 
-import { hebrewAnd } from "./labels";
-
 const LOCALE = "he-IL";
+const TIME_ZONE = "Asia/Jerusalem";
 
-const MINUTE_MS = 60 * 1000;
-const HOUR_MS = 60 * MINUTE_MS;
-const DAY_MS = 24 * HOUR_MS;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-const dayNumber = new Intl.DateTimeFormat(LOCALE, { day: "numeric" });
-const monthShort = new Intl.DateTimeFormat(LOCALE, { month: "short" });
-const weekdayShort = new Intl.DateTimeFormat(LOCALE, { weekday: "short" });
+const dayNumber = new Intl.DateTimeFormat(LOCALE, {
+  day: "numeric",
+  timeZone: TIME_ZONE,
+});
+const monthShort = new Intl.DateTimeFormat(LOCALE, {
+  month: "short",
+  timeZone: TIME_ZONE,
+});
+const weekdayShort = new Intl.DateTimeFormat(LOCALE, {
+  weekday: "short",
+  timeZone: TIME_ZONE,
+});
+const dayAndMonth = new Intl.DateTimeFormat(LOCALE, {
+  day: "numeric",
+  month: "long",
+  timeZone: TIME_ZONE,
+});
 const dateLong = new Intl.DateTimeFormat(LOCALE, {
   weekday: "long",
   day: "numeric",
   month: "long",
+  timeZone: TIME_ZONE,
 });
 const dateWithYear = new Intl.DateTimeFormat(LOCALE, {
   day: "numeric",
   month: "long",
   year: "numeric",
+  timeZone: TIME_ZONE,
+});
+const dateLongWithYear = new Intl.DateTimeFormat(LOCALE, {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: TIME_ZONE,
 });
 const timeOnly = new Intl.DateTimeFormat(LOCALE, {
   hour: "2-digit",
   minute: "2-digit",
+  timeZone: TIME_ZONE,
 });
+/** An instant's clock reading in Jerusalem, field by field, for the form. */
+const wallClock = new Intl.DateTimeFormat("en-US", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+  timeZone: TIME_ZONE,
+});
+/** "2026-08-24" -- compared and counted with, never shown. */
+const dayKey = new Intl.DateTimeFormat("en-CA", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  timeZone: TIME_ZONE,
+});
+
+/**
+ * An instant's calendar day in Jerusalem, for grouping and comparing:
+ * "2026-08-24". `toISOString()` would be wrong here — it shifts into UTC and
+ * can move an evening event to the next day.
+ */
+export function toDayKey(iso: string): string {
+  return dayKey.format(new Date(iso));
+}
+
+/**
+ * Whether an event starts and ends on the same calendar day in Jerusalem --
+ * the day people call it, not the UTC day and not "under 24 hours". 23:30 to
+ * 00:30 is two days; 00:30 to 02:00 is one, though in UTC it starts the day
+ * before. The board, the detail page and the email all decide through this.
+ */
+export function isSameDay(startIso: string, endIso: string): boolean {
+  return toDayKey(startIso) === toDayKey(endIso);
+}
 
 /** "24" — the big number on a date block. */
 export function formatDayNumber(iso: string): string {
@@ -84,36 +151,62 @@ export function formatTimeRange(startIso: string, endIso: string): string {
   return `\u2066${formatTime(startIso)} – ${formatTime(endIso)}\u2069`;
 }
 
-/** "שעה ו-30 דקות", "45 דקות", "3 שעות" */
-export function formatDuration(startIso: string, endIso: string): string {
-  const ms = new Date(endIso).getTime() - new Date(startIso).getTime();
-  if (ms <= 0) return "—";
+/**
+ * "16–17 בדצמבר", "31 בינואר עד 2 בפברואר", "30 בדצמבר עד 2 בינואר 2027": the
+ * dates of an event that ends on a later day (`isSameDay` is false), without
+ * its times -- for the board's card, where the detail page has the rest.
+ *
+ * The two day numbers are isolated left-to-right for the reason
+ * `formatTimeRange` gives. The longer forms are joined by a Hebrew word, which
+ * pins their order by itself.
+ *
+ * Across a new year the end carries its year, and the start's is the one
+ * before it. That only holds while the range is shorter than a year, and
+ * nothing limits an event's length, so a longer one names both:
+ * "16 בדצמבר 2026 עד 17 בדצמבר 2027".
+ */
+export function formatDateRange(startIso: string, endIso: string): string {
+  const [startYear, startMonth, startDay] = toDayKey(startIso).split("-");
+  const [endYear, endMonth, endDay] = toDayKey(endIso).split("-");
+  const start = new Date(startIso);
+  const end = new Date(endIso);
 
-  const hours = Math.floor(ms / HOUR_MS);
-  const minutes = Math.round((ms % HOUR_MS) / MINUTE_MS);
+  if (startYear === endYear) {
+    const endDate = dayAndMonth.format(end);
+    if (startMonth !== endMonth) return `${dayAndMonth.format(start)} עד ${endDate}`;
+    return endDate.replace(
+      /^\d+/,
+      (day) => `\u2066${dayNumber.format(start)}–${day}\u2069`,
+    );
+  }
 
-  if (hours === 0) return minuteCount(minutes);
-  if (minutes === 0) return hourCount(hours);
-  return `${hourCount(hours)} ${hebrewAnd(minuteCount(minutes))}`;
+  const underAYear =
+    Number(endYear) - Number(startYear) === 1 &&
+    `${startMonth}-${startDay}` > `${endMonth}-${endDay}`;
+  const startDate = (underAYear ? dayAndMonth : dateWithYear).format(start);
+  return `${startDate} עד ${dateWithYear.format(end)}`;
+}
+
+/**
+ * "יום רביעי, 16 בדצמבר 2026 בשעה 15:02": one end of an event that spans more
+ * than one day, complete on its own. The detail page and the email both show
+ * it.
+ *
+ * The space after "בשעה" is U+00A0, so a narrow screen never leaves the time
+ * alone on the next line. It follows a Hebrew word, so it is not the space
+ * after digits that needs an RLM in `formatEmailTimeRange`; the line starts
+ * with Hebrew, not with a number, for the same reason.
+ */
+export function formatDateTime(iso: string): string {
+  const date = new Date(iso);
+  return `${dateLongWithYear.format(date)} בשעה\u00A0${timeOnly.format(date)}`;
 }
 
 /**
  * Hebrew counts one and two differently from everything above them -- two is a
  * dual form, not a numeral -- so a count cannot be pasted in front of a noun
- * the way `${n}h` can. Every counted phrase below goes through one of these.
+ * the way `${n}d` can. Every counted phrase below goes through one of these.
  */
-function hourCount(n: number): string {
-  if (n === 1) return "שעה";
-  if (n === 2) return "שעתיים";
-  return `${n} שעות`;
-}
-
-function minuteCount(n: number): string {
-  if (n === 1) return "דקה";
-  if (n === 2) return "שתי דקות";
-  return `${n} דקות`;
-}
-
 function dayCount(n: number): string {
   if (n === 1) return "יום";
   if (n === 2) return "יומיים";
@@ -134,75 +227,14 @@ function monthCount(n: number): string {
 
 /* ------------------------------------------------------------------ email */
 
-/*
-  Email is read later, somewhere else, so it cannot borrow the formatters above:
-  they use the process's own time zone, which is fine for a page rendered and
-  read on the same machine and wrong for a message rendered on a server in UTC.
-  These name their zone, so an email says the same time wherever it was
-  rendered. Apart from the board's greeting below, they are the only ones that
-  do -- the screens' formatters are unchanged.
-
-  Daylight saving is the zone database's job: `Intl` applies whichever offset
-  Jerusalem had on the event's date, so there is no offset to keep in step.
-*/
-const EMAIL_TIME_ZONE = "Asia/Jerusalem";
-
-const emailDate = new Intl.DateTimeFormat(LOCALE, {
-  weekday: "long",
-  day: "numeric",
-  month: "long",
-  year: "numeric",
-  timeZone: EMAIL_TIME_ZONE,
-});
-const emailTime = new Intl.DateTimeFormat(LOCALE, {
-  hour: "2-digit",
-  minute: "2-digit",
-  timeZone: EMAIL_TIME_ZONE,
-});
-/** "2026-10-18" -- only compared, never shown. */
-const emailDayKey = new Intl.DateTimeFormat("en-CA", {
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  timeZone: EMAIL_TIME_ZONE,
-});
-
-/**
- * Whether an event starts and ends on the same calendar day in Jerusalem --
- * the day the email names, not the UTC day and not "under 24 hours". 23:30 to
- * 00:30 is two days; 00:30 to 02:00 is one, though in UTC it starts the day
- * before.
- */
-export function isSameEmailDay(startIso: string, endIso: string): boolean {
-  return (
-    emailDayKey.format(new Date(startIso)) ===
-    emailDayKey.format(new Date(endIso))
-  );
-}
-
-/** "יום ראשון, 18 באוקטובר 2026", in Jerusalem time. */
+/** "יום ראשון, 18 באוקטובר 2026" */
 export function formatEmailDate(iso: string): string {
-  return emailDate.format(new Date(iso));
+  return dateLongWithYear.format(new Date(iso));
 }
 
 /**
- * "יום רביעי, 16 בדצמבר 2026 בשעה 15:02", in Jerusalem time: one end of an
- * event that spans more than one day, complete on its own.
- *
- * The space after "בשעה" is U+00A0, so a narrow screen never leaves the time
- * alone on the next line. It follows a Hebrew word, so it is not the space
- * after digits that needs an RLM in `formatEmailTimeRange`; the line starts
- * with Hebrew, not with a number, for the same reason.
- */
-export function formatEmailDateTime(iso: string): string {
-  const date = new Date(iso);
-  return `${emailDate.format(date)} בשעה\u00A0${emailTime.format(date)}`;
-}
-
-/**
- * "09:30 עד 17:00", in Jerusalem time. Only for an event that starts and ends
- * on the same day (`isSameEmailDay`); a longer event is shown as two
- * `formatEmailDateTime` rows instead.
+ * "09:30 עד 17:00". Only for an event that starts and ends on the same day
+ * (`isSameDay`); a longer event is shown as two `formatDateTime` rows instead.
  *
  * Joined by a word rather than a dash, which is what lets it drop the bidi
  * isolates `formatTimeRange` relies on: a dash between two numbers is neutral,
@@ -222,8 +254,8 @@ export function formatEmailDateTime(iso: string): string {
  * it fixes the organization's Outlook has not been verified.
  */
 export function formatEmailTimeRange(startIso: string, endIso: string): string {
-  const startTime = emailTime.format(new Date(startIso));
-  const endTime = emailTime.format(new Date(endIso));
+  const startTime = timeOnly.format(new Date(startIso));
+  const endTime = timeOnly.format(new Date(endIso));
   return `${startTime}\u200F עד ${endTime}`;
 }
 
@@ -232,16 +264,10 @@ export function formatEmailTimeRange(startIso: string, endIso: string): string {
 /** The four parts of the day the board's greeting knows. */
 export type PartOfDay = "morning" | "noon" | "evening" | "night";
 
-/*
-  The one screen value in Jerusalem time rather than the process's own zone,
-  for the reason the email formatters give: the people greeted are in Israel,
-  and the server's zone is not assumed. Daylight saving is the zone database's
-  job here too.
-*/
 const jerusalemHour = new Intl.DateTimeFormat("en-GB", {
   hour: "numeric",
   hourCycle: "h23",
-  timeZone: EMAIL_TIME_ZONE,
+  timeZone: TIME_ZONE,
 });
 
 /**
@@ -263,13 +289,17 @@ export function isPast(iso: string): boolean {
   return new Date(iso).getTime() < Date.now();
 }
 
-/** Whole calendar days between today and the given date. Negative is the past. */
+/**
+ * Whole calendar days between today and the given date, in Jerusalem. Negative
+ * is the past.
+ *
+ * Counted between the two days' keys, which parse as UTC midnights and so are
+ * always a multiple of 24 hours apart. Jerusalem's own midnights are not: the
+ * day the clocks change has 23 or 25 hours.
+ */
 export function daysUntil(iso: string): number {
-  const target = new Date(iso);
-  target.setHours(0, 0, 0, 0);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return Math.round((target.getTime() - today.getTime()) / DAY_MS);
+  const today = toDayKey(new Date().toISOString());
+  return (Date.parse(toDayKey(iso)) - Date.parse(today)) / DAY_MS;
 }
 
 /** "היום", "מחר", "בעוד 4 ימים", "לפני 3 ימים", "בעוד 3 שבועות". */
@@ -295,29 +325,68 @@ export function formatRelativeDay(iso: string): string {
   return `לפני ${monthCount(Math.round(ago / 30))}`;
 }
 
+/* ------------------------------------------------------------- event form */
+
+/** What a clock in Jerusalem reads at an instant, as numbers. */
+function jerusalemWallClock(time: number) {
+  const parts = wallClock.formatToParts(time);
+  const read = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((part) => part.type === type)?.value);
+  return {
+    year: read("year"),
+    month: read("month"),
+    day: read("day"),
+    hour: read("hour"),
+    minute: read("minute"),
+    second: read("second"),
+  };
+}
+
+/** How far ahead of UTC Jerusalem is at an instant, in milliseconds. */
+function jerusalemOffset(time: number): number {
+  const wholeSecond = Math.floor(time / 1000) * 1000;
+  const { year, month, day, hour, minute, second } = jerusalemWallClock(wholeSecond);
+  // Set field by field: `Date.UTC` reads a year under 100 as 19xx.
+  const asUtc = new Date(0);
+  asUtc.setUTCFullYear(year, month - 1, day);
+  asUtc.setUTCHours(hour, minute, second);
+  return asUtc.getTime() - wholeSecond;
+}
+
 /**
- * Key for grouping events into calendar days: "2026-08-24" in local time.
- * `toISOString()` would be wrong here — it shifts into UTC and can move an
- * evening event to the next day.
+ * An instant as `<input type="datetime-local">` expects it: Jerusalem's date
+ * and time, to the minute, whatever zone this runs in.
  */
-export function toDayKey(iso: string): string {
-  const date = new Date(iso);
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
-}
-
-/** ISO string trimmed to what `<input type="datetime-local">` expects. */
 export function toDateTimeLocalValue(iso: string): string {
-  const date = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return (
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
-    `T${pad(date.getHours())}:${pad(date.getMinutes())}`
-  );
+  const { year, month, day, hour, minute } = jerusalemWallClock(Date.parse(iso));
+  const pad = (n: number, length = 2) => String(n).padStart(length, "0");
+  return `${pad(year, 4)}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}`;
 }
 
-/** The inverse: a `datetime-local` value back to a full ISO timestamp. */
+/**
+ * The inverse: a date and time with no zone, read as Jerusalem's, as a full ISO
+ * timestamp. The same value is the same instant on any server and in any
+ * browser.
+ *
+ * Two local times a year have no single answer, and both follow what
+ * `new Date()` does for a computer in Israel. A time the clocks skip in spring
+ * moves forward -- 02:30 becomes 03:30 -- and a time that happens twice in
+ * autumn is the earlier one. So an instant in the second of the repeated hours
+ * does not survive a round trip, which is one reason the form never re-sends a
+ * date nobody changed.
+ */
 export function fromDateTimeLocalValue(value: string): string {
-  return new Date(value).toISOString();
+  // The typed digits as though they were UTC; what is left is the offset. A day
+  // either side is always clear of a clock change on the date itself.
+  const typed = Date.parse(`${value}Z`);
+  const before = jerusalemOffset(typed - DAY_MS);
+  const after = jerusalemOffset(typed + DAY_MS);
+
+  // The offset from before a change answers both odd cases: it picks the
+  // earlier of two, and carries a skipped time forward. The later offset is
+  // right only where the time really is on the far side of the change.
+  const usesLater =
+    jerusalemOffset(typed - before) !== before &&
+    jerusalemOffset(typed - after) === after;
+  return new Date(typed - (usesLater ? after : before)).toISOString();
 }

@@ -197,9 +197,12 @@ export default async function EventDetailPage({
       {editing ? (
         // The form sets out its own section cards.
         <EventForm
-          mode={{ kind: "edit", eventId: event.id }}
-          // Converted on the server, so the client never recomputes a
-          // `datetime-local` value and cannot disagree about the timezone.
+          mode={{
+            kind: "edit",
+            eventId: event.id,
+            startsAt: event.startsAt,
+            endsAt: event.endsAt,
+          }}
           initialValues={toFormValues(event)}
           scheduleLock={scheduleLock(event)}
         />
@@ -305,23 +308,13 @@ function isEditing(value: string | string[] | undefined): boolean {
 }
 
 /**
- * Why the form's dates are locked, with the stored dates it validates them as,
- * or `undefined` when they may change. Decided here, on the server, by the
- * same rule the `PATCH` route runs; the form only disables what this says is
- * locked.
+ * Why the form's dates are locked, or `undefined` when they may change. Decided
+ * here, on the server, by the same rule the `PATCH` route runs; the form only
+ * disables what this says is locked.
  */
-function scheduleLock(
-  event: EventRecord,
-):
-  | { reason: ScheduleLockReason; startsAt: string; endsAt: string }
-  | undefined {
+function scheduleLock(event: EventRecord): ScheduleLockReason | undefined {
   const availability = getScheduleAvailability(event, Date.now());
-  if (availability.state !== "locked") return undefined;
-  return {
-    reason: availability.reason,
-    startsAt: event.startsAt,
-    endsAt: event.endsAt,
-  };
+  return availability.state === "locked" ? availability.reason : undefined;
 }
 
 /** Plain text, with blank lines separating paragraphs — see `EventRecord`. */

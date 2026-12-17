@@ -3,18 +3,21 @@ import type { IconName } from "@/components/ui";
 import { cx } from "@/lib/cx";
 import {
   formatDateLong,
+  formatDateRange,
+  formatDateTime,
   formatDayNumber,
-  formatDuration,
   formatMonthShort,
   formatRelativeDay,
   formatTimeRange,
   formatWeekdayShort,
   isPast,
+  isSameDay,
 } from "@/lib/date";
 import {
   ACCESS_LABELS,
   CAPACITY_LABELS,
   CATEGORY_LABELS,
+  DETAIL_LABELS,
   EVENT_STATUS_LABELS,
   EVENT_STATUS_TONES,
   LOCATION_KIND_LABELS,
@@ -198,7 +201,11 @@ export function ViewerRegistrationBadge({
   return <RegistrationBadge status={status} size={size} />;
 }
 
-/** Compact "when + where" line for cards. */
+/**
+ * Compact "when + where" line for cards. An event that ends on a later day
+ * shows its dates and no times: two times beside one date tile read as hours
+ * on that day. The detail page has both ends in full.
+ */
 export function EventMetaLine({
   event,
   className,
@@ -206,12 +213,16 @@ export function EventMetaLine({
   event: Pick<EventRecord, "startsAt" | "endsAt" | "location">;
   className?: string;
 }) {
+  const sameDay = isSameDay(event.startsAt, event.endsAt);
+
   return (
     <div className={cx(styles.metaList, className)}>
       <span className={styles.metaItem}>
-        <Icon name="clock" size="sm" />
+        <Icon name={sameDay ? "clock" : "calendar"} size="sm" />
         <span className={styles.metaText}>
-          {formatTimeRange(event.startsAt, event.endsAt)}
+          {sameDay
+            ? formatTimeRange(event.startsAt, event.endsAt)
+            : formatDateRange(event.startsAt, event.endsAt)}
         </span>
       </span>
       <span className={styles.metaItem}>
@@ -225,9 +236,10 @@ export function EventMetaLine({
 }
 
 /**
- * Expanded when/where/duration block for the detail page: each fact beside its
- * icon in a small tile. A cancelled event's date is struck through, the same
- * as its date block on the board.
+ * Expanded when/where block for the detail page: each fact beside its icon in
+ * a small tile. An event that ends on a later day shows its start and its end,
+ * each a complete date and time. A cancelled event's dates are struck through,
+ * the same as its date block on the board.
  */
 export function EventMetaDetails({
   event,
@@ -236,24 +248,37 @@ export function EventMetaDetails({
   event: Pick<EventRecord, "startsAt" | "endsAt" | "location" | "status">;
   className?: string;
 }) {
+  const struck = event.status === "cancelled" ? styles.struck : undefined;
+
   return (
     <div className={cx(styles.facts, className)}>
       <div className={styles.fact}>
         <span className={styles.factIcon}>
           <Icon name="calendar" />
         </span>
-        <span className={styles.factText}>
-          <span
-            className={event.status === "cancelled" ? styles.struck : undefined}
-          >
-            {formatDateLong(event.startsAt)}
+        {isSameDay(event.startsAt, event.endsAt) ? (
+          <span className={styles.factText}>
+            <span className={struck}>{formatDateLong(event.startsAt)}</span>
+            <span className={styles.factSub}>
+              {formatTimeRange(event.startsAt, event.endsAt)} ·{" "}
+              {formatRelativeDay(event.startsAt)}
+            </span>
           </span>
-          <span className={styles.factSub}>
-            {formatTimeRange(event.startsAt, event.endsAt)} ·{" "}
-            {formatDuration(event.startsAt, event.endsAt)} ·{" "}
-            {formatRelativeDay(event.startsAt)}
+        ) : (
+          <span className={styles.factText}>
+            <span>
+              <span className={styles.factLabel}>{DETAIL_LABELS.start}</span>{" "}
+              <span className={struck}>{formatDateTime(event.startsAt)}</span>
+            </span>
+            <span>
+              <span className={styles.factLabel}>{DETAIL_LABELS.end}</span>{" "}
+              <span className={struck}>{formatDateTime(event.endsAt)}</span>
+            </span>
+            <span className={styles.factSub}>
+              {formatRelativeDay(event.startsAt)}
+            </span>
           </span>
-        </span>
+        )}
       </div>
 
       <div className={styles.fact}>

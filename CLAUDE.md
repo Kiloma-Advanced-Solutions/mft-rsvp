@@ -99,7 +99,7 @@ call a pending request.
 ```bash
 npm run typecheck && npm run lint && npm run build && npm run check:tsql \
   && npm run check:logging && npm run check:redaction && npm run check:auth \
-  && npm run check:env
+  && npm run check:env && npm run check:dates
 ```
 
 `check:tsql` holds application SQL to the SQL Server 2008 R2 feature floor —
@@ -112,6 +112,10 @@ development-only personas and local identity, page redirects, `fetchJson`'s
 reload); it needs no database or server either. `check:env` holds the
 three-file environment layout, the database scripts' loading, the seed and
 reset guards and Git's exclusion of real env files; it needs no database.
+`check:dates` holds every date shown, and every date typed into the event form
+or sent to its API without a zone, to Asia/Jerusalem whatever zone the server or
+the browser runs in, the relative labels across midnight and clock changes, and
+an edit to leaving untouched dates exactly as stored; it needs no database.
 
 Then click through the app as at least two personas — one organizer and one
 member. Most of the bugs in this project are visible only when you switch.

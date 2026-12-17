@@ -191,6 +191,10 @@
   color: var(--color-text-muted);
 }
 
+.factLabel {
+  color: var(--color-text-muted);
+}
+
 /*
   Underlined, not only coloured: on a hybrid event the link shares its line
   with the venue, and the link colour alone is under 3:1 against the text

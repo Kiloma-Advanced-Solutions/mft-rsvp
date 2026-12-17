@@ -5463,3 +5463,100 @@ Consequences: same-day HTML and plain text are byte-identical to those of
 changes: the event page and the board card still show a multi-day event as
 its start date and a time range, which is deferred. Verified in Chrome at 700, 380, 320 and 300px, with no overflow
 and "בשעה" never parted from its time; the organization's Outlook is not.
+
+## 2026-12-16 — An event over several days shows its dates on the board and both ends on its page; every date is Jerusalem's
+
+Context: the board and the detail page showed an event from 16 December 15:02
+to 17 December 15:03 as its start date and "15:02 – 15:03", which reads as one
+minute, or as daily hours. The 2026-12-15 entry fixed this in the email and
+deferred the screens. Both screens also formatted dates in the server's own
+zone, so a server in UTC would have shown 13:02, and at 01:00 in Jerusalem it
+called an event later that same day "מחר".
+
+Decision, approved by the owner from rendered comparisons:
+
+- **Board card ("1A").** The tile keeps the start date. An event over several
+  days replaces the clock and times with a calendar icon and its dates, no
+  times: "16–17 בדצמבר", "31 בינואר עד 2 בפברואר", "30 בדצמבר עד 2 בינואר
+  2027". A range of a year or more names both years, because nothing limits an
+  event's length and the end's year alone would misdate the start. Same-day
+  cards are unchanged.
+- **Detail page ("A2").** "התחלה" and "סיום", each a full date and time, then
+  the relative day; a cancelled event has both struck through.
+- **No duration on any detail page**, same-day ones included: both times are
+  already there. `formatDuration`, `hourCount` and `minuteCount` had no other
+  caller and are removed, and with them a rounding defect ("שעה ו-60 דקות" for
+  times holding seconds), which was not fixed separately. No duration rule
+  depended on them.
+- **One zone.** `lib/date.ts` has one `TIME_ZONE`, and the screens, the email,
+  the greeting and the relative labels all use it. `daysUntil()` counts between
+  Jerusalem calendar days rather than dividing elapsed time. Its one caller is
+  `formatRelativeDay()`, which only the detail page and the approval queue use,
+  both to display; its wording and ranges are unchanged.
+
+Rejected for the card: times as well as dates, which the owner found too much
+for scanning; the end date alone; the range inside the tile, too small across a
+month; and a double-width tile, which takes the title's room.
+
+Rationale: the board is for scanning and the page has the exact times. Sharing
+follows use: `isSameDay` (formerly `isSameEmailDay`) and `formatDateTime`
+(formerly `formatEmailDateTime`) say the same thing on screen and in mail. The
+card's range, the screens' time range and the email's date and time range stay
+separate, since their bidi needs and contents differ. `toDayKey` is kept for
+the calendar view in `TASKS.md`; it now returns the Jerusalem day and is what
+`isSameDay` and `daysUntil` compare, so there is one notion of a day.
+
+Consequences: an event that crosses midnight, or ends exactly at it, is several
+days on the card however short it is, and its times are only on its page. The
+owner accepted this; there is no special case for it. The email's HTML and
+plain text are byte-identical to `73db907`'s. Lifecycle, registration and
+sorting are untouched, so an event over several days still counts as past from
+its start; that is deferred ([s_status.md](s_status.md)). The event form is the
+next entry. `npm run check:dates` is new and joins the chain in
+[CLAUDE.md](../CLAUDE.md).
+
+## 2026-12-16 — The event form reads and writes Jerusalem time, and never re-sends a date nobody changed
+
+Context: the form turned a stored date into its input in the server's zone and
+turned the input back into a timestamp in the browser's. Where the two
+differed, saving only a new title moved the event: a server in UTC and a
+browser in Israel stored it two hours early in winter and three in summer, with
+no message, and refused the edit outright when the event was to start within
+those hours. A new event typed in a browser abroad was stored at that zone's
+time. Even with both in Israel, an event starting in the second of autumn's two
+01:30s moved an hour earlier on any save, and one whose start and end share a
+minute could not be saved at all. The 2026-10-25 entry named the mismatch and
+left it.
+
+Decision, approved by the owner:
+
+- **A date and time without a zone is Jerusalem's**, on every server and in
+  every browser: `toDateTimeLocalValue()` and `fromDateTimeLocalValue()` in
+  [lib/date.ts](../lib/date.ts) go through the same `TIME_ZONE` as every date
+  shown. The start picker's minimum follows.
+- **The API reads a local date and time the same way**, where it used to follow
+  the server's zone. This is a deliberate change of meaning, on a server outside
+  Israel only: the one caller in the product, the form, always sends UTC. A
+  value with `Z` or an offset keeps its meaning, and what is accepted and
+  refused, and the request and response shapes, are unchanged. Storage stays
+  UTC.
+- **A date that reads as it did when the form opened is kept**, never touched or
+  changed and put back alike: it is validated as the exact stored timestamp and
+  left out of the `PATCH`, each date on its own (`keepStoredDates()` in
+  [lib/eventInput.ts](../lib/eventInput.ts)). This is what locked dates already
+  did, extended to all. The route still fills in what is left out and judges the
+  event as it would be, so no schedule rule is relaxed.
+- **Clock changes.** A time the spring change skips moves forward, 02:30 to
+  03:30, with no error or warning. A typed time that happens twice in autumn is
+  the earlier one, with no way to choose. Both are what a browser in Israel
+  already did.
+
+Rejected: correcting only what the form shows, which would still lose seconds
+and move events out of the second repeated hour; and a date library, for one
+conversion `Intl` can answer.
+
+Consequences: an event cannot be moved between the two repeated hours from the
+form, since both read the same; the API can, with an offset. Dates this moved in
+the past are not repaired and cannot be found automatically: a shifted time
+looks like any other. `check:dates` covers the conversions, the edit and the
+API's formats in five zones.

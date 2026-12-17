@@ -23,7 +23,12 @@ import {
 import { RequestError, fetchJson } from "@/lib/api";
 import { cx } from "@/lib/cx";
 import { toDateTimeLocalValue } from "@/lib/date";
-import { UNLIMITED, parseEventForm, readFieldErrors } from "@/lib/eventInput";
+import {
+  UNLIMITED,
+  keepStoredDates,
+  parseEventForm,
+  readFieldErrors,
+} from "@/lib/eventInput";
 import type { EventFieldErrors, EventFormValues } from "@/lib/eventInput";
 import {
   ACCESS_DESCRIPTIONS,
@@ -69,27 +74,22 @@ export function EventForm({
   initialValues,
   scheduleLock,
 }: {
-  mode: { kind: "create" } | { kind: "edit"; eventId: string };
   /**
-   * Computed on the server by `toFormValues()`, so the `datetime-local` strings
-   * are never recomputed during a client render.
+   * Editing carries the stored dates exactly. The inputs show whole minutes, so
+   * a date left as it was is validated as, and stays, the stored one -- it is
+   * never rebuilt from what is on screen.
    */
+  mode:
+    | { kind: "create" }
+    | { kind: "edit"; eventId: string; startsAt: string; endsAt: string };
+  /** From `toFormValues()` when editing: the dates are Jerusalem's. */
   initialValues: EventFormValues;
   /**
    * Set when editing an event whose dates may no longer change, decided on the
    * server by `getScheduleAvailability()`. The two date inputs are disabled,
    * say why, and are left out of the request so the stored dates stand.
-   *
-   * Carries the stored timestamps exactly, because those -- not the
-   * minute-rounded `initialValues` -- are what the locked dates are validated
-   * as: a start and end seconds apart in the same minute display identically,
-   * and would otherwise read as an end that is not after the start.
    */
-  scheduleLock?: {
-    reason: ScheduleLockReason;
-    startsAt: string;
-    endsAt: string;
-  };
+  scheduleLock?: ScheduleLockReason;
 }) {
   const [locationKind, setLocationKind] = useState(initialValues.locationKind);
   const [locationFieldsRef, measureLocationFields] =
@@ -129,22 +129,24 @@ export function EventForm({
   const dateHint = scheduleLock ? (
     <span className={styles.lockNote}>
       <Icon name="lock" size="sm" />
-      {scheduleRefusalNote(scheduleLock.reason)}
+      {scheduleRefusalNote(scheduleLock)}
     </span>
   ) : undefined;
 
   async function submit(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     // Read the DOM synchronously: `currentTarget` is gone after the first await.
-    const values = readForm(new FormData(formEvent.currentTarget));
+    const submitted = readForm(new FormData(formEvent.currentTarget));
 
-    // A disabled input is not submitted, so locked dates would read as blank.
-    // Validate against the exact stored timestamps instead -- they are not
-    // sent, so the stored dates are what the server keeps.
-    if (scheduleLock) {
-      values.startsAt = scheduleLock.startsAt;
-      values.endsAt = scheduleLock.endsAt;
-    }
+    // A date that was not changed stays exactly as stored: it is validated as
+    // the stored timestamp, and left out of the request below.
+    const { values, kept } = creating
+      ? { values: submitted, kept: [] }
+      : keepStoredDates(submitted, {
+          initial: initialValues,
+          stored: mode,
+          locked: datesLocked,
+        });
 
     const parsed = parseEventForm(values);
     if (!parsed.ok) {
@@ -157,8 +159,7 @@ export function EventForm({
     // that was changed has to be in the future. The server checks again against
     // its own clock and the stored event, and its answer is the one that counts.
     if (
-      !datesLocked &&
-      values.startsAt !== initialValues.startsAt &&
+      !kept.includes("startsAt") &&
       !isStartInFuture(parsed.value.startsAt, Date.now())
     ) {
       setErrors({ startsAt: scheduleRefusalNote("start_not_future") });
@@ -171,10 +172,7 @@ export function EventForm({
     setSubmitting(true);
 
     const payload: Partial<typeof parsed.value> = { ...parsed.value };
-    if (datesLocked) {
-      delete payload.startsAt;
-      delete payload.endsAt;
-    }
+    for (const name of kept) delete payload[name];
 
     try {
       const { event } = await fetchJson<{ event: EventRecord }>(
@@ -285,10 +283,10 @@ export function EventForm({
               defaultValue={initialValues.startsAt}
               disabled={datesLocked}
               aria-invalid={invalid(errors.startsAt)}
-              // The earliest start the picker offers, from the browser's clock
-              // at the moment it is used. Set on focus rather than rendered, so
-              // the server's markup never carries a time the client disagrees
-              // with.
+              // The earliest start the picker offers: now, in Jerusalem, from
+              // the browser's clock at the moment it is used. Set on focus
+              // rather than rendered, so the server's markup never carries a
+              // time the client disagrees with.
               onFocus={(focused) => {
                 focused.currentTarget.min = toDateTimeLocalValue(
                   new Date().toISOString(),
