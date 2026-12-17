@@ -53,8 +53,8 @@ type ParseResult =
  * input produces; the empty string means "not filled in" throughout.
  *
  * `startsAt` and `endsAt` arrive in `datetime-local` form rather than as ISO
- * timestamps -- the browser is the right place to decide what "14:00" means,
- * and `fromDateTimeLocalValue` is what converts it.
+ * timestamps. "14:00" in one means 14:00 in Jerusalem, whatever zone the
+ * browser or the server is in; `fromDateTimeLocalValue` is what converts it.
  */
 export type EventFormValues = {
   title: string;
@@ -229,10 +229,10 @@ export function parseEventBody(
  * The stored event as the form wants it: timestamps in `datetime-local` form,
  * everything else a plain string.
  *
- * Call this **on the server** and pass the result to the form as a prop. The
- * conversion reads the local clock, so recomputing it during a client render
- * could disagree with what the server produced -- which is the hydration
- * mismatch `lib/date.ts` warns about.
+ * The dates are Jerusalem's, to the minute, so a stored timestamp with seconds
+ * or in the second of autumn's repeated hours cannot be rebuilt from them. The
+ * form therefore compares against these values and leaves out a date that was
+ * not changed, rather than converting it back.
  */
 export function toFormValues(event: EventContentFields): EventFormValues {
   return {
@@ -240,6 +240,38 @@ export function toFormValues(event: EventContentFields): EventFormValues {
     startsAt: toDateTimeLocalValue(event.startsAt),
     endsAt: toDateTimeLocalValue(event.endsAt),
   };
+}
+
+/**
+ * What the form submits, with each date nobody changed put back to the exact
+ * stored timestamp.
+ *
+ * The inputs show whole minutes of Jerusalem time, so a date rebuilt from what
+ * is on screen could lose its seconds or move by the repeated hour in autumn. A
+ * date that still reads as it did when the form opened -- never touched, or
+ * changed and put back -- is therefore validated as the stored one and named in
+ * `kept`, and the form leaves it out of the request. Each date is decided on
+ * its own. Locked dates are always kept: their inputs are disabled, so they
+ * arrive blank.
+ */
+export function keepStoredDates(
+  values: EventFormValues,
+  {
+    initial,
+    stored,
+    locked,
+  }: {
+    initial: EventFormValues;
+    stored: Pick<EventContentFields, "startsAt" | "endsAt">;
+    locked: boolean;
+  },
+): { values: EventFormValues; kept: Array<"startsAt" | "endsAt"> } {
+  const kept = (["startsAt", "endsAt"] as const).filter(
+    (name) => locked || values[name] === initial[name],
+  );
+  const result = { ...values };
+  for (const name of kept) result[name] = stored[name];
+  return { values: result, kept };
 }
 
 /**
@@ -321,11 +353,11 @@ function pickDate(
   const value = pick(raw, key, fallback);
   if (stored === undefined) return value;
 
-  const submitted = new Date(value.trim()).getTime();
-  if (Number.isNaN(submitted)) return value;
+  const submitted = parseTimestamp(value);
+  if (submitted === null) return value;
 
   const sameMinute =
-    Math.floor(submitted / MINUTE_MS) ===
+    Math.floor(Date.parse(submitted) / MINUTE_MS) ===
     Math.floor(Date.parse(stored) / MINUTE_MS);
   return sameMinute ? stored : value;
 }
@@ -446,9 +478,19 @@ function pickLocation(
 }
 
 /**
+ * A date and time with no zone: what a `datetime-local` input produces, with
+ * the seconds and the space separator that were always accepted beside it.
+ */
+const LOCAL_DATE_TIME =
+  /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/i;
+
+/**
  * Accepts both an ISO timestamp and a `datetime-local` value, because the API
  * gets the first and the form produces the second. Returns a full ISO string,
  * or `null` when the value is not a date at all.
+ *
+ * A value with `Z` or an offset is already an instant and keeps its meaning. A
+ * local one is read as Jerusalem's, never as the server's or the browser's.
  */
 function parseTimestamp(value: string): string | null {
   const trimmed = value.trim();
@@ -457,9 +499,9 @@ function parseTimestamp(value: string): string | null {
   const time = new Date(trimmed).getTime();
   if (Number.isNaN(time)) return null;
 
-  // A `datetime-local` value carries no zone, so it has to be read as local
-  // time; an ISO string already has one and survives the round trip.
-  return fromDateTimeLocalValue(trimmed);
+  return LOCAL_DATE_TIME.test(trimmed)
+    ? fromDateTimeLocalValue(trimmed)
+    : new Date(time).toISOString();
 }
 
 /**

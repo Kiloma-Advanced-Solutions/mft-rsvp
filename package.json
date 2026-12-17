@@ -17,6 +17,7 @@
     "check:redaction": "node scripts/check-redaction.mts",
     "check:logging": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-logging.mts",
     "check:env": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-env.mts",
+    "check:dates": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-dates.mts",
     "db:check": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env scripts/check-target-compatibility.mts",
     "db:migrate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env lib/data/migrate.mts",
     "db:seed": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env lib/data/seed.mts",

@@ -45,6 +45,7 @@ Then open <http://localhost:3000>, which redirects to the board at `/events`.
 | `npm run check:redaction` | Self-check that connection-string secrets and the server host are masked (no database needed) |
 | `npm run check:auth` | Self-check sessions, the authentication modes, the IIS identity check, personas, page redirects and `fetchJson` (no database or server needed) |
 | `npm run check:env` | Self-check the environment-file layout, how the database scripts load it, the seed and reset guards, and that Git ignores every real env file (no database needed) |
+| `npm run check:dates` | Self-check that the dates shown and the dates typed into the event form are Jerusalem's in any time zone, and that an edit keeps untouched dates (no database needed) |
 | `npm run db:check` | Read-only preflight against the configured SQL Server target |
 | `npm run db:migrate` | Apply pending schema migrations (`-- --dry-run`, `-- --status`) |
 | `npm run db:seed` | Insert the development fixtures into an empty SQL schema (`-- --status`) |

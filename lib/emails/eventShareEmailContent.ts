@@ -16,10 +16,10 @@
  */
 
 import {
+  formatDateTime,
   formatEmailDate,
-  formatEmailDateTime,
   formatEmailTimeRange,
-  isSameEmailDay,
+  isSameDay,
 } from "@/lib/date";
 import {
   EVENT_SHARE_EMAIL_LABELS,
@@ -76,7 +76,7 @@ export function toEventShareEmailContent(
  * inferred from the other.
  */
 function emailWhen(startsAt: string, endsAt: string): EventShareEmailDetail[] {
-  if (isSameEmailDay(startsAt, endsAt)) {
+  if (isSameDay(startsAt, endsAt)) {
     return [
       {
         label: EVENT_SHARE_EMAIL_LABELS.date,
@@ -91,11 +91,11 @@ function emailWhen(startsAt: string, endsAt: string): EventShareEmailDetail[] {
   return [
     {
       label: EVENT_SHARE_EMAIL_LABELS.start,
-      value: formatEmailDateTime(startsAt),
+      value: formatDateTime(startsAt),
     },
     {
       label: EVENT_SHARE_EMAIL_LABELS.end,
-      value: formatEmailDateTime(endsAt),
+      value: formatDateTime(endsAt),
     },
   ];
 }

@@ -187,6 +187,9 @@ clock. The server decides; the form only mirrors it.
   the dates may change.
 - A submitted date in the same minute as the stored one counts as unchanged,
   and the stored value is kept.
+- A date and time entered in the form, or sent without a time zone, is
+  Asia/Jerusalem's, whatever zone the server or the browser is in. Editing
+  anything else never moves the start or the end.
 - A draft whose start has passed cannot be published until its start is moved.
 - A refused date is a 400 naming the field; publishing a past draft is a 409.
 

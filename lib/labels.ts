@@ -272,6 +272,9 @@ export const BACKDROP_LABELS = {
 export const DETAIL_LABELS = {
   /** The title of the card holding the date, time and place. */
   whenWhere: "מתי ואיפה",
+  /** Before each end of an event that ends on a later day. */
+  start: "התחלה:",
+  end: "סיום:",
   about: "על האירוע",
   hosts: "מארחים",
   attendees: "מי מגיע",
