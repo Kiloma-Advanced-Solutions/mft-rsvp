@@ -1,11 +1,11 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Avatar, Button, useToast } from "@/components/ui";
 import { fetchJson } from "@/lib/api";
 import { ROLE_LABELS, UNAUTHORIZED_LABELS } from "@/lib/labels";
+import { useAppRouter } from "@/lib/navigation";
 import type { User } from "@/lib/types";
 
 import styles from "./PersonaPicker.module.css";
@@ -26,7 +26,7 @@ import styles from "./PersonaPicker.module.css";
 export function PersonaPicker({ users }: { users: User[] }) {
   const [pendingId, setPendingId] = useState<string | null>(null);
   const toast = useToast();
-  const router = useRouter();
+  const router = useAppRouter();
 
   async function choose(user: User) {
     setPendingId(user.id);

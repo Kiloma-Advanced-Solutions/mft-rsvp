@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Avatar, Badge, Menu, useToast } from "@/components/ui";
@@ -11,6 +10,7 @@ import {
   nowViewingAsLabel,
   switchPersonaLabel,
 } from "@/lib/labels";
+import { useAppRouter } from "@/lib/navigation";
 import type { User } from "@/lib/types";
 
 import styles from "./PersonaSwitcher.module.css";
@@ -39,7 +39,7 @@ export function PersonaSwitcher({
   users: User[];
 }) {
   const [pendingId, setPendingId] = useState<string | null>(null);
-  const router = useRouter();
+  const router = useAppRouter();
   const toast = useToast();
 
   async function switchTo(userId: string): Promise<boolean> {

@@ -1,7 +1,6 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { Icon } from "@/components/ui";
+import { AppLink, Icon } from "@/components/ui";
 import { tohenWhiteLogo } from "@/emails/images/tohenWhite";
 import { personasEnabled } from "@/lib/auth/mode";
 import { APP_LABELS, MANAGE_LABELS } from "@/lib/labels";
@@ -50,10 +49,10 @@ export async function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className={styles.shell}>
       <header className={styles.rail}>
-        <Link href="/events" className={styles.brand}>
+        <AppLink href="/events" className={styles.brand}>
           <Icon name="board" size="lg" />
           {APP_LABELS.brand}
-        </Link>
+        </AppLink>
 
         {personasEnabled() ? (
           <PersonaSwitcher currentUser={currentUser} users={users} />

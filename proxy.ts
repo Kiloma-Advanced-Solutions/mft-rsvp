@@ -17,6 +17,10 @@
  * `missingSessionRedirect` in `lib/auth/routes.ts`. The redirect carries the
  * request id too.
  *
+ * It also removes a trailing slash (`trailingSlashRedirect`), which Next would
+ * do without the public prefix, and tells a page its own path, for the way back
+ * from sign-in (`REQUEST_PATH_HEADER`).
+ *
  * WHICH REQUESTS. Everything except the build's static files
  * (`_next/static`, `_next/image`) and the favicon, which run no application
  * code and have nothing to correlate. API routes are included. Router
@@ -25,20 +29,43 @@
  * prefetches out of the *audit* log is the page-audit helper's job, not a
  * reason to let a client pick the id.
  *
- * UNDER A BASE PATH (M13 S6). Next strips the prefix before the matcher and
- * `request.nextUrl.pathname` see the path, so both work with app paths, and a
- * request outside the prefix never reaches this function.
+ * UNDER A PUBLIC PREFIX (M13 S6). In the organization the prefix is removed
+ * before a request reaches Next.js, so the matcher and
+ * `request.nextUrl.pathname` work with app paths. Next itself is not told the
+ * prefix (`lib/basePath.ts`).
  */
 
 import { NextResponse, type NextRequest } from "next/server";
 
 import { personasEnabled } from "./lib/auth/mode";
-import { missingSessionRedirect, SESSION_COOKIE } from "./lib/auth/routes";
-import { withBasePath } from "./lib/basePath";
+import {
+  isPageLoad,
+  loadAsPage,
+  missingSessionRedirect,
+  REQUEST_PATH_HEADER,
+  SESSION_COOKIE,
+  trailingSlashRedirect,
+} from "./lib/auth/routes";
+import { builtBasePath, withBasePath } from "./lib/basePath";
 import { newRequestId, REQUEST_ID_HEADER } from "./lib/requestId";
 
-export function proxy(request: NextRequest): NextResponse {
+/** A redirect inside the application, to an app path; carries the request id. */
+function redirectWithin(target: string, request: NextRequest, requestId: string, status: 307 | 308): NextResponse {
+  // `target` is built from a pathname that arrived without the prefix; nothing
+  // else adds it to a redirect, so it is added once here. Same origin, so Next
+  // sends it relative.
+  const response = NextResponse.redirect(new URL(withBasePath(target), request.url), status);
+  response.headers.set(REQUEST_ID_HEADER, requestId);
+  return response;
+}
+
+export function proxy(request: NextRequest): Response {
   const requestId = newRequestId();
+  const { pathname, search } = request.nextUrl;
+
+  // First, so everything after it, `returnTo` included, sees one form of a path.
+  const withoutSlash = trailingSlashRedirect({ pathname, search });
+  if (withoutSlash !== null) return redirectWithin(withoutSlash, request, requestId, 308);
 
   // M13-D6: a page request with no session cookie at all goes straight to
   // where it would end up anyway, before any page code runs -- sign-in, or
@@ -48,22 +75,25 @@ export function proxy(request: NextRequest): NextResponse {
   // pages refuse without it.
   const target = missingSessionRedirect({
     method: request.method,
-    pathname: request.nextUrl.pathname,
-    search: request.nextUrl.search,
+    pathname,
+    search,
     hasSessionCookie: Boolean(request.cookies.get(SESSION_COOKIE)?.value),
     personas: personasEnabled(),
   });
   if (target !== null) {
-    // `target` is an app path, built from Next's pathname, which never carries
-    // the base path; a redirect from here is not prefixed by Next (M13 S6), so
-    // it is prefixed once here. Same origin, so Next sends it relative.
-    const response = NextResponse.redirect(new URL(withBasePath(target), request.url));
+    if (builtBasePath() === "" || isPageLoad(request.headers.get("accept"))) {
+      return redirectWithin(target, request, requestId, 307);
+    }
+    // Under the public prefix Next's client cannot follow this redirect; it
+    // loads the page itself.
+    const response = loadAsPage();
     response.headers.set(REQUEST_ID_HEADER, requestId);
     return response;
   }
 
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set(REQUEST_ID_HEADER, requestId);
+  requestHeaders.set(REQUEST_PATH_HEADER, `${pathname}${search}`);
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set(REQUEST_ID_HEADER, requestId);

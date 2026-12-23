@@ -60,7 +60,7 @@ function readAppBaseUrl(): string | null {
 
 /**
  * `<EVENTS_APP_BASE_URL><base path>/events/<id>` -- in the organization
- * `http://company/MFT_Events/events/<id>` -- or `null` when the base URL is
+ * `http://company/MFT_EventsBoard/events/<id>` -- or `null` when the base URL is
  * not configured. Callers decide what an unavailable link means for them; none
  * of them may fall back to another origin.
  */

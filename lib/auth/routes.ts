@@ -124,7 +124,7 @@ const PARSE_ORIGIN = "http://events-board.invalid";
  *
  * It is an app path, without the base path (M13 S6): the sign-in route adds
  * the prefix once, with `withBasePath`. A value that already starts with the
- * prefix (`/MFT_Events/events/…`) is refused here, at the input boundary, and
+ * prefix (`/MFT_EventsBoard/events/…`) is refused here, at the input boundary, and
  * returns to the board -- never prefixed a second time. The proxy builds the
  * value from Next's own pathname, which never carries the prefix.
  */
@@ -152,6 +152,56 @@ export function safeReturnPath(value: unknown, basePath?: string): string {
   if (isUnder(url.pathname, "/api") || OPEN_PAGES.some((path) => isUnder(url.pathname, path))) return DEFAULT_RETURN_PATH;
   if (hasBasePath(url.pathname, basePath)) return DEFAULT_RETURN_PATH;
   return result;
+}
+
+/**
+ * The request header in which the proxy tells a page its own path, as an app
+ * path with its query: a page cannot read it while it renders, and a refused
+ * one needs it to come back after signing in. The proxy always sets it,
+ * replacing whatever the client sent, and `safeReturnPath` checks it again
+ * like any other `returnTo`: it only ever says where to go, never who asks.
+ */
+export const REQUEST_PATH_HEADER = "x-request-path";
+
+/**
+ * True when the browser is loading a page, as opposed to a script fetching one
+ * -- Next's client-side navigation, `router.refresh()` or a prefetch. A browser
+ * asks for `text/html` when it loads a page; `fetch` asks for anything. A
+ * request that does not say counts as a page load, which is the direction that
+ * still reaches sign-in.
+ */
+export function isPageLoad(accept: string | null): boolean {
+  return accept === null || accept.trim() === "" || accept.includes("text/html");
+}
+
+/**
+ * True when Next's client reached sign-in by navigating or refreshing, which
+ * goes on as a page load (`loadAsPage`). A prefetch does not count: it signs in
+ * and renews the session, as it always has, so a person who has been filling in
+ * a form for longer than the session lasts can often still save it. Only a
+ * route handler can ask this; Next hides these headers from the proxy.
+ */
+export function needsPageLoad(headers: Headers): boolean {
+  return headers.get("rsc") === "1" && !headers.has("next-router-prefetch");
+}
+
+/**
+ * The answer to a script's request that needs sign-in: nothing, instead of a
+ * redirect (M13, 2026-12-23).
+ *
+ * Sign-in is a chain of redirects, and Next's client cannot follow one under
+ * the public prefix (`lib/basePath.ts`): Next checks each hop's `_rsc` against
+ * its headers, a browser following a redirect loses `_rsc`, and Next's
+ * correction has no prefix. Given an answer that is not a page, Next's client
+ * loads the address as a document instead, once, and that load signs in and
+ * comes back like any other. A prefetch is simply dropped. Only GET and HEAD
+ * page requests come here, so nothing that writes is ever repeated.
+ *
+ * An empty 204 and not a 401: IIS may add its own login challenge to a 401 when
+ * it authenticates with Windows, and a browser could answer that with a prompt.
+ */
+export function loadAsPage(): Response {
+  return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
 }
 
 /** `/api/user`, carrying where to come back to when that is not the board. */
@@ -190,4 +240,26 @@ export function missingSessionRedirect(request: {
   if (isUnder(request.pathname, "/api")) return null;
   if (OPEN_PAGES.some((path) => isUnder(request.pathname, path))) return null;
   return missingSessionTarget(request.personas, `${request.pathname}${request.search ?? ""}`);
+}
+
+/**
+ * The proxy's other redirect: an app path that ends in `/` is sent to the same
+ * path without it. Returns the target, query kept, or `null` to let the request
+ * through.
+ *
+ * This is Next's own rule, with its own redirect turned off
+ * (`skipTrailingSlashRedirect` in `next.config.ts`), because Next answers it
+ * before the proxy runs and knows no public prefix. As there, it holds for
+ * every method and for the API: the caller's 308 keeps method and body.
+ *
+ * The root is left alone. So is what `withBasePath` refuses -- a doubled slash,
+ * a backslash, a path that already has the prefix -- so nothing here can throw,
+ * name another host or redirect twice.
+ */
+export function trailingSlashRedirect(request: { pathname: string; search?: string }, basePath?: string): string | null {
+  const { pathname } = request;
+  if (pathname === "/" || !pathname.endsWith("/")) return null;
+  if (!pathname.startsWith("/") || pathname.includes("//") || pathname.includes("\\")) return null;
+  if (hasBasePath(pathname, basePath)) return null;
+  return `${pathname.slice(0, -1)}${request.search ?? ""}`;
 }

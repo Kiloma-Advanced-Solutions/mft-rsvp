@@ -1,7 +1,6 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { AvatarStack } from "@/components/ui";
+import { AppLink, AvatarStack } from "@/components/ui";
 import { cx } from "@/lib/cx";
 import { isPast } from "@/lib/date";
 import {
@@ -64,7 +63,7 @@ export function EventCard({
   const showsCapacity = !closed && event.capacity !== null;
 
   return (
-    <Link
+    <AppLink
       href={href ?? `/events/${event.id}`}
       className={cx(styles.card, categoryToneClass(event.category))}
     >
@@ -134,7 +133,7 @@ export function EventCard({
           )}
         </div>
       </div>
-    </Link>
+    </AppLink>
   );
 }
 

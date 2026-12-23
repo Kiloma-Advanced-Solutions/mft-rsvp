@@ -4,8 +4,9 @@
  *   GET /api/user?returnTo=/events/…   -> 303 to the checked `returnTo`, or to
  *                                         /unauthorized or /server-error
  *
- * A browser arrives here, never a script: the proxy sends a page request with
- * no session here, and so does a page whose session ran out or was refused.
+ * A browser arrives here, or a prefetch, never a navigation by script
+ * (`needsPageLoad`): the proxy sends a page request with no session here, and
+ * so does a page whose session ran out or was refused.
  * It signs in whoever IIS authenticated, if People lets them in, and sends
  * them back. Every step, and why nothing in the request but the IIS identity
  * decides who that is, is in `lib/auth/signIn.ts`.
@@ -21,7 +22,7 @@
  */
 
 import { withErrorHandling } from "@/lib/apiHandler";
-import { SERVER_ERROR_PATH } from "@/lib/auth/routes";
+import { loadAsPage, needsPageLoad, SERVER_ERROR_PATH } from "@/lib/auth/routes";
 import { withBasePath } from "@/lib/basePath";
 import { errorKind, log } from "@/lib/log";
 import { signIn } from "@/lib/session";
@@ -37,6 +38,10 @@ function redirectTo(location: string): Response {
 }
 
 export const GET = withErrorHandling(async (request: Request) => {
+  // Next's client navigating, not prefetching: before anything else, so the page
+  // load it makes instead is the only sign-in.
+  if (needsPageLoad(request.headers)) return loadAsPage();
+
   const returnTo = new URL(request.url).searchParams.get("returnTo") ?? undefined;
   try {
     return redirectTo(await signIn({ returnTo }));

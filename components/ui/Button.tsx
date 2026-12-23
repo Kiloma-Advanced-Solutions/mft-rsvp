@@ -31,7 +31,7 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
  * Use it to make a `<Link>` look like a button, which is the right thing to do
  * whenever the control navigates rather than acts:
  *
- *   <Link href="/events/new" className={buttonClass({ variant: "primary" })}>
+ *   <AppLink href="/events/new" className={buttonClass({ variant: "primary" })}>
  */
 export function buttonClass(options?: {
   variant?: ButtonVariant;

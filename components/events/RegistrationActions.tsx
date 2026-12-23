@@ -1,11 +1,11 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { Button, useToast } from "@/components/ui";
 import { fetchJson } from "@/lib/api";
 import { REGISTRATION_ACTION_COPY } from "@/lib/labels";
+import { useAppRouter } from "@/lib/navigation";
 import type { RegistrationAvailability } from "@/lib/types";
 
 /**
@@ -40,7 +40,7 @@ export function RegistrationActions({
 }) {
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, startTransition] = useTransition();
-  const router = useRouter();
+  const router = useAppRouter();
   const toast = useToast();
 
   const withdrawing = availability.state === "registered";

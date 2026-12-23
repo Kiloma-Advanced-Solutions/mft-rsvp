@@ -1,11 +1,10 @@
 "use client";
 
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useId, useState, useTransition } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import {
+  AppLink,
   Button,
   Card,
   Checkbox,
@@ -42,6 +41,7 @@ import {
   MANAGE_LABELS,
   scheduleRefusalNote,
 } from "@/lib/labels";
+import { useAppRouter } from "@/lib/navigation";
 import { isStartInFuture } from "@/lib/permissions";
 import type {
   EventLocation,
@@ -113,7 +113,7 @@ export function EventForm({
   const [submitting, setSubmitting] = useState(false);
   const [navigating, startTransition] = useTransition();
 
-  const router = useRouter();
+  const router = useAppRouter();
   const toast = useToast();
 
   const creating = mode.kind === "create";
@@ -514,7 +514,7 @@ export function EventForm({
           while busy it also leaves the tab order and stops taking pointer
           events, and `aria-disabled` is what tells assistive tech why.
         */}
-        <Link
+        <AppLink
           href={cancelHref}
           className={buttonClass({
             variant: "ghost",
@@ -525,7 +525,7 @@ export function EventForm({
           tabIndex={busy ? -1 : undefined}
         >
           {MANAGE_LABELS.cancel}
-        </Link>
+        </AppLink>
         <Button type="submit" size="lg" loading={busy}>
           {creating ? MANAGE_LABELS.createSubmit : MANAGE_LABELS.editSubmit}
         </Button>

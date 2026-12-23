@@ -1,11 +1,10 @@
-import Link from "next/link";
-
 import { BoardFilters } from "@/components/events/BoardFilters";
 import { BoardGreeting } from "@/components/events/BoardGreeting";
 import { BoardSectionNav } from "@/components/events/BoardSectionNav";
 import { EventBackdrop } from "@/components/events/EventBackdrop";
 import { EventCard, EventGrid } from "@/components/events/EventCard";
 import {
+  AppLink,
   EmptyState,
   Icon,
   PageHeader,
@@ -137,13 +136,13 @@ export default async function BoardPage({ searchParams }: PageProps<"/events">) 
             on their own.
           */
           canCreateEvent(viewer) ? (
-            <Link
+            <AppLink
               href="/events/new"
               className={buttonClass({ variant: "primary", size: "lg" })}
             >
               <Icon name="plus" />
               {MANAGE_LABELS.create}
-            </Link>
+            </AppLink>
           ) : undefined
         }
       />
@@ -218,7 +217,7 @@ function BoardLink({
   children: string;
 }) {
   return (
-    <Link
+    <AppLink
       href={href}
       replace
       scroll={false}
@@ -226,7 +225,7 @@ function BoardLink({
       className={buttonClass({ variant, size: "sm" })}
     >
       {children}
-    </Link>
+    </AppLink>
   );
 }
 
@@ -248,7 +247,7 @@ function BoardEmptyState({
         title={BOARD_LABELS.noMatchesTitle}
         description={BOARD_LABELS.noMatchesDescription}
         actions={
-          <Link
+          <AppLink
             href={boardHref({ ...state, category: null, access: null })}
             replace
             scroll={false}
@@ -256,7 +255,7 @@ function BoardEmptyState({
             className={buttonClass({ variant: "secondary" })}
           >
             {BOARD_LABELS.clearFilters}
-          </Link>
+          </AppLink>
         }
       />
     );

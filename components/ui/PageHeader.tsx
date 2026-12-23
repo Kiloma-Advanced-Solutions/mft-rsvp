@@ -1,9 +1,9 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { cx } from "@/lib/cx";
 import { UI_LABELS } from "@/lib/labels";
 
+import { AppLink } from "./AppLink";
 import { Icon } from "./Icon";
 import styles from "./PageHeader.module.css";
 
@@ -116,14 +116,14 @@ function Breadcrumbs({ steps }: { steps: Breadcrumb[] }) {
                 {step.label}
               </span>
             ) : (
-              <Link
+              <AppLink
                 href={step.href}
                 className={styles.crumb}
                 dir="auto"
                 title={step.label}
               >
                 {step.label}
-              </Link>
+              </AppLink>
             )}
           </li>
         ))}

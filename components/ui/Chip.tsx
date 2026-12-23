@@ -1,8 +1,8 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { cx } from "@/lib/cx";
 
+import { AppLink } from "./AppLink";
 import styles from "./Chip.module.css";
 
 type CommonProps = {
@@ -54,7 +54,7 @@ export function Chip(props: LinkProps | RadioProps) {
 
   if ("href" in props) {
     return (
-      <Link
+      <AppLink
         href={props.href}
         replace
         scroll={false}
@@ -63,7 +63,7 @@ export function Chip(props: LinkProps | RadioProps) {
       >
         {dotMark}
         {children}
-      </Link>
+      </AppLink>
     );
   }
 

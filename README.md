@@ -374,11 +374,13 @@ service by `lib/services/`.
 Configuration is in `.env.example`, which names every variable.
 `EVENTS_APP_BASE_URL` is the origin used for every event link — set it to
 `http://localhost:3000` locally. In the organization the board is served under
-`/MFT_Events` (`http://company/MFT_Events/events`): build **and** start with
-`NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events`. The value is fixed at build time,
+`/MFT_EventsBoard` (`http://company/MFT_EventsBoard/events`): build **and** start with
+`NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_EventsBoard`. The value is fixed at build time,
 and a server started with a different one refuses to start
 (`config.base_path_mismatch`). Locally leave it unset; links, API calls,
-redirects and cookies then work from the root as before. The mail service and sender variables are left
+redirects and cookies then work from the root as before. Next.js itself is not
+told the prefix: something in front of it has to remove it, as happens in the
+organization, so a prefixed build cannot be opened directly. The mail service and sender variables are left
 unset locally: sending is then refused as "not configured", and nothing else is
 affected.
 

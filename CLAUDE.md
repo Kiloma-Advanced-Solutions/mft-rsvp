@@ -36,6 +36,11 @@ no component library. If a dependency seems necessary, say why before adding it.
 - Server Components by default. Add `"use client"` only at the leaf that actually
   needs state, an effect or an event handler — not at the top of a page.
 - Props are explicit. No prop spreading through several layers.
+- Navigate with app paths (`/events/…`) through `AppLink`, `useAppRouter`,
+  `useAppPathname` and `redirectTo`, never `next/link` or `next/navigation`'s
+  own: Next.js does not know the public prefix, and a link without it works
+  locally and breaks in the organization. ESLint refuses the originals. Why:
+  the header of `lib/basePath.ts`.
 
 ## Data and permissions
 

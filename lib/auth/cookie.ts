@@ -6,7 +6,7 @@
  *              into a page cannot steal the token.
  *   SameSite   `Lax`: sent when a person follows a link to the board, not on a
  *              form or `fetch` another site sends to it.
- *   Path       the base path (`/MFT_Events` in the organization), or `/`
+ *   Path       the base path (`/MFT_EventsBoard` in the organization), or `/`
  *              without one (M13 S6, `cookiePath` in `lib/basePath.ts`), so
  *              the cookie is never sent to another application on the
  *              same host.

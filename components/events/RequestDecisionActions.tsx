@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { Button, useToast } from "@/components/ui";
@@ -11,6 +10,7 @@ import {
   approveRequestLabel,
   rejectRequestLabel,
 } from "@/lib/labels";
+import { useAppRouter } from "@/lib/navigation";
 
 import styles from "./ApprovalQueue.module.css";
 
@@ -50,7 +50,7 @@ export function RequestDecisionActions({
 }) {
   const [deciding, setDeciding] = useState<Decision | null>(null);
   const [refreshing, startTransition] = useTransition();
-  const router = useRouter();
+  const router = useAppRouter();
   const toast = useToast();
 
   // Both controls stay disabled until the request has answered *and* the server

@@ -1,8 +1,8 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { cx } from "@/lib/cx";
 
+import { AppLink } from "./AppLink";
 import { SegmentIndicator } from "./SegmentIndicator";
 import styles from "./SegmentedControl.module.css";
 
@@ -93,7 +93,7 @@ export function SegmentedControl<T extends string>(
           className={styles.indicator}
         />
         {props.links.map((link) => (
-          <Link
+          <AppLink
             key={link.value}
             href={link.href}
             replace
@@ -106,7 +106,7 @@ export function SegmentedControl<T extends string>(
             {link.count !== undefined && (
               <span className={styles.count}>{link.count}</span>
             )}
-          </Link>
+          </AppLink>
         ))}
       </div>
     );

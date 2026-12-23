@@ -21,7 +21,6 @@
  */
 
 import { cookies, headers } from "next/headers";
-import { redirect } from "next/navigation";
 import { cache } from "react";
 
 import { ApiError } from "./api";
@@ -35,6 +34,7 @@ import {
 } from "./auth/cookie";
 import { createCurrentUserResolver } from "./auth/currentUser";
 import { pageRefusalFor } from "./auth/pageRefusal";
+import { REQUEST_PATH_HEADER } from "./auth/routes";
 import { isPersonaId, personaRank } from "./auth/personas";
 import { createSignIn } from "./auth/signIn";
 import { signSession, verifySession, type SessionSubject } from "./auth/token";
@@ -42,6 +42,7 @@ import { PeopleConfigError } from "./data/people";
 import { db } from "./db";
 import { API_ERRORS } from "./labels";
 import { log } from "./log";
+import { redirectTo } from "./redirectTo";
 import { PERSONA_ORDER } from "./seed";
 import { inRouteHandler, notePageRefusal, noteRequestId } from "./requestContext";
 import { requestIdFrom } from "./requestId";
@@ -68,14 +69,18 @@ const resolveCurrentUser = createCurrentUserResolver({
  * the layout gets here before the page's audit helper has run.
  */
 const resolveForRender = cache(async (): Promise<User> => {
-  noteRequestId(requestIdFrom((await headers()) as Headers));
+  const requestHeaders = await headers();
+  noteRequestId(requestIdFrom(requestHeaders as Headers));
   try {
     return await resolveCurrentUser();
   } catch (error) {
-    const refusal = pageRefusalFor(error, { personas: personasEnabled() });
+    const refusal = pageRefusalFor(error, {
+      personas: personasEnabled(),
+      returnTo: requestHeaders.get(REQUEST_PATH_HEADER) ?? undefined,
+    });
     if (refusal === null) throw error;
     notePageRefusal({ status: refusal.status, reason: refusal.reason });
-    redirect(refusal.target);
+    redirectTo(refusal.target);
   }
 });
 

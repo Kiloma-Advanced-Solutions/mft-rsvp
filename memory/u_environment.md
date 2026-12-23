@@ -320,27 +320,30 @@ What to expect while working:
   in as `EVENTS_LOCAL_USERNAME` with no header at all -- under `next dev` or,
   since M16 S3, a production build (`EVENTS_AUTH_MODE=local` and
   `EVENTS_LOCAL_USERNAME` in `.env.production`, then `npm run build` and
-  `npm start -- -H 127.0.0.1`). Open a local production build at
-  `http://127.0.0.1:<port>/MFT_Events`, not `localhost`: a root-path
-  `eb_session` cookie from any `localhost` dev server is sent there too
-  (cookies are per host, not per port) and wins, so sign-in loops to
-  `session_not_stored`. Stop that server afterwards. It shows the application's logic works; it says
+  `npm start -- -H 127.0.0.1`). Leave the base path empty for that and open
+  `http://127.0.0.1:<port>/events`. Use `127.0.0.1`, not `localhost`: cookies
+  are per host, not per port, so a local dev server's and this one's would
+  replace each other. Stop that server afterwards. It shows the application's logic works; it says
   nothing about IIS. Deploying in the organization is a different procedure:
   [docs/deployment.md](../docs/deployment.md).
-- **The base path (M13 S6).** Under `next dev` `NEXT_PUBLIC_EVENTS_BASE_PATH`
-  stays empty (`.env.development`) and the board is served from the root;
-  a production build takes it from `.env.production` (M15). To check the board
-  under `/MFT_Events` without a `.env.production`, set it for one process
-  only, at build **and** start:
-  `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events npm run build`, then
-  `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events npx next start -H 127.0.0.1 -p 3001`
-  (the board is then `http://127.0.0.1:3001/MFT_Events`). Started without it,
-  that build logs `config.base_path_mismatch` and exits — on purpose. For a
-  browser click-through with personas,
-  `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events npx next dev -p 3000`. A production
-  build and `next dev` keep separate output (`.next` and `.next/dev`), but run
-  one build and one dev server at a time, and rebuild without the variable
-  before the usual chain: the last build is what `.next` holds.
+- **The base path (M13 S6; changed 2026-12-23).** Under `next dev`
+  `NEXT_PUBLIC_EVENTS_BASE_PATH` stays empty (`.env.development`) and the board
+  is served from the root; a production build takes it from `.env.production`
+  (M15), or from the command, at build **and** start:
+  `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_EventsBoard npm run build`, then the same
+  variable for `npx next start -H 127.0.0.1 -p 3001`. Started without it, that
+  build logs `config.base_path_mismatch` and exits — on purpose.
+  - **A prefixed build cannot be used by opening it directly**, because Next.js
+    is not told the prefix: `http://127.0.0.1:3001/MFT_EventsBoard/events`
+    redirects to sign-in without end, and at `/events` every link leads to a
+    path the server does not serve. It needs something in front that removes
+    the prefix from the path and changes nothing else — headers, `Location`
+    and `Set-Cookie` as they are. The repository has no such tool; the
+    2026-12-23 verification used a throwaway one ([dec_log.md](dec_log.md)).
+  - Click through as personas without a prefix. A production build and
+    `next dev` keep separate output (`.next` and `.next/dev`), but run one
+    build and one dev server at a time, and rebuild without the variable before
+    the usual chain: the last build is what `.next` holds.
 
 **Organizational test data on DEV (M13).** Three People rows that are plainly
 test records (PersonID 28185, 28187 and 28188) are the board's test
