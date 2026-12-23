@@ -1,10 +1,9 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname } from "next/navigation";
 import type { ComponentProps } from "react";
 
-import { Icon } from "@/components/ui";
+import { AppLink, Icon } from "@/components/ui";
+import { useAppPathname } from "@/lib/navigation";
 
 import styles from "./RailLink.module.css";
 
@@ -24,10 +23,10 @@ export function RailLink({
   icon: ComponentProps<typeof Icon>["name"];
   label: string;
 }) {
-  const current = usePathname() === href;
+  const current = useAppPathname() === href;
 
   return (
-    <Link
+    <AppLink
       href={href}
       className={styles.item}
       aria-current={current ? "page" : undefined}
@@ -36,6 +35,6 @@ export function RailLink({
         <Icon name={icon} size="lg" />
       </span>
       {label}
-    </Link>
+    </AppLink>
   );
 }

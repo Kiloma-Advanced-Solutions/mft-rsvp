@@ -1,7 +1,7 @@
 # Deploying the Events Board in the organization
 
 The runbook for putting the board in front of the organization's employees at
-`/MFT_Events` behind IIS: what to prepare, who does each step, how to tell it
+`/MFT_EventsBoard` behind IIS: what to prepare, who does each step, how to tell it
 worked, and what to do when it did not (M13 S7).
 
 **What this file is, and what it is not.** It says *how* to deploy and *how*
@@ -102,7 +102,7 @@ a ticket or a chat.
 | ORG-3 | The approved process that carries the prepared project into the network, and who prepares, transfers and builds it | Ops | A6, D1 |
 | ORG-4 | PM2: whether it is already installed on the host and which version; the application name, fork or cluster mode, number of processes, stop signal and `kill_timeout`, log file paths, who can read them, log rotation, and how it starts with Windows | Ops | D2 |
 | ORG-5 | The address and port Next.js listens on, and how direct access to it from anywhere but IIS is prevented | Ops | D2, E1 |
-| ORG-6 | The IIS site and application serving `/MFT_Events`, where it forwards, and whether access can be limited to named testers before go-live | Ops | D3, E |
+| ORG-6 | The IIS site and application serving `/MFT_EventsBoard`, where it forwards, and whether access can be limited to named testers before go-live | Ops | D3, E |
 | ORG-7 | The exact identity IIS forwards: `DOMAIN\username` or a bare username, and the domain (→ `EVENTS_IIS_DOMAIN`) | Ops | A3, E2 |
 | ORG-8 | The origin employees open (→ `EVENTS_APP_BASE_URL`); [TASKS.md](../TASKS.md) M13 names the address, to be confirmed | Ops / Owner | A3 |
 | ORG-9 | **Events:** the SQL Server 2022 instance holding `EventsBoard` (known), and the connection string of the one SQL login the board uses there for the application and every database script, migrations included (→ `EVENTS_DB_CONNECTION_STRING`). No value may contain `$` | DBA | A3, B |
@@ -127,7 +127,7 @@ directory**, all ignored by Git, each created from its tracked template:
 | --- | --- | --- | --- |
 | `.env` | [.env.example](../.env.example) | every command: `next dev`, `next build`, `next start` and every `npm run db:*` script | the shared settings: **both connection strings, the People table, the fixture-database declaration** (database settings live here and only here), the session secret, the IIS domain, telemetry, mail, logging |
 | `.env.development` | [.env.development.example](../.env.development.example) | `next dev` only, over `.env` | the authentication mode for development (`local` in the organization, `personas` outside it), the local username, the base path (empty) and the base URL for the development server |
-| `.env.production` | [.env.production.example](../.env.production.example) | `next build` and `next start` only, over `.env` | `EVENTS_AUTH_MODE=iis`, `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events` and the organization's `EVENTS_APP_BASE_URL` |
+| `.env.production` | [.env.production.example](../.env.production.example) | `next build` and `next start` only, over `.env` | `EVENTS_AUTH_MODE=iis`, `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_EventsBoard` and the organization's `EVENTS_APP_BASE_URL` |
 
 On a developer's machine `.env.production` may instead say
 `EVENTS_AUTH_MODE=local` with `EVENTS_LOCAL_USERNAME`, to test a production
@@ -274,29 +274,29 @@ checkout's `.env.production` (never the deployment host's):
 ```
 EVENTS_AUTH_MODE=local
 EVENTS_LOCAL_USERNAME=<your own People username>
-NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events
+NEXT_PUBLIC_EVENTS_BASE_PATH=
 EVENTS_APP_BASE_URL=http://127.0.0.1:3000
 ```
 
 then `npm run build` and `npm start` (recommended: `npm start -- -H
-127.0.0.1`), and open `http://127.0.0.1:3000/MFT_Events/events`. An empty
-`NEXT_PUBLIC_EVENTS_BASE_PATH` serves the board from the root instead
-(`http://127.0.0.1:3000/events`; verified). Changing the
+127.0.0.1`), and open `http://127.0.0.1:3000/events`. The base path stays empty
+here: a build made with one expects something in front of it to remove the
+prefix, and cannot be opened directly (since 2026-12-23). Changing the
 mode, the username or the application URL needs a restart; changing the base
 path needs a rebuild. Two practical notes:
 
-- **Use `127.0.0.1`, not `localhost`, when a development server on
-  `localhost` serves from the root.** Browsers keep cookies per host, not per
-  port, so a root-path `eb_session` cookie from `http://localhost:<any port>`
-  is also sent to `http://localhost:3000/MFT_Events`, and the server reads it
-  instead of the `/MFT_Events` one: sign-in loops and ends at
-  `session_not_stored`. `127.0.0.1` is a separate cookie host. (Not new in
-  M16; seen while verifying S3.)
+- **Use `127.0.0.1`, not `localhost`, when a development server runs on
+  `localhost`.** Browsers keep cookies per host, not per port, so the two
+  servers would replace each other's `eb_session`. `127.0.0.1` is a separate
+  cookie host.
 - To test mail without the organization's mail service, point
   `MAIL_SERVICE_URL` at a loopback mock, or set
   `EVENTS_MAIL_RECIPIENT_OVERRIDE` (E6).
 
 ### What was verified, and how
+
+The entries below are records of what was run at the time, under the prefix of
+the time (`/MFT_Events`) and, before 2026-12-23, with Next.js's own `basePath`.
 
 **M16 S3 (2026-12-13), locally, against DEV with a loopback mock mail
 service; IIS headers simulated:**
@@ -397,7 +397,7 @@ endings in the files, and anything inside the organization.
    `EVENTS_FIXTURE_DATABASE`**: its absence is what makes `db:seed` and
    `db:reset` refuse against the organization's databases. Leave the mail
    values commented out unless ORG-13 is ready. Fill in `.env.production`:
-   `EVENTS_AUTH_MODE=iis`, `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events` as
+   `EVENTS_AUTH_MODE=iis`, `NEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_EventsBoard` as
    pre-filled, and `EVENTS_APP_BASE_URL`. Never `EVENTS_LOCAL_USERNAME`.
 3. Restrict both files so only the account that builds and runs the board,
    and the operators, can read them (on a POSIX host, `chmod 600 .env
@@ -537,15 +537,18 @@ The audit write's own short deadline is set per request and is not affected.
 
 ### A2. Prefixed rehearsal
 
-- **Purpose:** the release candidate serves under `/MFT_Events` and refuses
-  a mismatched start, on a production build.
+- **Purpose:** the release candidate writes every URL under `/MFT_EventsBoard`
+  and refuses a mismatched start, on a production build.
 - **Who:** Dev. **Approval:** none (local only, 127.0.0.1).
 - **Procedure:** the local prefixed build and start in
   [memory/u_environment.md](../memory/u_environment.md) "Persona-based
   development", "The base path"; then start the same build without the
   variable.
-- **Expected and evidence:** `/MFT_Events/events` answers; without the
-  variable the server logs `config.base_path_mismatch` and exits 1.
+- **Expected and evidence:** `/unauthorized` (without the prefix, as the
+  server receives it) answers 200, and in its HTML every script, style, icon
+  and link address starts with `/MFT_EventsBoard/`; without the variable the
+  server logs `config.base_path_mismatch` and exits 1. A click-through needs
+  something in front that removes the prefix (u_environment.md, same place).
 
 ### A3. Information sheet and values
 
@@ -565,7 +568,8 @@ The audit write's own short deadline is set per request and is not affected.
   are not.
 - **Who:** Dev and Owner.
 - **Procedure:** name a specific earlier build (ORG-16) and show that it
-  (a) contains S6, so it can serve under `/MFT_Events`; (b) runs against the
+  (a) contains the 2026-12-23 change, so its links work where the prefix is
+  removed in front of Next.js; (b) runs against the
   schema with migration 0005 and with organizational rows in `Events_Users`;
   (c) works with the same environment files. Without such evidence, record
   **"no established rollback candidate"**.
@@ -1035,8 +1039,8 @@ under its `FAILED` line, and claims a rollback only when one is confirmed.
   2. `npm run build`.
 - **Expected and evidence:** the build ends without error and needs no
   internet: the fonts are in the repository (`app/fonts/`), and telemetry is
-  off (`NEXT_TELEMETRY_DISABLED`); `.next/routes-manifest.json` contains
-  `"basePath": "/MFT_Events"`.
+  off (`NEXT_TELEMETRY_DISABLED`); `.next/required-server-files.json` contains
+  `"assetPrefix":"/MFT_EventsBoard"` and `"basePath":""`.
 - **Failure:**
   - "NEXT_PUBLIC_EVENTS_BASE_PATH must be empty or an absolute path…" — the
     value is malformed (a trailing slash, for instance);
@@ -1081,20 +1085,28 @@ under its `FAILED` line, and claims a rollback only when one is confirmed.
   [Pool and timeout options](#pool-and-timeout-options)).
 - **Expected and evidence:** each process logs `app.started` once and no
   `config.base_path_mismatch`; from the host,
-  `http://<address>:<port>/MFT_Events/unauthorized?reason=identity_unavailable`
-  answers 200.
+  `http://<address>:<port>/unauthorized?reason=identity_unavailable` answers
+  200 — without the prefix, as Next.js receives it.
 - **Failure:** the process exits at start with `config.base_path_mismatch` —
   the base path at start differs from the build (a PM2 variable, a second env
   file, a build made elsewhere): fix it and rebuild (D1).
 
 ### D3. IIS
 
-Changing IIS is not part of this project. Ops confirms, in the organization,
-what the M13 decisions rely on (M13-D6, D10):
+Changing IIS or AuthProxy is not part of this project. Ops confirms, in the
+organization, what the application relies on (M13-D6, and the 2026-12-23
+decision that replaced D10):
 
-- Windows authentication on the `/MFT_Events` application;
-- IIS forwards the path **unchanged and in its exact case** — Next.js's prefix
-  is case-sensitive, so `/mft_events` is a 404 — and does not strip it;
+- Windows authentication on the `/MFT_EventsBoard` application;
+- the prefix is **removed** before the request reaches Next.js:
+  `/MFT_EventsBoard/events` arrives as `/events`, query included. On DEV this is
+  confirmed; that AuthProxy is what removes it is inferred, not confirmed;
+- every request header the browser sends arrives **unchanged**, Next.js's own
+  among them (`RSC`, `Next-Router-State-Tree`, `Next-Router-Prefetch`,
+  `Next-Router-Segment-Prefetch`, `Next-Url`), and so does the `_rsc` query
+  parameter. **On DEV a test of these failed and is unexplained**
+  ([F4](#f4-open-client-side-navigation-on-dev)). `Accept` counts too: by it
+  the application tells a page load from a click when the session has ended;
 - IIS **replaces** any `Authorization` header the browser sends with the
   identity it authenticated, on every request, POST included;
 - relative `Location` headers in responses reach the browser unchanged;
@@ -1129,17 +1141,21 @@ before go-live. Each result is recorded in the verification matrix in
 
 - **Who:** a tester (an active employee with a username in People), Ops.
 - **Procedure:** open the board's address with no cookie for it; then
-  `/MFT_Events` with another letter case.
+  `/MFT_EventsBoard` with another letter case.
 - **Expected:**
-  - first visit: redirected to `/MFT_Events/api/user`, then back to the page,
+  - first visit: redirected to `/MFT_EventsBoard/api/user`, then back to the page,
     signed in under the tester's People name;
-  - the `eb_session` cookie has `Path=/MFT_Events`, `HttpOnly`,
+  - the `eb_session` cookie has `Path=/MFT_EventsBoard`, `HttpOnly`,
     `SameSite=Lax`, `Max-Age=3600` and, over HTTP, no `Secure`;
-  - other casings answer 404 (or whatever IIS does with them — record it);
-  - every link, asset and API call stays under `/MFT_Events` — the fonts too,
-    from `/MFT_Events/_next/static/media/` — and the browser's network panel
+  - other casings: record what happens; it is IIS's and AuthProxy's to decide;
+  - **clicking** a link, a filter and "אירוע חדש" keeps the address under
+    `/MFT_EventsBoard`, and so do Back and Forward (F4 when it does not);
+  - `/MFT_EventsBoard/events/?section=past`, typed with the slash, ends at the
+    same address without it, still under `/MFT_EventsBoard`;
+  - every link, asset and API call stays under `/MFT_EventsBoard` — the fonts too,
+    from `/MFT_EventsBoard/_next/static/media/` — and the browser's network panel
     shows no request to any other host;
-  - no persona switcher anywhere, and `/MFT_Events/api/session` answers 404;
+  - no persona switcher anywhere, and `/MFT_EventsBoard/api/session` answers 404;
   - every process's start-up log has `auth.mode` with reason `iis`, and no
     `config.env_layout` or `auth.misconfigured` line (M15).
 - **Failure:** see the [troubleshooting table](#f3-symptoms-and-causes).
@@ -1150,6 +1166,13 @@ before go-live. Each result is recorded in the verification matrix in
   granted and for the test events created.
 - **Checks:**
   - an action after the hour has passed reloads the page and writes nothing;
+  - after the hour, or with the `eb_session` cookie deleted in the browser's
+    developer tools: a click on an event is answered `204`, the page loads in
+    full once, and the event opens, under the prefix; pointing at links or
+    scrolling does not move the page;
+  - the same with an event form open and filled in: nothing happens to it until
+    Save, a click or a refresh. **Save then loses what was typed** -- known, see
+    [s_status.md](../memory/s_status.md) "Known limitations"; use made-up text;
   - a role granted in the permissions-management application takes effect at
     the tester's next session, and its revocation likewise;
   - an employee made inactive in People is refused at their next session;
@@ -1255,7 +1278,9 @@ database. It is safe only with a build validated in A4.
   included — and it assumes every `Events_Users` display column is filled,
   which stops being true at the first employee sign-in (those rows hold only a
   username).
-- **An M13 build before S6** cannot serve under `/MFT_Events`.
+- **A build from before the 2026-12-23 change** does not work where the prefix
+  is removed in front of Next.js: with S6 every page is a 404, and before S6 no
+  link carries the prefix.
 - **An earlier M13 build with S6** is a candidate only once A4 has shown it
   works with the current schema, the rows created since, and the same
   environment files (an M13 build reads `.env.local`, which M15 refuses: a
@@ -1282,12 +1307,12 @@ cause; the log never carries the person's identity.
 | The process exits at start | `config.env_layout` (`local_file_present:<file>` or `shared_variable_in_mode_file:<file>:<variable>`) | A `.env.local`-style file exists, or a mode file sets a database setting (M15) | Move the settings into `.env` / `.env.production` and delete the `.local` file; restart |
 | Every page and sign-in go to the server error page | `auth.misconfigured` (`auth_mode_invalid`, `auth_mode_requires_development`, `local_username_missing` or `local_username_invalid`) | `EVENTS_AUTH_MODE` is not `iis`, `local` or `personas`; is `personas` in a production build; or is `local` without a valid `EVENTS_LOCAL_USERNAME` (M15; M16 S3) | `EVENTS_AUTH_MODE=iis` in `.env.production`, nothing in PM2; restart |
 | `auth.mode` logged with reason `local` on QA or Production | `auth.mode` (warn, `local`) at start | `.env.production` says `EVENTS_AUTH_MODE=local` -- every request acts as one configured employee (M16 S3) | `EVENTS_AUTH_MODE=iis`, remove `EVENTS_LOCAL_USERNAME`; restart; confirm `auth.mode` `iis` |
-| The build fails naming `NEXT_PUBLIC_EVENTS_BASE_PATH` | — | Malformed value | `/MFT_Events`, no trailing slash |
+| The build fails naming `NEXT_PUBLIC_EVENTS_BASE_PATH` | — | Malformed value | `/MFT_EventsBoard`, no trailing slash |
 | `npm ls --all` reports `missing` or `invalid`, or the build fails with "Failed to load SWC binary" | — | `node_modules` incomplete, or prepared on another operating system, architecture or Node.js version | A6 again on a matching computer (ORG-18); never `npm ci` inside the network |
 | `db:check` prints a `FAIL` line or exits non-zero | On the console | Whatever the line names (B1, B3) | Stop at B; the DBA, with Dev, resolves it |
 | Everyone sees `reason=identity_unavailable` | `auth.sign_in_refused` `identity_unavailable` | IIS sends no identity, or a format `EVENTS_IIS_DOMAIN` does not match | Compare ORG-7 with the setting |
 | Some people see `reason=not_eligible` | `auth.sign_in_refused` `unknown_user`, `ambiguous_user`, `inactive` or `username_unsupported` | Not in People, a duplicate username, inactive, or a username outside the accepted pattern (a blank or over-long People name never refuses: it is shown as the username or shortened) | A People data question for the People owner |
-| `reason=session_not_stored` after a few redirects | `auth.sign_in_refused` `session_not_stored` | The browser never sends the cookie back: the cookie path does not match the path the browser sees (IIS changing the prefix), or cookies are blocked | D3; the prefix must reach the browser unchanged |
+| `reason=session_not_stored` after a few redirects | `auth.sign_in_refused` `session_not_stored` | The browser never sends the cookie back: the cookie path does not match the path the browser sees (the setting differs from the address people open), or cookies are blocked | The setting must be the address's prefix, in its exact case (D3) |
 | The sign-in loops until the browser gives up | — | The browser keeps no cookies at all (the loop guard cannot detect this) | Browser policy |
 | Every page and sign-in go to the server error page | `auth.misconfigured` (`secret_missing`, `secret_too_short`, `secret_low_variety`, `secret_placeholder` or `domain_invalid`) | `EVENTS_SESSION_SECRET` or `EVENTS_IIS_DOMAIN` missing or invalid | Fix it in `.env`, restart |
 | Sign-in goes to the server error page | `auth.misconfigured` `people_table_invalid` | `EVENTS_PEOPLE_TABLE` is not a valid two- or three-part name | Fix it in `.env`, restart; board pages fail with a 500 too |
@@ -1298,12 +1323,41 @@ cause; the log never carries the person's identity.
 | `npm run db:migrate` reports a permission error | On the console: `FAILED   000n_…` with the database's message, or `db:migrate aborted` | The Events login lacks a migration permission (B2) — on a fresh installation, `REFERENCES` for 0001's foreign keys is the likeliest | Earlier ones stay applied; for the failing one, go by its outcome line (C3) — only "Rolled back; …" confirms a rollback, and "may or may not have been applied" means C3's unknown-outcome steps first. Then the DBA grants what B2 lists, with the Owner's approval, and `npm run db:migrate` runs again (C-fresh or C1) |
 | `db:check` or the migration works, but the application cannot connect or connects differently | `db.pool_error` | A `$` in `EVENTS_DB_CONNECTION_STRING` or `EVENTS_PEOPLE_DB_CONNECTION_STRING`, read differently by Next.js and the scripts | [Rule 4](#precedence-and-the-rules-that-follow-from-it): a value without `$` |
 | A signed-in person is sent to sign in again | `auth.session_rejected` (`expired`, `identity_mismatch`, …) | The hour passed, or the cookie arrived with another person's identity | Expected behaviour |
-| Every URL is a 404 | — | IIS strips the prefix or changes its case | D3 |
+| Every URL is a 404 | — | A build with Next.js's own `basePath` (before 2026-12-23), where the prefix is removed in front of Next.js | A build that contains the 2026-12-23 change; D3 |
+| A page opens by its address, but clicking a link in it leads to an address without `/MFT_EventsBoard` | — | Hover over the link first. If its address lacks the prefix, the build predates 2026-12-23 or was made without the setting. If it has the prefix, Next.js redirected the click | The setting and a rebuild (D1), or [F4](#f4-open-client-side-navigation-on-dev) |
+| A click loads the whole page once after the session's hour has passed, and lands where it should | — | Signing in again during a visit is one full page load, by design (since 2026-12-23) | Expected behaviour; within the hour it is not, see [F4](#f4-open-client-side-navigation-on-dev) |
+| The same click leads to an address without `/MFT_EventsBoard` | — | The `Accept` header does not reach Next.js as the browser sent it, or the header problem of F4 | D3; F4 |
+| An address with a `/` at its end leads out of the board | — | The browser remembers the permanent redirect of a build before 2026-12-23, or `skipTrailingSlashRedirect` is missing from `next.config.ts` | Clear the browser's cache for the site; check the merged `next.config.ts` |
 | "Sharing unavailable" in the Share menu | — | `EVENTS_APP_BASE_URL` empty or not a bare origin | A3 |
 | Email share answers 503 | `mail.not_configured` | Mail values empty — expected until E6 | E6 |
 | Email share answers 503 with mail values set | `mail.not_configured` `reason="recipient_override_invalid"` | `EVENTS_MAIL_RECIPIENT_OVERRIDE` is not exactly one address | E6 |
 | Shares arrive at one inbox, not at the person chosen | `mail.recipient_override` `reason="active"` at start-up | `EVENTS_MAIL_RECIPIENT_OVERRIDE` is set | E6 |
 | Email share fails otherwise | `mail.send_failed` or `mail.render_failed` | The mail service, or the message | Mail service owner |
+
+### F4. Open: client-side navigation on DEV
+
+What is known (2026-12-23), so that nobody has to find it again:
+
+- **Confirmed on DEV:** ordinary page requests work without Next.js's
+  `basePath`; the `RSC` header reaches Next.js; a test request carrying Next's
+  navigation headers and the matching `_rsc` value was answered with a redirect
+  to an address without the prefix, a 404. So at least one of the values
+  Next.js checks did not arrive as it was sent.
+- **Not known:** which one, what changes it, and whether an ordinary click is
+  affected the same way. That test was synthetic; E3's clicks are the real one.
+- **Verified locally:** with those headers kept, navigation stays under the
+  prefix. With them removed, the link's address is right and the click leads
+  out of the board.
+- **Why:** Next.js 16.3 and later compares `_rsc` with the headers and, on a
+  difference, redirects to the path it received, which has no prefix. The check
+  protects shared caches from being poisoned. Do not turn it off as a quick fix.
+- **A click after the session's hour has passed** is a separate matter, solved
+  2026-12-23 and verified locally only: the first request is answered `204`, the
+  browser then loads the page in full, once, passes through sign-in and lands on
+  the page that was clicked. It needs the `Accept` header to arrive unchanged. A
+  full load **within** the hour is the header problem, not this.
+
+What to do about it is decided after E3 has been run on DEV.
 
 To follow one request, take its `X-Request-Id` (or the audit row's
 `RequestId`) and search the PM2 logs for it; how is in

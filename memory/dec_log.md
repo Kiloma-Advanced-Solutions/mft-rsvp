@@ -5599,3 +5599,214 @@ byte-identical to `3441bc7`'s. `check:dates` now covers the email's rows. Until 
 package containing this is applied, the organization's copy of the file differs
 from this repository's; [s_status.md](s_status.md) says what the next package's
 notes must state.
+
+## 2026-12-23 — The board's public path is `/MFT_EventsBoard`
+
+Context: the owner had already changed the path from `/MFT_Events` to
+`/MFT_EventsBoard` in the organization, by hand, in its repository and
+configuration. This repository still had the old name.
+
+Decision, by the owner: this repository follows. The templates, the runbook's
+instructions and open checks, the Memory Bank's current descriptions, code
+comments and the checks' own prefix say `/MFT_EventsBoard`. No code depends on
+the name: it comes from `NEXT_PUBLIC_EVENTS_BASE_PATH`, and `check:auth` refuses
+either name in code.
+
+Not changed, on purpose: earlier entries here, and records of verification done
+under the old name in [s_status.md](s_status.md), TASKS.md and
+[docs/deployment.md](../docs/deployment.md). They say what was run then. Real
+environment files are not in Git and were not touched; a checkout whose
+`.env.production` has the old value keeps it until its owner edits it.
+
+Consequence: it is not a new change for the organization. A deployment package
+must account for it as already applied.
+
+## 2026-12-23 — The application adds the public prefix itself; Next.js `basePath` is gone
+
+Supersedes M13-D10 and, of its S6 refinements, M13-D-S6-2 and the part of
+M13-D-S6-1 that gives Next.js `basePath`. The setting, the cookie paths, the
+start-up guard, `withBasePath` and the `returnTo` rule stand.
+
+Context: M13-D10 rested on IIS preserving the prefix when it forwards a request.
+On the organization's DEV server every page was a 404.
+
+What is known, and how well:
+
+- **Confirmed on DEV, by the owner:** without `basePath` pages opened by address
+  work, and links, tabs and the root redirect lose the prefix. The path Next.js
+  receives therefore has no prefix. Another organizational application on the
+  same infrastructure sets `assetPrefix` only and adds the prefix in its own
+  code.
+- **Strong inference:** AuthProxy, behind the IIS application, removes it. Its
+  configuration has not been seen.
+- **Unresolved:** a request made by hand in the DEV browser, with Next's
+  navigation headers and the `_rsc` value that matches them, was answered with
+  Next's validation redirect. The same request passes locally, so a header or
+  the parameter does not arrive as sent. Which one, and whether ordinary clicks
+  suffer the same, is not known.
+
+Decision, by the owner:
+
+- **No `basePath`.** `assetPrefix` covers Next's own files; every other URL gets
+  the prefix once, from `withBasePath`, in one wrapper for each way it leaves:
+  `AppLink`, `useAppRouter`, `redirectTo`, and the places S6 already had.
+  Comparisons go the other way through `stripBasePath`.
+- **Client-side navigation, prefetching and `router.refresh()` stay as they
+  were.** The prefix and the header question are separate problems: this fixes
+  the first, and DEV then shows, with real clicks, whether the second exists.
+- **ESLint and `check:auth` refuse Next's own link, router, pathname and page
+  redirect** outside the wrappers, because the mistake cannot be seen without a
+  prefix.
+- **The favicon moves to `public/`**, byte for byte, and `metadata.icons` links
+  it: the link Next writes for `app/favicon.ico` cannot be given the prefix.
+  This changes where M16-D11 keeps the file, not the image.
+- **`QueuedNavigation` compares app paths.** Under any prefix it compared a
+  prefixed `href` with an unprefixed location, so clicking the active filter
+  held the next click for up to ten seconds. That fault was there with
+  `basePath` too.
+
+Rejected, or left for later:
+
+- **Turning off `experimental.validateRSCRequestHeaders`**, which protects shared
+  caches: not without evidence that ordinary clicks need it, and approval.
+- **Answering navigation requests in `proxy.ts`, full-page navigation, no
+  prefetching:** they give up client-side navigation for a problem not yet seen
+  with real clicks.
+- **A rewrite that sends the request back to the server with the prefix:** it
+  ties the application to its own port and passes the identity header on.
+- **A clear 404 for a path that still has the prefix:** small, and not needed to
+  test DEV. The gap is in [s_status.md](s_status.md) "Known limitations".
+
+Verified locally on 2026-12-23, with a fake database, simulated IIS identities
+and writes answered in the browser, so nothing was stored or sent:
+
+- a production build with the prefix behind a throwaway proxy that removes it and
+  keeps every header, a production build without one, and `next dev` without one;
+- in each, by clicking: board, event, edit, cancel, save, Create, sections,
+  filters, two quick filters, the active filter again, Back and Forward,
+  `refresh`, a missing event and its link back — all client-side, none outside
+  the prefix, no console error; a member's registration with its message kept;
+- over HTTP: the root, deep links and a rejected session through sign-in and
+  back, cookie paths, a hostile `returnTo`, the share link, every address in the
+  error and not-found pages, scripts, styles, fonts and the favicon.
+
+Found (Next.js's own redirects): a click after the session has ended leaves the
+prefix, even with every header kept, and so does an address ending in `/`. The
+next entry takes them up.
+
+Not verified: anything in the organization with this change; personas and the
+real database, which this verification did not use.
+
+## 2026-12-23 — Next.js's own redirects and the public prefix
+
+Continues the entry above, at the owner's request: two ways out of the prefix
+found while verifying it. Both are apart from the open question of what alters
+Next's headers on DEV; both were reproduced with every header intact.
+
+**The trailing slash. Decided and done.** Next's 308 is one of its built-in
+redirects, answered before `proxy.ts`. `skipTrailingSlashRedirect` turns it off
+and the proxy sends the same 308 with the prefix. Behaviour without a prefix is
+unchanged, for the API and every method too. Rejected: leaving it to IIS (it
+cannot be assumed to be configurable), and leaving the slash in place (two
+addresses for each page, and `returnTo` in two forms).
+
+**A session that ended, met by a click. Two cases, only one decided.**
+
+- *The cookie is there and refused* (secret changed, another employee, a clock
+  difference). The page answers with a redirect inside its content, Next's client
+  follows it to sign-in, and sign-in's 303 dropped `_rsc`. **Done:** sign-in
+  passed on the `_rsc` it received. Replaced the same day by the entry below.
+- *The cookie is gone.* The usual case: cookie and token both last an hour. The
+  proxy's 307 to sign-in lacks `_rsc`, and Next 307s that request, before the
+  sign-in code runs, to `/api/user` without the prefix. The proxy cannot pass on
+  what Next does not show it. **Option 1 approved the same day,** next entry.
+  Measured in throwaway builds:
+
+  | Option | Result | Price |
+  | --- | --- | --- |
+  | 1. For a request that is not for a document, the proxy answers 401 and sign-in answers 204, so Next's client loads the address as a document (recommended) | The page asked for, one sign-in, one audit row; also ends the blank page after a refused refresh | One full page load at that moment |
+  | 2. `skipProxyUrlNormalize`, so the proxy sees `_rsc` and keeps it | The page asked for, no full load, one sign-in, one audit row | An RSC-related setting, excluded so far; the proxy must then clean `_rsc` out of every address it uses; a refused refresh stays blank |
+  | 3. The proxy lets it through and the page refuses | The board, not the page asked for; blank if sent back to the page | An extra `denied` audit row for each |
+  | 4. The proxy rewrites to sign-in internally | The page asked for | Changes how every sign-in starts, documents too; close to the self-forwarding the owner excluded |
+
+**Back to the same page.** A page that refuses a session now returns to itself
+after sign-in instead of the board. At first only for a document: a click sent
+back to the page Next's client already counts as current stayed blank. With the
+full page load of the next entry it holds for clicks too.
+
+Not verified: anything in the organization.
+
+## 2026-12-23 — Signing in again during a visit is one full page load
+
+**Decision (owner):** when a client-side navigation or refresh needs a new
+session, the browser loads the page in full, once, and that load signs in.
+Normal navigation stays client-side; Next's validation, prefetching, the session
+lifetime and the cookies are unchanged. How it works:
+[a_system.md](a_system.md) "Serving under a public prefix".
+
+**Why:** sign-in is a chain of redirects and Next's client cannot follow one
+under the prefix. A document can, and that path was already correct. The price
+is one full load at that moment, without a prefix too, where a click with the
+cookie gone used to stay client-side. In return there is one sign-in and one
+audit row for the page shown (a refused cookie adds its `denied` row, as
+before), and the blank board after a refused refresh is gone.
+
+**Changed from the measured prototype:**
+- `204` from the proxy instead of 401. IIS may add its login challenge to a
+  401, which a browser may answer with a prompt. Next's client treats both the same.
+- A request without an `Accept` header counts as a page load and is redirected.
+- `keepRscParam` and the document-only return path are gone; nothing needs them.
+- **Prefetches keep renewing the session where they could before.** Comparing
+  with `beed6a2` showed that a prefetch without a cookie signs in and stores a
+  new one, which quietly saves a form left open for over an hour. The prototype
+  ended that everywhere. Now the proxy answers 204 only under the prefix, and
+  sign-in only to a navigation.
+
+**Open at the time, deferred in the next entry: the same renewal under the
+prefix.** The proxy cannot sign anyone in and
+cannot tell a prefetch from a click. Tried in a throwaway build: rewriting such a
+request to sign-in internally, for these requests only. Next validates the
+rewritten request again and redirects it out of the prefix, so it does not work,
+and it is close to the self-forwarding the owner excluded. What remains is in
+the browser, and changes what M13 decided about an ended session on Save:
+
+| Option | Result | Price |
+| --- | --- | --- |
+| A. When Save meets an ended session, sign in in the background, keep the form, and ask the person to press Save again. Nothing is resent by itself | No typed value is lost on Save, with or without a prefix, old loss included | Replaces the reload in `fetchJson` for writes; must handle a sign-in as somebody else, and a failed one |
+| B. As now, but the form stays and says the session ended | Values stay on screen to be copied; the person reloads | The form cannot be saved without signing in elsewhere |
+| C. Leave it | Nothing to build | A form open for over an hour is lost on Save |
+
+Not verified: anything in the organization.
+
+## 2026-12-23 — Keeping unsaved input when the session ends: deferred
+
+**Decision (owner):** nothing is added now for unsaved input. Background sign-in
+and keeping the page's state are a separate follow-up, not part of the
+public-prefix change. The page load of the entry above stays as it is.
+
+**What is accepted meanwhile,** measured, with details in
+[s_status.md](s_status.md) "Known limitations":
+- Saving after the session has ended loses the form, as in `beed6a2`.
+- Under the prefix that is likelier, because a prefetch no longer renews an ended
+  session unnoticed. In the organization that renewal probably never worked: the
+  synthetic navigation test on DEV was redirected out of the prefix.
+- A full page load discards whatever the page holds.
+- When the session ends between a successful action and the refresh after it,
+  the confirmation is lost; the action is not.
+
+**Why not now:** keeping the change to its subject; a safe version touches
+authentication (a sign-in answer a script can read, a check that the same person
+came back before a cookie is set, about eight files); and navigation in the
+organization has to be seen working before anything is built on it.
+
+**A proposal for that follow-up, not an approved design and not prototyped:** on
+`401 session_expired`, `fetchJson` asks for a new session in the background, the
+server grants it only to the person the page was rendered for, the page stays as
+it is and says the action was not done, and the person repeats it. Nothing is
+resent, and nothing is stored in the browser. It would replace the reload of
+M13-D8 for these requests, which stands until then.
+
+**Deferred as separate concerns,** each older than this change and none decided:
+another person signing in from a second tab, a stale edit overwriting a newer
+one, and an uncertain outcome that reads as a failure. The second matters more
+if forms start to outlive the session, so the two should be considered together.

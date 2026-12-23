@@ -5,10 +5,10 @@
  *
  * The prefix the app adds itself was fixed when it was built
  * (`builtBasePath()`, inlined by `next.config.ts`), but `next start` reads
- * `next.config.ts` again, so Next's routing follows the variable as it is at
- * start -- read here by a computed name, which the build cannot replace. If
- * they differ, every link the app writes points where the server does not
- * serve, so the process stops rather than serve a board that cannot work.
+ * `next.config.ts` again, so the addresses of its scripts and styles follow the
+ * variable as it is at start -- read here by a computed name, which the build
+ * cannot replace. If they differ, links and assets point at two different
+ * places, so the process stops rather than serve a board that cannot work.
  *
  * The values are not logged; the reason code says whether the start value is
  * different or malformed. Imports carry their extensions so the bare-Node

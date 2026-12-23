@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import {
@@ -24,6 +23,7 @@ import {
   selectedCountLabel,
 } from "@/lib/labels";
 
+import { useAppRouter } from "@/lib/navigation";
 import type { PersonResult } from "@/lib/types";
 
 import styles from "./InvitationList.module.css";
@@ -92,7 +92,7 @@ export function InvitePicker({ eventId }: { eventId: string }) {
   // outside it, where a native modal leaves them inert and under its backdrop.
   const [failure, setFailure] = useState<BatchFailure | null>(null);
   const [refreshing, startTransition] = useTransition();
-  const router = useRouter();
+  const router = useAppRouter();
   const toast = useToast();
 
   const busy = submitting || refreshing;
@@ -272,7 +272,7 @@ export function RevokeInvitationButton({
   const [submitting, setSubmitting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [refreshing, startTransition] = useTransition();
-  const router = useRouter();
+  const router = useAppRouter();
   const toast = useToast();
 
   const busy = submitting || refreshing;

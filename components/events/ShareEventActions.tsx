@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import {
@@ -24,6 +23,7 @@ import {
   shareEmailsSentLabel,
 } from "@/lib/labels";
 
+import { useAppRouter } from "@/lib/navigation";
 import type { PersonResult } from "@/lib/types";
 
 import { PeopleSearch, personKey, personRequest } from "./PeopleSearch";
@@ -200,7 +200,7 @@ function ShareEmailDialog({
   // outside it, where a native modal leaves them inert and under its backdrop.
   const [failure, setFailure] = useState<BatchFailure | null>(null);
   const [refreshing, startTransition] = useTransition();
-  const router = useRouter();
+  const router = useAppRouter();
   const toast = useToast();
 
   const busy = sending || refreshing;

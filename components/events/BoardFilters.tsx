@@ -1,6 +1,4 @@
-import Link from "next/link";
-
-import { Chip, Icon, SegmentedControl } from "@/components/ui";
+import { AppLink, Chip, Icon, SegmentedControl } from "@/components/ui";
 import type { SegmentLink } from "@/components/ui";
 import { CLEAR_FILTERS_INTENT, boardHref } from "@/lib/board";
 import type { BoardState } from "@/lib/board";
@@ -93,7 +91,7 @@ export function BoardFilters({ state }: { state: BoardState }) {
         </div>
 
         {filtering && (
-          <Link
+          <AppLink
             href={boardHref({ ...state, category: null, access: null })}
             replace
             scroll={false}
@@ -101,7 +99,7 @@ export function BoardFilters({ state }: { state: BoardState }) {
             className={styles.clear}
           >
             {BOARD_LABELS.clearFilters}
-          </Link>
+          </AppLink>
         )}
       </div>
     </div>

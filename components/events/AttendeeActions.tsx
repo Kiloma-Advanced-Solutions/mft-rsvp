@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { Button, ConfirmDialog, useToast } from "@/components/ui";
@@ -13,6 +12,7 @@ import {
   removeAttendeeLabel,
   restoreAttendeeLabel,
 } from "@/lib/labels";
+import { useAppRouter } from "@/lib/navigation";
 
 /**
  * The remove or restore button for one attendee, and the only client code in
@@ -59,7 +59,7 @@ export function AttendeeActions({
   const [submitting, setSubmitting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [refreshing, startTransition] = useTransition();
-  const router = useRouter();
+  const router = useAppRouter();
   const toast = useToast();
 
   // Busy until the request has answered *and* the server has re-rendered, so a

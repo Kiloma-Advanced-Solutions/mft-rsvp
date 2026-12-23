@@ -8,7 +8,7 @@
  *
  *   401 session_expired       `iis` and `local` modes: `/api/user`, which
  *                             signs in whoever IIS authenticated (or the
- *                             configured username) and returns to the board.
+ *                             configured username) and returns to the page.
  *                             Personas mode: `/unauthorized?reason=no_session`
  *                             when there was no cookie at all, else
  *                             `?reason=session_expired` -- both offer the
@@ -20,9 +20,9 @@
  * Anything else is not a session refusal and is left to fail as it would
  * have -- a database that is down still renders the error page.
  *
- * A page does not know its own path while it renders, so a refused page
- * returns to the board after signing in; the proxy, which does know the path,
- * sends a request with no cookie at all back to exactly where it was going.
+ * A page does not know its own path while it renders, so the proxy, which does,
+ * passes it on in a request header (`REQUEST_PATH_HEADER`). Without a usable
+ * one the person returns to the board.
  */
 
 import "server-only";
@@ -40,7 +40,7 @@ export type PageRefusal = {
 };
 
 /** The redirect a page makes for `error`, or `null` when `error` is not a session refusal. */
-export function pageRefusalFor(error: unknown, options: { personas: boolean }): PageRefusal | null {
+export function pageRefusalFor(error: unknown, options: { personas: boolean; returnTo?: string }): PageRefusal | null {
   if (!(error instanceof ApiError)) return null;
 
   if (error.status === 401 && error.code === "identity_unavailable") {
@@ -51,7 +51,7 @@ export function pageRefusalFor(error: unknown, options: { personas: boolean }): 
     const reason = error.reason ?? error.code;
     const target = options.personas
       ? unauthorizedPath(reason === "missing" ? "no_session" : "session_expired")
-      : signInPath();
+      : signInPath(options.returnTo);
     return { target, status: 401, reason };
   }
 

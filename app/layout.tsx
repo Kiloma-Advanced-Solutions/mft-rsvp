@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { ToastProvider } from "@/components/ui";
+import { withBasePath } from "@/lib/basePath";
 import { APP_LABELS } from "@/lib/labels";
 
 import { FONT_VARIABLES } from "./fonts/fonts";
@@ -13,6 +14,9 @@ export const metadata: Metadata = {
     template: APP_LABELS.documentTitleTemplate,
   },
   description: APP_LABELS.documentDescription,
+  // Named here, and kept in `public/`, because the link Next.js writes for an
+  // `app/favicon.ico` never carries the public prefix (`lib/basePath.ts`).
+  icons: { icon: withBasePath("/favicon.ico") },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

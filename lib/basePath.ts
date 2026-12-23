@@ -1,30 +1,43 @@
 /**
- * The path the board is served under, and the one place it is added to a URL
- * (M13 S6, decision M13-D10).
+ * The public prefix the board is reached under, and the one place it is added
+ * to a URL or taken off one (M13 S6; since 2026-12-23 without Next's
+ * `basePath`, see `memory/dec_log.md`).
  *
- * In the organization the board lives at `http://company/MFT_Events/events`;
- * IIS forwards the prefix unchanged, and Next.js serves the app under it
- * (`basePath` in `next.config.ts`). Local development runs without one.
+ * In the organization the board lives at `http://company/MFT_EventsBoard/events`,
+ * but the server receives `/events`: whatever sits in front of it (AuthProxy,
+ * as far as we can tell) removes the prefix. So Next.js serves the app from the
+ * root and is not told the prefix, except as `assetPrefix` for its own files.
+ * With `basePath` it would answer only paths that still carry the prefix, and
+ * every page was a 404. Local development runs without a prefix.
  *
  * THE SETTING. `NEXT_PUBLIC_EVENTS_BASE_PATH`: unset or empty, or a path such
- * as `/MFT_Events`. `next.config.ts` validates it with `parseBasePath` -- a bad
- * value fails the build -- and gives it to Next as `basePath`, and through
+ * as `/MFT_EventsBoard`. `next.config.ts` validates it with `parseBasePath` -- a bad
+ * value fails the build -- and gives it to Next as `assetPrefix`, and through
  * `env` so that every reference to `process.env.NEXT_PUBLIC_EVENTS_BASE_PATH`
  * written out literally is replaced by the build-time value, in browser and
  * server code alike, empty included (Next alone would leave an unset one to
  * run time). So the prefix this module adds is frozen when the app is built.
- * `next start` reads `next.config.ts` again, though, so the server's routing
- * follows the value at start; `instrumentation.ts` refuses to start when the
- * two differ (`basePathAtStart` below, `lib/basePathGuard.ts`).
+ * `next start` reads `next.config.ts` again, though, so the addresses of the
+ * scripts and styles follow the value at start; `instrumentation.ts` refuses to
+ * start when the two differ (`basePathAtStart` below, `lib/basePathGuard.ts`).
  *
  * THE RULE. Inside the application every path is relative to the app:
- * `/events/…`, `/api/…`, `/unauthorized`. Next.js adds the prefix itself to
- * `<Link>`, the router and `redirect()` in a page, so those are given app
- * paths and nothing else. `withBasePath` is for the URLs that leave by a way
- * Next.js does not manage -- `fetchJson`, the proxy's redirect, the sign-in
- * route's `Location`, the cookie path, the shared event link -- and is called
- * once, at that boundary. It refuses rather than repairs: a path that is not
- * an app path, or that already carries the prefix, is a bug in the caller.
+ * `/events/…`, `/api/…`, `/unauthorized`. Next.js adds the prefix to nothing
+ * but its own files, so each way a URL leaves for the browser adds it once,
+ * with `withBasePath`, at that boundary:
+ *
+ *   links                          `AppLink` (`components/ui/AppLink.tsx`)
+ *   the router                     `useAppRouter` (`lib/navigation.ts`)
+ *   a redirect from a page         `redirectTo` (`lib/redirectTo.ts`)
+ *   `fetchJson`, the proxy's redirect, the sign-in route's `Location`, the
+ *   shared event link, the favicon
+ *
+ * Code that navigates uses those and passes app paths; ESLint refuses Next's
+ * own `Link`, `useRouter`, `usePathname` and `redirect` elsewhere.
+ * `withBasePath` refuses rather than repairs: a path that is not an app path,
+ * or that already carries the prefix, is a bug in the caller. In the other
+ * direction, a path read back from the browser goes through `stripBasePath`
+ * before it is compared (`useAppPathname`, `QueuedNavigation`).
  *
  * Shared with Client Components, `proxy.ts` and the bare-Node self-checks:
  * no imports, no secrets.
@@ -79,8 +92,8 @@ function isUnder(pathname: string, prefix: string): boolean {
 }
 
 /**
- * True when `path` already starts with the prefix -- `/MFT_Events`,
- * `/MFT_Events/…`, `/MFT_Events?…`. Always false without a prefix. Used where
+ * True when `path` already starts with the prefix -- `/MFT_EventsBoard`,
+ * `/MFT_EventsBoard/…`, `/MFT_EventsBoard?…`. Always false without a prefix. Used where
  * an app path arrives from outside (`safeReturnPath`), so such a value is
  * refused there instead of being prefixed a second time.
  */
@@ -104,6 +117,18 @@ export function withBasePath(path: string, basePath: string = builtBasePath()): 
   return `${basePath}${path}`;
 }
 
+/**
+ * The app path behind one the browser shows: `path` without the prefix, its
+ * query and fragment kept, and `/` for the prefix alone. A path that does not
+ * carry the prefix is returned as it is, which is what the server sees and
+ * every path without a prefix.
+ */
+export function stripBasePath(path: string, basePath: string = builtBasePath()): string {
+  if (!hasBasePath(path, basePath)) return path;
+  const rest = path.slice(basePath.length);
+  return rest.startsWith("/") ? rest : `/${rest}`;
+}
+
 /** The cookie `Path` for the board's own cookies: the prefix, or `/` without one. */
 export function cookiePath(basePath: string = builtBasePath()): string {
   return basePath === "" ? "/" : basePath;
@@ -112,8 +137,8 @@ export function cookiePath(basePath: string = builtBasePath()): string {
 /**
  * The start-up guard's comparison. `built` is the build-time value
  * (`builtBasePath()`); `atStart` is the variable as the starting server reads
- * it -- which is what `next.config.ts` hands Next's router -- looked up so that
- * nothing can inline it. Unset and empty are the same. Returns `null` when they
+ * it -- which is what `next.config.ts` hands Next as `assetPrefix` -- looked up
+ * so that nothing can inline it. Unset and empty are the same. Returns `null` when they
  * agree, else a reason code; an unparsable value at start is a mismatch too.
  */
 export function basePathAtStart(built: string, atStart: string | undefined): "invalid_at_start" | "differs" | null {

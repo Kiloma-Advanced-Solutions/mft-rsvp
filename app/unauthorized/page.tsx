@@ -1,8 +1,6 @@
-import Link from "next/link";
-
 import { PersonaPicker } from "@/components/layout/PersonaPicker";
 import { StandalonePage } from "@/components/layout/StandalonePage";
-import { EmptyState, buttonClass } from "@/components/ui";
+import { AppLink, EmptyState, buttonClass } from "@/components/ui";
 import { personasEnabled } from "@/lib/auth/mode";
 import { parseUnauthorizedReason, type UnauthorizedReason } from "@/lib/auth/routes";
 import { UNAUTHORIZED_LABELS } from "@/lib/labels";
@@ -56,9 +54,9 @@ export default async function UnauthorizedPage({ searchParams }: PageProps<"/una
           personas.length > 0 ? (
             <PersonaPicker users={personas} />
           ) : (
-            <Link href="/events" className={buttonClass({ variant: "secondary" })}>
+            <AppLink href="/events" className={buttonClass({ variant: "secondary" })}>
               {UNAUTHORIZED_LABELS.retry}
-            </Link>
+            </AppLink>
           )
         }
       />

@@ -1,6 +1,4 @@
-import Link from "next/link";
-
-import { FocusRestoringNav, SegmentIndicator } from "@/components/ui";
+import { AppLink, FocusRestoringNav, SegmentIndicator } from "@/components/ui";
 import { BOARD_SECTIONS, boardHref, sectionIntent } from "@/lib/board";
 import type { BoardSection, BoardState } from "@/lib/board";
 import { cx } from "@/lib/cx";
@@ -51,7 +49,7 @@ export function BoardSectionNav({
       {BOARD_SECTIONS.map((section) => {
         const current = section === state.section;
         return (
-          <Link
+          <AppLink
             key={section}
             href={boardHref({ ...state, section })}
             replace
@@ -67,7 +65,7 @@ export function BoardSectionNav({
             */}
             {BOARD_SECTION_LABELS[section].name}{" "}
             <span className={styles.count}>{counts[section]}</span>
-          </Link>
+          </AppLink>
         );
       })}
     </FocusRestoringNav>

@@ -1,7 +1,5 @@
-import Link from "next/link";
-
 import { StandalonePage } from "@/components/layout/StandalonePage";
-import { EmptyState, buttonClass } from "@/components/ui";
+import { AppLink, EmptyState, buttonClass } from "@/components/ui";
 import { SERVER_ERROR_LABELS } from "@/lib/labels";
 
 export const metadata = {
@@ -22,9 +20,9 @@ export default function ServerErrorPage() {
         title={<span role="heading" aria-level={1}>{SERVER_ERROR_LABELS.title}</span>}
         description={SERVER_ERROR_LABELS.description}
         actions={
-          <Link href="/events" className={buttonClass({ variant: "secondary" })}>
+          <AppLink href="/events" className={buttonClass({ variant: "secondary" })}>
             {SERVER_ERROR_LABELS.retry}
-          </Link>
+          </AppLink>
         }
       />
     </StandalonePage>

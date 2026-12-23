@@ -7,6 +7,7 @@
  * in `components/events/` instead.
  */
 
+export { AppLink } from "./AppLink";
 export { Avatar, AvatarStack, Person } from "./Avatar";
 export { Badge } from "./Badge";
 export type { BadgeTone } from "./Badge";

@@ -566,8 +566,8 @@ instead of picking a demo persona.
 - **Display.** Organizational users show no job title, because People has
   none; the fixture people keep theirs.
 - **Where it lives.** The board is served at
-  `http://company/MFT_Events/events`. Links, redirects, API calls, cookies,
-  share links and email links carry the `/MFT_Events` prefix exactly once.
+  `http://company/MFT_EventsBoard/events`. Links, redirects, API calls, cookies,
+  share links and email links carry the `/MFT_EventsBoard` prefix exactly once.
   Local development runs without it.
 - **Personas are for development only.** Persona switching works under
   `next dev` and is impossible in a production build. (Since M15 personas
@@ -641,7 +641,7 @@ the server was started.
   allows `local` under a local production build, M16-D8.) Nothing falls back
   from one mode to another.
 - **In the organization** the development file uses `local`; outside it,
-  `personas`. DEV, QA and production use `iis` with `/MFT_Events`.
+  `personas`. DEV, QA and production use `iis` with `/MFT_EventsBoard`.
 - **Seed and reset** run only against a database `.env` declares disposable
   (`EVENTS_FIXTURE_DATABASE=yes`).
 - **Not in scope:** local identity on a production build, separate launch

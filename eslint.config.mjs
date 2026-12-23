@@ -2,6 +2,34 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 
+/** See "The application may not import the database administration tooling". */
+const DATABASE_TOOLING = {
+  group: ["**/seed.mts", "**/migrate.mts", "./seed.mts", "./migrate.mts"],
+  message:
+    "Database administration tooling is CLI-only: run it with " +
+    "`npm run db:migrate` / `db:seed` / `db:reset`. Application " +
+    "code goes through lib/db.ts.",
+};
+
+/** See "Navigation goes through the wrappers that add the public prefix". */
+const UNPREFIXED_NAVIGATION = [
+  {
+    name: "next/link",
+    message: "Next.js does not know the public prefix: use AppLink from components/ui.",
+  },
+  {
+    name: "next/form",
+    message: "Next.js does not know the public prefix, and nothing here adds it to a form's action.",
+  },
+  {
+    name: "next/navigation",
+    importNames: ["useRouter", "usePathname", "redirect", "permanentRedirect"],
+    message:
+      "Next.js does not know the public prefix: use useAppRouter / useAppPathname " +
+      "from lib/navigation.ts, or redirectTo from lib/redirectTo.ts.",
+  },
+];
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
@@ -58,21 +86,44 @@ const eslintConfig = defineConfig([
       "no-restricted-imports": [
         "error",
         {
-          patterns: [
-            {
-              group: [
-                "**/seed.mts",
-                "**/migrate.mts",
-                "./seed.mts",
-                "./migrate.mts",
-              ],
-              message:
-                "Database administration tooling is CLI-only: run it with " +
-                "`npm run db:migrate` / `db:seed` / `db:reset`. Application " +
-                "code goes through lib/db.ts.",
-            },
-          ],
+          paths: UNPREFIXED_NAVIGATION,
+          patterns: [DATABASE_TOOLING],
         },
+      ],
+    },
+  },
+
+  /**
+   * Navigation goes through the wrappers that add the public prefix.
+   *
+   * There is no `basePath` in `next.config.ts` (`lib/basePath.ts` says why), so
+   * Next's own link, router, pathname and page redirect would lead out of the
+   * application in the organization -- and work perfectly on a developer's
+   * machine, where there is no prefix. The rule above refuses them everywhere;
+   * these three files are the wrappers, and may use what they wrap. ESLint
+   * replaces a rule's options rather than merging them, so the database
+   * restriction is repeated here.
+   */
+  {
+    files: ["components/ui/AppLink.tsx", "lib/navigation.ts", "lib/redirectTo.ts"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [DATABASE_TOOLING] }],
+    },
+  },
+
+  /** The same mistake in plain HTML: `<a href="/…">`. A link to another site is fine. */
+  {
+    files: ["app/**/*.tsx", "components/**/*.tsx"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        // `\u002F` is `/`, which would end the pattern in a selector.
+        ...["Literal[value=/^\\u002F(?!\\u002F)/]", "JSXExpressionContainer > Literal[value=/^\\u002F(?!\\u002F)/]", "JSXExpressionContainer > TemplateLiteral > TemplateElement:first-child[value.raw=/^\\u002F(?!\\u002F)/]"].map(
+          (value) => ({
+            selector: `JSXOpeningElement[name.name="a"] > JSXAttribute[name.name="href"] > ${value}`,
+            message: "This leaves out the public prefix: use AppLink from components/ui.",
+          }),
+        ),
       ],
     },
   },

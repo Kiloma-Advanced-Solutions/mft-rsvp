@@ -3,6 +3,8 @@
 import { useEffect, useRef } from "react";
 import type { MouseEvent, ReactNode } from "react";
 
+import { stripBasePath } from "@/lib/basePath";
+
 /** A navigation that has not committed by then is treated as abandoned. */
 const PENDING_LIMIT_MS = 10_000;
 
@@ -37,8 +39,9 @@ export function QueuedNavigation({
   children,
 }: {
   /**
-   * The page's current canonical URL. It changes when a navigation commits,
-   * which is when the next held click may run.
+   * The page's current canonical URL, as an app path (without the public
+   * prefix). It changes when a navigation commits, which is when the next held
+   * click may run.
    */
   location: string;
   children: ReactNode;
@@ -54,7 +57,7 @@ export function QueuedNavigation({
     // handler below marks it pending, so the rest wait for its commit.
     while (held.current.length > 0) {
       const link = resolve(held.current.shift()!, containerRef.current);
-      if (link && link.getAttribute("href") !== location) {
+      if (link && appHref(link) !== location) {
         link.click();
         return;
       }
@@ -94,7 +97,7 @@ export function QueuedNavigation({
       held.current = [];
     }
 
-    const href = link.getAttribute("href");
+    const href = appHref(link);
     pending.current =
       href !== null && href !== location ? { href, since: Date.now() } : null;
   }
@@ -104,6 +107,17 @@ export function QueuedNavigation({
       {children}
     </div>
   );
+}
+
+/**
+ * Where a link goes, as an app path, to compare with `location`. Its `href`
+ * carries the public prefix. Compared as it stands, a click on the link for
+ * the page already shown would count as a navigation, which never commits, and
+ * hold the next click until `PENDING_LIMIT_MS`.
+ */
+function appHref(link: HTMLAnchorElement): string | null {
+  const href = link.getAttribute("href");
+  return href === null ? null : stripBasePath(href);
 }
 
 /**

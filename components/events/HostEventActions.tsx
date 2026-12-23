@@ -1,11 +1,10 @@
 "use client";
 
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import {
   ActionMenu,
+  AppLink,
   Button,
   ConfirmDialog,
   Icon,
@@ -22,6 +21,7 @@ import {
   cancelDialogCopy,
   deleteDialogCopy,
 } from "@/lib/labels";
+import { useAppRouter } from "@/lib/navigation";
 
 import { ShareMenu } from "./ShareEventActions";
 import type { ShareState } from "./ShareEventActions";
@@ -31,7 +31,7 @@ import styles from "./HostEventActions.module.css";
  * The host's actions in the event header: Publish (drafts only), Edit, the
  * Share menu, and the More menu holding Cancel and Delete.
  *
- * Edit is a `<Link>` to `?edit=1`, because it navigates rather than acts.
+ * Edit is an `<AppLink>` to `?edit=1`, because it navigates rather than acts.
  * Publishing, cancelling and deleting act, and their handlers are here; the
  * two destructive ones confirm first, from the More menu. Sharing is
  * `ShareMenu`'s. What is on offer -- whether this is a draft, whether it may
@@ -77,7 +77,7 @@ export function HostEventActions({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [working, startTransition] = useTransition();
 
-  const router = useRouter();
+  const router = useAppRouter();
   const toast = useToast();
 
   const busy = publishing || cancelling || deleting || working;
@@ -183,13 +183,13 @@ export function HostEventActions({
             {DETAIL_LABELS.publish}
           </Button>
         )}
-        <Link
+        <AppLink
           href={`/events/${eventId}?edit=1`}
           className={buttonClass({ variant: "secondary" })}
         >
           <Icon name="edit" size="sm" />
           {DETAIL_LABELS.edit}
-        </Link>
+        </AppLink>
         <ShareMenu eventId={eventId} share={share} />
         <ActionMenu
           icon="more"

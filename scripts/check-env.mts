@@ -126,7 +126,7 @@ function runScript(dir: string, script: string, args: string[] = [], env: Record
     reasons({
       ".env": `EVENTS_DB_CONNECTION_STRING=${DUMMY_CONNECTION}\nEVENTS_PEOPLE_TABLE=dbo.People\nEVENTS_FIXTURE_DATABASE=yes\n`,
       ".env.development": "EVENTS_AUTH_MODE=personas\nNEXT_PUBLIC_EVENTS_BASE_PATH=\nEVENTS_APP_BASE_URL=http://localhost:3000\n",
-      ".env.production": "EVENTS_AUTH_MODE=iis\nNEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_Events\n",
+      ".env.production": "EVENTS_AUTH_MODE=iis\nNEXT_PUBLIC_EVENTS_BASE_PATH=/MFT_EventsBoard\n",
     }) === "",
   );
   for (const file of [".env.local", ".env.development.local", ".env.production.local"]) {

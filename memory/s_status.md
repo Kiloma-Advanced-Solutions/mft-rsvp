@@ -89,6 +89,30 @@ decisions in [dec_log.md](dec_log.md), 2026-12-13 and 2026-12-14).
 
 M16 is not complete.
 
+**The public prefix** (2026-12-23) — on `yardenah/public-prefix-management`,
+created from `beed6a2`. **Implemented and verified locally; not committed, not
+approved, not run in the organization.** Two changes, kept apart
+([dec_log.md](dec_log.md), 2026-12-23, five entries):
+- **The rename** `/MFT_Events` → `/MFT_EventsBoard` in current settings,
+  instructions, comments and checks. The organization had already made it by
+  hand; for it this is not a new change.
+- **The explicit prefix:** no Next.js `basePath`; `assetPrefix` for Next's own
+  files, and the application adds the prefix everywhere else.
+- **Confirmed on DEV by the owner, before this change:** with `basePath` pages
+  were 404s; without it they load, and links lose the prefix.
+- **Added the same day:** the trailing slash keeps the prefix, and a click or a
+  refresh that needs a new session becomes one full page load (approved).
+- **Deferred by the owner, not started:** signing in again in the background so
+  that unsaved input survives, and three older gaps found on the way; both under
+  "Known limitations".
+- **Outstanding:** whether ordinary clicks work on DEV with prefixed links
+  (V3). A synthetic test of Next's navigation headers failed there, and nobody
+  knows yet which header or parameter is altered, or by what. No setting was
+  changed because of it.
+- **For the next deployment package:** the organization's `next.config.ts` has
+  its own `images`, `serverActions` and `reactStrictMode`, and its copies
+  already carry the new name. The file must be merged there, not overwritten.
+
 **Multi-day event display** (2026-12-16) — on
 `yardenah/multi-day-event-display`, created from `73db907`. **Approved by the
 owner and merged as PR #65 into `yardenah/events-board` (`3441bc7`,
@@ -293,7 +317,7 @@ there.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | V1 | IIS **replaces** a browser-sent `Authorization` header, POST included | Open | Only simulated locally (S2–S6); never exercised through IIS | A request through IIS naming someone else acts as the signed-in person | Org (E2) | Tester, Ops | Deployment done | Blocker |
 | V2 | Next.js reachable only through IIS | Open | Depends on the host and network (ORG-5) | A direct request from another machine gets no connection | Org (E1) | Ops | — | Blocker |
-| V3 | IIS forwards exactly `/MFT_Events`, case included, without stripping it | Open | You verified IIS preserves the prefix in the organization; never tested with this application. Next's prefix is case-sensitive | The board works through IIS; other casings recorded | Org (D3, E3) | Ops, tester | — | Blocker |
+| V3 | The board works under `/MFT_EventsBoard` with the prefix removed before Next.js, and clicks keep it | **Open; partly observed on DEV (2026-12-23):** page requests work without `basePath`, so Next.js receives paths without the prefix. This replaces the earlier assumption that IIS preserves it | The explicit prefix has not run on DEV; that AuthProxy removes the prefix is inferred; a synthetic test of Next's navigation headers failed there, unexplained | Links, filters, Create, Back and Forward stay under the prefix by clicking; other casings recorded | Org (D3, E3) | Ops, tester | — | Blocker |
 | V4 | Relative `Location` headers reach the browser unchanged | Open | Same; a change would break sign-in | Sign-in redirects through IIS land back on the page | Org (E3) | Tester | — | Blocker |
 | V5 | The identity IIS sends: `DOMAIN\username` or bare, the `EVENTS_IIS_DOMAIN` value, and that the username is the person's `People.UserName` (compared without regard to case) | Open | S3's tests simulate the header | A real employee signs in under their People name | Org (A3, E3) | Ops, tester | — | Blocker |
 | V6 | What IIS and any proxy log: query strings, request bodies (the search text and by-username usernames travel in bodies), cookies, `Authorization` | Open | Outside the application; nothing here can promise a body is never logged | Ops's description of the logged fields; your written acceptance of anything sensitive | Org (E5) | Ops, you | — | Blocker |
@@ -301,9 +325,9 @@ there.
 | V8 | Grants of the board's **two SQL logins** (M14-D5: the Events login, one for the application and migrations as M13-D-S7-8, with no People access; the People login, SELECT only on People) — originally M13's one login: SELECT only on People; the application's Events permissions; the runner's and migration 0005's permissions (B2); no `sysadmin`, `db_owner` or `db_ddladmin`. Separately, `INSERT` and `UPDATE` on `Events_UserRoles` for the permissions application's login | Open | The organization's existing login is not known to hold every B2 permission (ORG-11). The DEV login is `db_owner` and can write People (M13-D16), so DEV says nothing about production; the application never writes People, and `check:tsql` refuses a write through the interpolated People name | The DBA's record of the login's effective permissions against B2; `db:check` "People permissions" = SELECT only (since the PR #57 review, only an explicit SELECT 1 with INSERT, UPDATE and DELETE 0; an unknown answer is a FAIL, and how 2008 R2 answers for People in another database is not yet seen) and "CREATE TABLE permission" OK, with `db_owner` and `db_ddladmin` false or explicitly accepted by you; E4 exercising the actions | Org (B2) | DBA | Your approval for any grant or revocation | Blocker |
 | V9 | Production People name, its six columns and `IsActive` as `bit`, and People's `UserName` collation equal to the Events database's | Open | A mismatch makes sign-in and the role match compare usernames by two collations, and stops index seeks on People for every user read (B3); a missing column or a non-`bit` `IsActive` is a `db:check` `FAIL` since the final review (R3) | `db:check` exits 0 with no `FAIL`; People lines OK, collations equal | Org (B1, B3) | DBA | Your approval to connect | Blocker |
 | V10 | Migration 0005 on production: 0005 the only pending migration, precondition, backup, apply, catalog check | Open; applied and verified on DEV only (2026-11-23) | Never run on SQL Server 2008 R2; the precondition's refusal path never exercised | `--status`, a backup id, exit 0, the catalog checks | Org (B3, B4, C1, C2) | DBA | Your approval for each of the backup and the run; window agreed | Blocker |
-| V11 | The environment files for build, start and the database scripts (since M15: `.env` and `.env.production` on a host, the database settings in `.env` only, no `.local` file); nothing in PM2; the same base path at build and start; no `$` in values, checked by the operator in each populated file | Verified locally with dummy values (2026-11-30, S7, for the single `.env.local` of the time; 2026-12-09, M15, for the three-file layout and its guards — `check:env`, real starts); open on the host | PM2, the host's OS and Windows line endings untested; the `$` rule is a documented limitation (V28) that only the real values can satisfy | D1 manifest shows `/MFT_Events`; each process logs `app.started`, `auth.mode` `iis` and no `config.base_path_mismatch` or `config.env_layout`; the operator's check that no value contains `$` | Org (D1, D2) | Ops | — | Blocker |
+| V11 | The environment files for build, start and the database scripts (since M15: `.env` and `.env.production` on a host, the database settings in `.env` only, no `.local` file); nothing in PM2; the same base path at build and start; no `$` in values, checked by the operator in each populated file | Verified locally with dummy values (2026-11-30, S7, for the single `.env.local` of the time; 2026-12-09, M15, for the three-file layout and its guards — `check:env`, real starts); open on the host | PM2, the host's OS and Windows line endings untested; the `$` rule is a documented limitation (V28) that only the real values can satisfy | D1 manifest shows `/MFT_EventsBoard`; each process logs `app.started`, `auth.mode` `iis` and no `config.base_path_mismatch` or `config.env_layout`; the operator's check that no value contains `$` | Org (D1, D2) | Ops | — | Blocker |
 | V12 | One session secret for every PM2 process; `NODE_ENV=production`; `kill_timeout` of at least 1.6 s; log paths and rotation | Open | The repository has no PM2 configuration | Ops's PM2 settings; sign-in survives requests served by different processes | Org (D2) | Ops | — | Blocker (secret, `NODE_ENV`); the rest go-live gate |
-| V13 | Personas and fixtures absent from a production build | Verified locally: S2, S5 and S6 production builds, your own check on 2026-11-29, the V20 run on 2026-11-30 (persona route 404 for GET and POST, a signed persona token refused, fixtures neither invitable nor shareable), and since the final review (I1) also for a production build started with `NODE_ENV=development` (persona route 404, no-cookie pages to `/api/user`, a missing identity refused; before the fix it answered 401 and offered personas) | Not yet seen in the organization | No switcher; `/MFT_Events/api/session` answers 404 | Org (E3) | Tester | — | Blocker |
+| V13 | Personas and fixtures absent from a production build | Verified locally: S2, S5 and S6 production builds, your own check on 2026-11-29, the V20 run on 2026-11-30 (persona route 404 for GET and POST, a signed persona token refused, fixtures neither invitable nor shareable), and since the final review (I1) also for a production build started with `NODE_ENV=development` (persona route 404, no-cookie pages to `/api/user`, a missing identity refused; before the fix it answered 401 and offered personas) | Not yet seen in the organization | No switcher; `/MFT_EventsBoard/api/session` answers 404 | Org (E3) | Tester | — | Blocker |
 | V14 | End to end in the organization: real sign-in, reload after the hour, a role granted and revoked by the permissions application, an inactive employee refused, an invitation to someone who never opened the board | Open | Needs the deployed board and real identities | E4 recorded | Org (E3, E4) | Testers, permissions team | Your approval for each role and test event | Go-live gate |
 | V15 | `X-Request-Id` through IIS; audit row and log line correlated | Open | Through IIS untested; correlation verified locally (M12) | E4 recorded | Org (E4) | Tester, Ops | — | Go-live gate |
 | V16 | Rollback position | Open: **no rollback candidate established** | The first deployment has no earlier compatible build; builds before M13 must never run in production | A validated candidate (A4), or "none — roll forward" recorded | Local + Org (A4) | Dev, you | — | Go-live gate |
@@ -758,6 +782,57 @@ attendee changes it; only a host's invitation does, and nothing invites anyone
 on their behalf.
 
 ## Known limitations
+
+Redirects that Next.js makes itself carry no public prefix, because it is not
+told one (2026-12-23). Under a prefix these cases still leave the board for an
+address outside it, a 404 in the organization. Loading a page by its address is
+not affected, and none of them happens without a prefix.
+- **An address with a doubled slash,** which Next repairs before the proxy runs.
+- **Every click, if something in front of Next.js alters its navigation
+  headers.** Suspected on DEV, not established.
+
+Fixed the same day, verified locally only: an address ending in `/`; a click or
+a refresh when the session has ended, whether its cookie is gone or refused; and
+the blank board after a refused `router.refresh()`, which `beed6a2` had with or
+without a prefix.
+
+**Unsaved input is lost when the session ends** (measured 2026-12-23 against
+`beed6a2`). The event form warns about nothing and stores nothing. While the
+person stays on the form nothing reloads by itself; what is lost is lost on
+Save, on a click away, or on a refresh.
+- *Already so in `beed6a2`:* saving after the session ended. `fetchJson` reloads
+  the page on `401 session_expired`; the server wrote nothing, and every typed
+  value is gone without a word, on the create and edit forms alike. The share
+  and invitation dialogs lose their ticked people the same way, and in a batch
+  the summary of who was already reached. Leaving the form by a link loses it
+  too, with a valid session as well.
+- *New, under the prefix only. Accepted for now, a fix deferred*
+  ([dec_log.md](dec_log.md), 2026-12-23, fifth entry): in `beed6a2` a prefetch
+  -- scrolling a link into view, once the prefetched pages are over five
+  minutes old -- renewed an ended session unnoticed, so a form open for more
+  than an hour could often still be saved. Under the prefix a prefetch cannot
+  renew it, so that Save loses the form. Without a prefix this still works.
+- *New, and only if the session ends in the moment between a successful action
+  and the refresh after it:* that refresh is now a page load, so the confirmation
+  message disappears, or an open dialog closes. The action was done, once.
+
+**Three separate gaps, all in `beed6a2` too, found in the same review and
+deferred** (2026-12-23; read in the code, none reproduced):
+- *Another person signing in from a second tab.* A page already open keeps
+  showing what the first person saw, and its next action is done as whoever the
+  session cookie names then. The server's checks are those of that person; the
+  page is not told.
+- *A stale edit overwrites a newer one.* Saving an event does not check whether
+  somebody else saved it meanwhile. The form sends every field except a date
+  nobody changed, so the last save wins, and the longer a form was open the
+  likelier that is.
+- *An uncertain outcome reads as a failure.* When the connection drops or the
+  server answers 5xx after the work was done, the message says it failed.
+  Repeating a registration is refused; creating an event or sending an email
+  again does it a second time.
+
+A build made with a prefix also cannot be opened directly, with nothing in front
+that removes it: a page without a session redirects to sign-in without end.
 
 Next.js prints an error from a page render, or an uncaught exception, to stderr
 itself, unredacted, outside the application log. A database error during a
