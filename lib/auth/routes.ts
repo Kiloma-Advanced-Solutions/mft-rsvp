@@ -261,5 +261,7 @@ export function trailingSlashRedirect(request: { pathname: string; search?: stri
   if (pathname === "/" || !pathname.endsWith("/")) return null;
   if (!pathname.startsWith("/") || pathname.includes("//") || pathname.includes("\\")) return null;
   if (hasBasePath(pathname, basePath)) return null;
-  return `${pathname.slice(0, -1)}${request.search ?? ""}`;
+  // Next encodes a backslash in the query before it calls the proxy, but that is
+  // its own business; `withBasePath` refuses a raw one, so this does not rely on it.
+  return `${pathname.slice(0, -1)}${(request.search ?? "").replace(/\\/g, "%5C")}`;
 }

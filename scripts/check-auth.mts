@@ -3523,6 +3523,11 @@ const throwsBasePathError = (work: () => unknown) => {
     ["/api/user/?returnTo=%2Fevents%2Fabc", "/api/user?returnTo=%2Fevents%2Fabc"],
     ["/api/events/", "/api/events", "POST"],
     ["/api/events/abc/", "/api/events/abc", "DELETE"],
+    // A raw backslash in the query, which a running Next encodes before the proxy
+    // sees it and this direct call does not: encoded once, `%5C` left as it is.
+    ["/events/?q=\\", "/events?q=%5C"],
+    ["/events/?x=a%2Fb&q=a\\b\\\\c%5C%255C+%20&x=2", "/events?x=a%2Fb&q=a%5Cb%5C%5Cc%5C%255C+%20&x=2"],
+    ["/api/events/?q=\\", "/api/events?q=%5C", "POST"],
   ];
   for (const [label, base] of [["under a prefix", BP], ["without a prefix", undefined]] as const) {
     const wrong = await underBasePath(base, () =>
