@@ -261,7 +261,7 @@ export function EventMetaDetails({
             <span className={struck}>{formatDateLong(event.startsAt)}</span>
             <span className={styles.factSub}>
               {formatTimeRange(event.startsAt, event.endsAt)} ·{" "}
-              {eventTimingLabel(event)}
+              {eventTimingLabel(event, DETAIL_LABELS.ongoing)}
             </span>
           </span>
         ) : (
@@ -275,7 +275,7 @@ export function EventMetaDetails({
               <span className={struck}>{formatDateTime(event.endsAt)}</span>
             </span>
             <span className={styles.factSub}>
-              {eventTimingLabel(event)}
+              {eventTimingLabel(event, DETAIL_LABELS.ongoing)}
             </span>
           </span>
         )}

@@ -335,20 +335,20 @@ export function formatRelativeDay(iso: string): string {
 
 /**
  * When an event is, relative to now: "היום", "בעוד 4 ימים", "לפני 3 ימים" by
- * its start -- except that a published one in progress is on now, however long
- * ago it started. Reads the clock, so call it from a Server Component.
+ * its start -- except that a published one in progress gets `ongoingLabel`,
+ * however long ago it started. The caller passes that word from
+ * `lib/labels.ts`. Reads the clock, so call it from a Server Component.
  */
-export function eventTimingLabel(event: {
-  status: string;
-  startsAt: string;
-  endsAt: string;
-}): string {
+export function eventTimingLabel(
+  event: { status: string; startsAt: string; endsAt: string },
+  ongoingLabel: string,
+): string {
   const now = Date.now();
   const ongoing =
     event.status === "published" &&
     Date.parse(event.startsAt) <= now &&
     !hasEnded(event.endsAt, now);
-  return ongoing ? "מתקיים כעת" : formatRelativeDay(event.startsAt);
+  return ongoing ? ongoingLabel : formatRelativeDay(event.startsAt);
 }
 
 /* ------------------------------------------------------------- event form */

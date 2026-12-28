@@ -52,6 +52,7 @@ import {
   toDayKey,
 } from "../lib/date.ts";
 import type { EventFormValues } from "../lib/eventInput.ts";
+import { DETAIL_LABELS } from "../lib/labels.ts";
 
 // `lib/eventInput.ts` imports `./date`, and the email's modules `@/lib/date`,
 // the way Next resolves them; bare Node needs the path and the extension.
@@ -467,7 +468,7 @@ for (const [name, now, dates, expected] of [
 // The event page's relative label: by the start, but "on now" while it is.
 const timingAt = (now: string | number, dates: Dates, status: Status = "published") => {
   mock.timers.enable({ apis: ["Date"], now: new Date(now) });
-  const label = eventTimingLabel({ ...dates, status });
+  const label = eventTimingLabel({ ...dates, status }, DETAIL_LABELS.ongoing);
   mock.timers.reset();
   return label;
 };

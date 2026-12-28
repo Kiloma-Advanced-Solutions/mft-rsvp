@@ -275,6 +275,8 @@ export const DETAIL_LABELS = {
   /** Before each end of an event that ends on a later day. */
   start: "התחלה:",
   end: "סיום:",
+  /** In place of the relative day, while a published event is in progress. */
+  ongoing: "מתקיים כעת",
   about: "על האירוע",
   hosts: "מארחים",
   attendees: "מי מגיע",
