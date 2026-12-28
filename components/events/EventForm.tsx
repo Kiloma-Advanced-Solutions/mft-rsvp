@@ -47,6 +47,7 @@ import type {
   EventLocation,
   EventRecord,
   ScheduleLockReason,
+  ScheduleLocks,
 } from "@/lib/types";
 
 import { ACCESS_ICONS, categoryToneClass } from "./EventMeta";
@@ -72,7 +73,7 @@ import styles from "./EventForm.module.css";
 export function EventForm({
   mode,
   initialValues,
-  scheduleLock,
+  scheduleLocks = {},
 }: {
   /**
    * Editing carries the stored dates exactly. The inputs show whole minutes, so
@@ -85,11 +86,11 @@ export function EventForm({
   /** From `toFormValues()` when editing: the dates are Jerusalem's. */
   initialValues: EventFormValues;
   /**
-   * Set when editing an event whose dates may no longer change, decided on the
-   * server by `getScheduleAvailability()`. The two date inputs are disabled,
-   * say why, and are left out of the request so the stored dates stand.
+   * The dates that may no longer change when editing, decided on the server by
+   * `getScheduleLocks()`. A locked date's input is disabled, says why, and is
+   * left out of the request so the stored date stands.
    */
-  scheduleLock?: ScheduleLockReason;
+  scheduleLocks?: ScheduleLocks;
 }) {
   const [locationKind, setLocationKind] = useState(initialValues.locationKind);
   const [locationFieldsRef, measureLocationFields] =
@@ -125,14 +126,6 @@ export function EventForm({
   const showsVenue = locationKind === "in_person" || locationKind === "hybrid";
   const showsLink = locationKind === "online" || locationKind === "hybrid";
 
-  const datesLocked = scheduleLock !== undefined;
-  const dateHint = scheduleLock ? (
-    <span className={styles.lockNote}>
-      <Icon name="lock" size="sm" />
-      {scheduleRefusalNote(scheduleLock)}
-    </span>
-  ) : undefined;
-
   async function submit(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     // Read the DOM synchronously: `currentTarget` is gone after the first await.
@@ -145,7 +138,7 @@ export function EventForm({
       : keepStoredDates(submitted, {
           initial: initialValues,
           stored: mode,
-          locked: datesLocked,
+          locks: scheduleLocks,
         });
 
     const parsed = parseEventForm(values);
@@ -274,14 +267,14 @@ export function EventForm({
           <Field
             label={EVENT_FORM_LABELS.startsAt}
             required
-            hint={dateHint}
+            hint={lockNote(scheduleLocks.startsAt)}
             error={errors.startsAt}
           >
             <Input
               type="datetime-local"
               name="startsAt"
               defaultValue={initialValues.startsAt}
-              disabled={datesLocked}
+              disabled={scheduleLocks.startsAt !== undefined}
               aria-invalid={invalid(errors.startsAt)}
               // The earliest start the picker offers: now, in Jerusalem, from
               // the browser's clock at the moment it is used. Set on focus
@@ -297,14 +290,14 @@ export function EventForm({
           <Field
             label={EVENT_FORM_LABELS.endsAt}
             required
-            hint={dateHint}
+            hint={lockNote(scheduleLocks.endsAt)}
             error={errors.endsAt}
           >
             <Input
               type="datetime-local"
               name="endsAt"
               defaultValue={initialValues.endsAt}
-              disabled={datesLocked}
+              disabled={scheduleLocks.endsAt !== undefined}
               aria-invalid={invalid(errors.endsAt)}
             />
           </Field>
@@ -576,6 +569,17 @@ function Section({
         <div className={styles.fields}>{children}</div>
       </section>
     </Card>
+  );
+}
+
+/** Why a date input is disabled, or nothing when it is not. */
+function lockNote(reason: ScheduleLockReason | undefined): ReactNode {
+  if (reason === undefined) return undefined;
+  return (
+    <span className={styles.lockNote}>
+      <Icon name="lock" size="sm" />
+      {scheduleRefusalNote(reason)}
+    </span>
   );
 }
 

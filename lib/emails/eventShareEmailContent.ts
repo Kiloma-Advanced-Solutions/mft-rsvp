@@ -49,7 +49,7 @@ export type EventShareEmailContent = {
 export function toEventShareEmailContent(
   event: Pick<
     EventRecord,
-    "title" | "summary" | "startsAt" | "endsAt" | "location"
+    "title" | "summary" | "startsAt" | "endsAt" | "location" | "status"
   >,
   {
     recipientName,
@@ -60,7 +60,7 @@ export function toEventShareEmailContent(
   return {
     subject: eventShareEmailSubject(event.title),
     greeting: eventShareEmailGreeting(recipientName),
-    intro: eventShareEmailIntro(senderName),
+    intro: eventShareEmailIntro(senderName, event.status === "cancelled"),
     eventTitle: event.title,
     eventSummary: event.summary,
     when: emailWhen(event.startsAt, event.endsAt),

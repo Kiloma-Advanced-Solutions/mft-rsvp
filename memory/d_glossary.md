@@ -40,7 +40,8 @@ in [a_system.md](a_system.md).
   read-only, and counting again if the event goes back to `invite`.
 - **revoking an invitation** — taking a person off the invite list. It takes
   away their sight of the event and nothing else: whatever registration they
-  hold keeps its status, and a `going` place keeps its seat. Not the same as
+  hold keeps its status, and a `going` place keeps its seat. The invitation's
+  row stays, inactive, and inviting the person again reactivates it. Not the same as
   removing an attendee, which takes back the place and leaves the invitation.
 - **persona** — one of the five development fixtures you can act as under
   `next dev`. Picking one from the switcher issues a signed session for it;
@@ -81,8 +82,14 @@ for the five seeded personas and what each is useful for.
     it; registering, withdrawing and deciding requests are closed; its
     registrations are kept as they were. Not the same as a registration whose
     status is `cancelled`, which means its owner withdrew.
-- **deleted** (also **soft-deleted**) — an event a host or admin has deleted.
-  **Not an event status**: the row keeps whatever status it had and gains a
+- **active** / **inactive** — `IsActive` on an event or an invitation. An
+  inactive row is kept and is nonexistent to the product. Not to be confused
+  with an active *employee* in the People directory, nor with an event that is
+  upcoming or ongoing.
+- **deleted** (also **logically deleted**, **soft-deleted**) — an event a host
+  or admin has deleted.
+  **Not an event status**: the row keeps whatever status it had, becomes
+  inactive and gains a
   `DeletedAt` stamp, and from then on every read treats the event as
   nonexistent — absent from the board, a 404 on its page and on every route,
   for everyone, admins included. Its registrations, co-hosts and invitations
@@ -91,12 +98,12 @@ for the five seeded personas and what each is useful for.
 - **missing** / **not visible** — what a 404 means. An event that does not
   exist, one that has been deleted, and one the viewer may not see all answer
   the same 404, so a response never confirms which.
-- **started** (also **past**) — the event's start time has passed, by the
-  server's clock. An event in progress has started. It closes registering,
-  withdrawing, deciding, removing, restoring, cancelling, sharing and inviting,
-  and locks the dates
-  of a published event; a cancelled event's dates are locked whether or not it
-  has started, and a draft's never are.
+- **upcoming**, **ongoing**, **ended** (also **over**, **past**) — where the
+  server's clock stands against the event's start and end. Derived every time,
+  **never an event status** and never stored. An ongoing event is still active;
+  reaching the *end* is what closes things, and reaching the start only locks
+  the start date. On the board, the "upcoming" section holds ongoing events too.
+  The exact boundaries and what each closes are in [TASKS.md](../TASKS.md) §4.
 - **share link** — the absolute URL of an event's own page, `/events/[id]`, on
   the configured application origin; what a host copies or emails. It **grants
   nothing**: no token and no record, so there is nothing to revoke or
@@ -188,7 +195,7 @@ interacts with each access mode.
   fifth question, and about the event's own lifecycle rather than anybody's
   place in it. Like request decision availability it is answered without
   reference to who is asking — whether the actor may cancel at all is
-  manageability. Only a published event that has not started yet may be.
+  manageability. Only a published event that has not ended may be.
 - **attendee removal availability** — "may a host take this confirmed place
   back right now?" The sixth question. Like request decision availability it is
   about a row somebody else owns and ignores who is asking — whether the actor
@@ -203,19 +210,22 @@ interacts with each access mode.
 - **invitation availability** — "may anybody be added to this event's invite
   list right now, and may this person be?" The eighth question, asked at two
   levels: the list's, about the event alone — only while access is `invite`,
-  including on a draft, and not once the event is cancelled or has started —
+  including on a draft, and not once the event is cancelled or has ended —
   and then the person's, which depends on the *target*, since someone who may
   manage the event or is already invited is not a valid invitee. Never about a
   place: capacity plays no part, and the person's registration is not read.
 - **invitation revocation availability** — "may this person's invitation be
   revoked right now?" The ninth question. Only while access is `invite` and the
-  person is on the list; deliberately *not* closed by a cancellation or a start
-  time that has passed, because revoking only narrows who can see the event.
+  person is on the list; deliberately *not* closed by a cancellation or by the
+  event's end, because revoking only narrows who can see the event.
 - **sharing availability** — "may this event be shared right now?" The tenth
   question, about the event's lifecycle alone and answered without reference to
-  who is asking — whether the actor may share at all is manageability. Closed on
-  a draft, a cancelled event and one that has started. It gives the same answer
-  as cancellation availability today, but is a separate question.
+  who is asking — whether the actor may share at all is manageability. Closed
+  only on a draft: an event that is over or cancelled may still be shared. Who
+  an email may go to is a separate matter, decided by that person's visibility.
+- **schedule locks** — which of the event's two dates may no longer change, and
+  why. The start and the end lock separately ([TASKS.md](../TASKS.md) §4
+  "Scheduling").
 - **`EventWithContext`** — the derived view-model an event screen usually needs:
   the event plus its hosts, its `attendanceCount` (attendance, hosts included)
   and `pendingCount`, the viewer's own registration, and whether the viewer may
@@ -224,10 +234,10 @@ interacts with each access mode.
   hosts first, organizer before co-hosts, then everyone `going` — the
   approval queue's rows, the **managed attendees** — the `going` and
   `removed` rows with what a host may do about each — and the host's view of
-  the **invite list**, with the **candidates** who may be added, and the
-  **share recipients** — everyone who can already see the event except the
-  viewer, empty while sharing is closed. The queue and the managed attendees are
-  left empty for anyone who may not manage the event; the invite list and the
-  share recipients are left `null` for them, an invitee included.
+  the **invite list**. The queue and the managed attendees are
+  left empty for anyone who may not manage the event; the invite list is
+  `null` for them, an invitee included. That version is a type of its own,
+  `EventDetailContext`. Who may still be invited or emailed is in neither: the
+  dialogs ask the People search (M13 S5).
 
 → [TASKS.md](../TASKS.md) §4 for the authoritative visibility and action tables.

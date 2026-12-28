@@ -39,7 +39,7 @@ export type SendEventShareEmailParams = {
   senderName: string;
   event: Pick<
     EventRecord,
-    "title" | "summary" | "startsAt" | "endsAt" | "location"
+    "title" | "summary" | "startsAt" | "endsAt" | "location" | "status"
   >;
   /** From `buildEventShareUrl()`. */
   eventUrl: string;

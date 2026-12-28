@@ -1,18 +1,19 @@
 /**
- * Editing and deleting one event.
+ * Editing one event.
  *
- *   PATCH  /api/events/[id]  -> { event }        body: any of the nine content fields
- *   DELETE /api/events/[id]  -> { deleted: true }
+ *   PATCH /api/events/[id]  -> { event }        body: any of the nine content fields
  *
  * `PATCH` is strictly a content editor. It cannot change `status`, `accent`,
  * `organizerId`, `coHostIds` or `invitedUserIds`, because `parseEventBody` does
- * not read those fields -- publishing is `POST /api/events/[id]/publish`, who is
- * invited changes one person at a time through
- * `/api/events/[id]/invitations/[userId]`, and the rest are not editable at
- * all. The protection is that the field is absent, not that it is checked.
+ * not read those fields -- publishing is `POST /api/events/[id]/publish`,
+ * deleting is `POST /api/events/[id]/delete`, who is invited changes one person
+ * at a time through `/api/events/[id]/invitations/[userId]`, and the rest are
+ * not editable at all. The protection is that the field is absent, not that it
+ * is checked.
  *
- * Neither handler decides who may act. Identity comes from `getCurrentUser()`,
- * visibility from `lib/events.ts` and manageability from `lib/permissions.ts` --
+ * The handler does not decide who may act. Identity comes from
+ * `getCurrentUser()`, visibility from `lib/events.ts` and manageability from
+ * `lib/permissions.ts` --
  * the same three answers the detail page gets, re-derived from the store on
  * every request, so a stale page, a hidden control or a hand-written `curl` all
  * get the same answer.
@@ -38,7 +39,7 @@ type Context = RouteContext<"/api/events/[id]">;
 /**
  * The event, if the caller is allowed to see *and* manage it.
  *
- * The acting user is resolved here but not returned: neither handler needs an
+ * The acting user is resolved here but not returned: the handler needs no
  * identity of its own once the two questions below have been answered.
  *
  * Two refusals, in this order, and the order is the security property:
@@ -96,7 +97,8 @@ export const PATCH = withErrorHandling(
     }
 
     // Judged against the event as stored: only a date that actually changes is
-    // checked, and a started or cancelled event's dates do not change at all.
+    // checked. A start is settled once the event starts, and both dates once it
+    // ends or is cancelled.
     // One clock reading, and it is the server's.
     const schedule = checkEventSchedule(detail.event, parsed.value, Date.now());
     if (!schedule.ok) {
@@ -121,29 +123,4 @@ export const PATCH = withErrorHandling(
     return jsonOk({ event });
   },
   { audit: "event.update" },
-);
-
-/**
- * Delete the event.
- *
- * `db.events.remove()` soft-deletes it: the event becomes nonexistent to every
- * reader, and its registrations go out of reach with it -- kept in the
- * database, but no longer anybody's place -- which is why the dialog in front
- * of this says how many people lose a place. A second delete finds no live
- * event and is a 404. No body is read; this handler is safe to call with none
- * at all.
- */
-export const DELETE = withErrorHandling(
-  async (_request: Request, context: Context) => {
-    const detail = await loadManageableEvent(context);
-
-    const deleted = await db.events.remove(detail.event.id);
-    // Only reachable if it disappeared between the load and here, which is the
-    // same answer as never having existed.
-    if (!deleted) throw ApiError.notFound(undefined, "gone");
-    noteCommitted();
-
-    return jsonOk({ deleted: true });
-  },
-  { audit: "event.delete" },
 );

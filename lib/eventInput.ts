@@ -18,7 +18,7 @@
 
 import { fromDateTimeLocalValue, toDateTimeLocalValue } from "./date";
 import { ACCESS_ORDER, CATEGORY_ORDER, EVENT_FORM_ERRORS } from "./labels";
-import type { EventLocation, EventRecord } from "./types";
+import type { EventLocation, EventRecord, ScheduleLocks } from "./types";
 
 /**
  * The fields a host may set. Ownership (`organizerId`, `coHostIds`,
@@ -251,23 +251,23 @@ export function toFormValues(event: EventContentFields): EventFormValues {
  * date that still reads as it did when the form opened -- never touched, or
  * changed and put back -- is therefore validated as the stored one and named in
  * `kept`, and the form leaves it out of the request. Each date is decided on
- * its own. Locked dates are always kept: their inputs are disabled, so they
- * arrive blank.
+ * its own. A locked date is always kept: its input is disabled, so it arrives
+ * blank.
  */
 export function keepStoredDates(
   values: EventFormValues,
   {
     initial,
     stored,
-    locked,
+    locks,
   }: {
     initial: EventFormValues;
     stored: Pick<EventContentFields, "startsAt" | "endsAt">;
-    locked: boolean;
+    locks: ScheduleLocks;
   },
 ): { values: EventFormValues; kept: Array<"startsAt" | "endsAt"> } {
   const kept = (["startsAt", "endsAt"] as const).filter(
-    (name) => locked || values[name] === initial[name],
+    (name) => locks[name] !== undefined || values[name] === initial[name],
   );
   const result = { ...values };
   for (const name of kept) result[name] = stored[name];

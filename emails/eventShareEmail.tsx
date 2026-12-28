@@ -127,6 +127,7 @@ EventShareEmail.PreviewProps = toEventShareEmailContent(
     summary: "תיאור קצר לדוגמה, כפי שהוא מופיע בכרטיס האירוע בלוח.",
     startsAt: "2026-10-18T06:30:00.000Z",
     endsAt: "2026-10-18T14:00:00.000Z",
+    status: "published",
     location: {
       kind: "in_person",
       venue: "חדר ישיבות לדוגמה",

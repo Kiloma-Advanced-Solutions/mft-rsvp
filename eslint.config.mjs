@@ -7,7 +7,7 @@ const DATABASE_TOOLING = {
   group: ["**/seed.mts", "**/migrate.mts", "./seed.mts", "./migrate.mts"],
   message:
     "Database administration tooling is CLI-only: run it with " +
-    "`npm run db:migrate` / `db:seed` / `db:reset`. Application " +
+    "`npm run db:migrate` / `db:seed`. Application " +
     "code goes through lib/db.ts.",
 };
 
@@ -58,10 +58,9 @@ const eslintConfig = defineConfig([
    * The application may not import the database administration tooling.
    *
    * `lib/data/migrate.mts` and `lib/data/seed.mts` are CLIs run by npm scripts.
-   * Between them they issue DDL and delete every row this application owns, and
-   * their safeguards -- `NODE_ENV`, an opt-in supplied at the moment of the
-   * command -- are guards a request cannot reproduce. Nothing served over HTTP
-   * has any business reaching them.
+   * Between them they issue DDL and fill the tables with fixtures, and their
+   * safeguards are written for somebody at a command line. Nothing served over
+   * HTTP has any business reaching them.
    *
    * Today nothing does. This rule is what keeps that true: the boundary was a
    * convention, and a convention is checked by whoever happens to notice.

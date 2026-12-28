@@ -40,8 +40,6 @@ export const SHARED_ENV_FILE = ".env";
 export const MODE_ENV_FILES = [".env.development", ".env.production"] as const;
 /** Loaded by Next.js over everything else, and never by the scripts. */
 export const LOCAL_ENV_FILES = [".env.local", ".env.development.local", ".env.production.local"] as const;
-/** Every file Next.js could load in development or production mode. */
-export const ALL_ENV_FILES = [SHARED_ENV_FILE, ...MODE_ENV_FILES, ...LOCAL_ENV_FILES] as const;
 
 /**
  * Variables that must come from `.env`, so the application and the scripts
@@ -99,18 +97,6 @@ function readFile(root: string, file: string): FileState {
     return code === "ENOENT" ? { state: "absent" } : { state: "unreadable" };
   }
   return { state: "read", names: declaredNames(text) };
-}
-
-/**
- * Whether `file` assigns `variable`, in any letter case. A missing file does
- * not; an unreadable one is reported as `null`, so a caller deciding a guard
- * can fail closed.
- */
-export function fileDeclares(file: string, variable: string, root: string = process.cwd()): boolean | null {
-  const read = readFile(root, file);
-  if (read.state === "absent") return false;
-  if (read.state === "unreadable") return null;
-  return [...read.names].some((name) => sameName(name, variable));
 }
 
 /**

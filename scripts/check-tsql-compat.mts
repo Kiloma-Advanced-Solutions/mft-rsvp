@@ -1,5 +1,6 @@
 /**
- * Guards the SQL Server 2008 R2 feature floor.
+ * Guards the SQL Server 2008 R2 feature floor, and the rule that application
+ * records are never physically deleted.
  *
  * The problem it exists for: the database we develop against is Azure SQL,
  * which happily accepts T-SQL that a real SQL Server 2008 R2 server would
@@ -11,7 +12,13 @@
  * nothing about the real server -- see `docs/sql-server-2008r2-compatibility.md`
  * for what it does and does not guarantee.
  *
- * Node built-ins only, so it runs with bare `node` and needs no dependency:
+ * The deletion rules are wider than the floor. They hold for every source file
+ * in the repository, tests and maintenance scripts included, and there is no
+ * development exception -- see `DELETION` below.
+ *
+ * It runs with bare `node`. The deletion pass reads string literals through the
+ * `typescript` package that `npm run typecheck` already needs; the rest is Node
+ * built-ins:
  *
  *   npm run check:tsql
  *   node scripts/check-tsql-compat.mts --selftest
@@ -19,6 +26,8 @@
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+
+import ts from "typescript";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -36,9 +45,10 @@ const SCAN_ROOTS = [
 ];
 
 /** Fixtures for `--selftest`. Never part of a normal scan. */
+const FIXTURES_DIR = "scripts/tsql-fixtures";
 const FIXTURES = {
-  allowed: "scripts/tsql-fixtures/allowed.sql",
-  rejected: "scripts/tsql-fixtures/forbidden.sql",
+  allowed: `${FIXTURES_DIR}/allowed.sql`,
+  rejected: `${FIXTURES_DIR}/forbidden.sql`,
 };
 
 const CONTRACT_DOC = "docs/sql-server-2008r2-compatibility.md";
@@ -77,7 +87,8 @@ const FORBIDDEN: Rule[] = [
     pattern:
       /\bDROP\s+(TABLE|INDEX|VIEW|PROCEDURE|PROC|FUNCTION|TRIGGER|CONSTRAINT|COLUMN|SCHEMA|SEQUENCE|TYPE|DATABASE)\s+IF\s+EXISTS\b/i,
     since: "2016",
-    instead: "IF OBJECT_ID(N'dbo.X', N'U') IS NOT NULL DROP TABLE dbo.X;",
+    instead:
+      "the plain DROP behind an existence check (OBJECT_ID, sys.indexes). A table is not dropped at all (`drop-table`)",
   },
   {
     id: "create-or-alter",
@@ -302,16 +313,10 @@ const DISCOURAGED: Rule[] = [
       "WITH (UPDLOCK, ROWLOCK) on the event row under the default READ COMMITTED",
   },
   {
-    id: "truncate",
-    pattern: /\bTRUNCATE\s+TABLE\b/i,
-    instead:
-      "DELETE against the explicitly named Events_* tables -- TRUNCATE also fails on a table a foreign key references",
-  },
-  {
     id: "drop-database-or-schema",
     pattern: /\bDROP\s+(DATABASE|SCHEMA)\b/i,
     instead:
-      "nothing -- only application-owned Events_* objects may ever be dropped",
+      "nothing -- this is a shared organizational database, and it and its schemas are not ours to drop",
   },
 ];
 
@@ -447,9 +452,11 @@ function isOwned(target: string): boolean {
  * views. This rule is about what the repository *writes*.
  *
  * Not covered: the `FROM`-less forms (`INSERT dbo.T …`, `DELETE dbo.T`), which
- * are legal T-SQL nothing here writes; and `UPDATE <alias> … FROM <table> AS
- * <alias>`, where the alias would be read as the target. Write the statements
- * the way this repository already does and neither arises.
+ * are legal T-SQL nothing here writes -- `physical-delete` below looks for a
+ * `DELETE` in either form, with the gaps the contract document lists; and
+ * `UPDATE <alias> … FROM <table> AS <alias>`, where the alias would be read as
+ * the target. Write the statements the way this repository already does and
+ * neither arises.
  */
 const INSERT_TAIL = String.raw`\s*(?:\(|VALUES\b|SELECT\b|DEFAULT\b|EXEC\b|$)`;
 const UPDATE_TAIL = String.raw`\s+(?:WITH\s*\([^)]*\)\s+)?SET\b`;
@@ -528,18 +535,192 @@ const OWNERSHIP: Rule[] = [
   {
     id: "events-migration-history-immutable",
     pattern: HISTORY_MUTATION,
-    instead: `nothing -- dbo.${HISTORY_TABLE} is appended to and never otherwise changed. Wiping it would make the schema state unknowable, and it is deliberately not one of the tables a data reset clears`,
+    instead: `nothing -- dbo.${HISTORY_TABLE} is appended to and never otherwise changed. Changing it would make the schema state unknowable`,
     violates: (match) =>
       statementTarget(match).toLowerCase() === HISTORY_TABLE.toLowerCase(),
   },
   {
     id: "events-audit-append-only",
     pattern: HISTORY_MUTATION,
-    instead: `nothing -- dbo.${AUDIT_TABLE} is append-only: the application inserts audit rows and never updates, deletes or truncates them. There is no purge, and a data reset does not clear it`,
+    instead: `nothing -- dbo.${AUDIT_TABLE} is append-only: the application inserts audit rows and never updates, deletes or truncates them. There is no purge`,
     violates: (match) =>
       statementTarget(match).toLowerCase() === AUDIT_TABLE.toLowerCase(),
   },
 ];
+
+/* ------------------------------------------------------- physical deletion */
+
+/** `DELETE`, then everything the grammar allows before and just after its target. */
+const DELETE_STATEMENT = new RegExp(
+  // `ON DELETE NO ACTION` is a foreign key's clause, not a statement.
+  String.raw`(?<!\bON\s+)\bDELETE(?:\s+|(?=\[))` +
+    String.raw`(?:TOP\s*\([^)]*\)\s*(?:PERCENT\s+)?)?` +
+    String.raw`(?<from>FROM(?:\s+|(?=\[)))?` +
+    String.raw`(?<target>${QUALIFIED})` +
+    // `(?:…|)` and not `(?:…)?`: an optional group that matched only the empty
+    // end of the line would be reported as not having matched.
+    String.raw`(?:(?<tail>\s*(?:;|\)|$)|\s+(?:WITH\s*\(|OUTPUT\b|WHERE\b|OPTION\b|FROM\s+(?<source>${QUALIFIED})))|)`,
+  "im",
+);
+
+/** A name written the way this repository names a table. */
+const TABLE_NAME = /\[|\bdbo\b|\bEvents_/i;
+
+/**
+ * Whether a `DELETE <something>` is a statement rather than a sentence or an
+ * HTTP request line.
+ *
+ * The pass below reads every string in the repository, so it meets
+ * `DELETE /api/events/…` (no identifier follows, never a match), a test named
+ * "a delete that commits first" and a label saying "delete event". Three things
+ * make it a statement: a target written as a table, a `FROM` whose target ends
+ * the way a statement does, or the verb in capitals, which is how SQL is
+ * written here, followed by the shape of a statement.
+ */
+function isDeleteStatement(match: RegExpExecArray): boolean {
+  const { from, target = "", tail, source = "" } = match.groups ?? {};
+  if (TABLE_NAME.test(target) || TABLE_NAME.test(source)) return true;
+  if (from !== undefined && tail !== undefined) return true;
+  if (!match[0].startsWith("DELETE")) return false;
+  if (from !== undefined) return true;
+  // `DELETE ${url}` with nothing after it is how a request is described.
+  return tail !== undefined && !(target.startsWith("${") && tail.trim() === "");
+}
+
+/**
+ * Application records are never physically deleted: not by the application, not
+ * by a maintenance script, not in development. Events and invitations carry
+ * `IsActive`, a registration changes `Status`, and audit and migration history
+ * are append-only.
+ *
+ * Unlike every other class these rules are not confined to `SCAN_ROOTS`. They
+ * run over every source file in the repository (`deletionSourceFiles`), so a
+ * script outside `lib/data/` is not a way round them.
+ *
+ * They read SQL. An HTTP `DELETE` handler or method, a logical `UPDATE` and a
+ * comment are not findings.
+ */
+const DELETION: Rule[] = [
+  {
+    id: "physical-delete",
+    pattern: DELETE_STATEMENT,
+    instead:
+      "a logical change: IsActive = 0 (with DeletedAt on an event), or a registration's Status. Application records are never physically deleted, in development either",
+    violates: isDeleteStatement,
+  },
+  {
+    id: "merge-delete",
+    pattern: /\bWHEN\s+(?:NOT\s+)?MATCHED\b[^;]*?\bTHEN\s+DELETE\b/i,
+    instead: "nothing -- a MERGE branch that deletes is a physical deletion too",
+  },
+  {
+    id: "delete-cascade",
+    pattern: /\bON\s+DELETE\s+CASCADE\b/i,
+    instead: "ON DELETE NO ACTION -- a cascade deletes rows no statement names",
+  },
+  {
+    id: "truncate",
+    pattern: /\bTRUNCATE\s+TABLE\b(?:\s+[^\s;]+)?/i,
+    instead: "nothing -- it empties the table. Application records are never physically deleted",
+  },
+  {
+    id: "drop-table",
+    pattern: /\bDROP\s+TABLE\b(?:\s+[^\s;]+)?/i,
+    instead:
+      "nothing -- dropping a table deletes every record in it. A table no longer needed is left unused",
+  },
+];
+
+/** The checker holds the samples its own self-test runs on, and opens no connection. */
+const SELF = "scripts/check-tsql-compat.mts";
+
+/**
+ * Strings that read as deletions on purpose: negative samples in checks that
+ * never open a connection. Each names its file, its rule and the statement,
+ * target included, so another deletion in that file is still a finding -- and
+ * one that no longer matches fails the scan, so the list cannot outlive its
+ * reasons.
+ */
+const INTENTIONAL_SAMPLES: Array<{ file: string; rule: string; text: string }> = [
+  // The defect "revoking deletes the row", which that check must catch.
+  { file: "scripts/check-soft-delete.mts", rule: "physical-delete", text: "DELETE FROM dbo.Events_EventInvites" },
+  // An injection attempt that the People table name must refuse.
+  { file: "scripts/check-auth.mts", rule: "drop-table", text: "DROP TABLE x" },
+];
+
+/** Generated or installed, never written here. Dot-directories are skipped too. */
+const NOT_SOURCE = new Set(["node_modules", "out", "build", "coverage"]);
+const SOURCE_FILE = /\.(?:sql|[cm]?[jt]sx?)$/;
+
+/** Every source file in the repository but this checker and its fixtures. */
+function deletionSourceFiles(dir = ""): string[] {
+  const found: string[] = [];
+  for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+    const path = dir === "" ? entry.name : `${dir}/${entry.name}`;
+    if (entry.isDirectory()) {
+      if (entry.name.startsWith(".") || NOT_SOURCE.has(entry.name) || path === FIXTURES_DIR) continue;
+      found.push(...deletionSourceFiles(path));
+    } else if (SOURCE_FILE.test(entry.name) && path !== SELF) {
+      found.push(path);
+    }
+  }
+  return found.sort();
+}
+
+/**
+ * Every string a JavaScript or TypeScript file builds, with the line it starts
+ * on: plain and template literals, and literals joined with `+`. An expression
+ * inside one is written `${…}`, which `IDENTIFIER` reads as a name.
+ *
+ * Read from the syntax tree because this pass covers files full of regular
+ * expressions, JSX and nested quotes, where a character scanner loses its place.
+ */
+function stringsOf(path: string, source: string): Array<{ line: number; text: string }> {
+  const kind = /\.[cm]?ts$/.test(path) ? ts.ScriptKind.TS : ts.ScriptKind.TSX;
+  const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, kind);
+  const strings: Array<{ line: number; text: string }> = [];
+
+  const textOf = (node: ts.Expression): string | null => {
+    if (ts.isParenthesizedExpression(node)) return textOf(node.expression);
+    if (ts.isStringLiteralLike(node)) return node.text;
+    if (ts.isTemplateExpression(node)) {
+      return node.head.text + node.templateSpans.map((span) => `\${…}${span.literal.text}`).join("");
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      const [left, right] = [textOf(node.left), textOf(node.right)];
+      return left === null && right === null ? null : `${left ?? "${…}"}${right ?? "${…}"}`;
+    }
+    return null;
+  };
+
+  const visit = (node: ts.Node, joined: boolean): void => {
+    const text = joined ? null : textOf(node as ts.Expression);
+    if (text !== null) {
+      strings.push({ line: tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1, text });
+    }
+    // The parts of a `+` chain are read as the chain. An expression inside a
+    // template is not part of its text, so strings in there are read apart.
+    const chain =
+      (joined || text !== null) && (ts.isBinaryExpression(node) || ts.isParenthesizedExpression(node));
+    ts.forEachChild(node, (child) => visit(child, chain));
+  };
+  visit(tree, false);
+  return strings;
+}
+
+/**
+ * The physical deletions one file writes. Comments are blanked, but quoted SQL
+ * strings are not: `EXEC(N'DELETE FROM …')` deletes as surely as the statement.
+ */
+function deletionsIn(path: string, source: string): Finding[] {
+  const pieces = path.endsWith(".sql") ? [{ line: 1, text: source }] : stringsOf(path, source);
+  return pieces.flatMap(({ line, text }) =>
+    scanText(path, blankNonCode(text, false), [["DELETION", DELETION]]).map((finding) => ({
+      ...finding,
+      line: finding.line + line - 1,
+    })),
+  );
+}
 
 /**
  * What makes a template literal T-SQL: **a line that begins a statement.**
@@ -585,7 +766,7 @@ const SQL_STATEMENT =
 type Finding = {
   file: string;
   line: number;
-  cls: "FORBIDDEN" | "DISCOURAGED" | "OWNERSHIP";
+  cls: "FORBIDDEN" | "DISCOURAGED" | "OWNERSHIP" | "DELETION";
   rule: Rule;
   excerpt: string;
 };
@@ -598,8 +779,10 @@ type Finding = {
  * `DROP TABLE IF EXISTS` is banned without the explanation failing the check,
  * and what stops a construct named inside a RAISERROR message being read as
  * executable SQL.
+ *
+ * `strings: false` keeps the string literals, for the deletion rules.
  */
-function blankNonCode(sql: string): string {
+function blankNonCode(sql: string, strings = true): string {
   const out = sql.split("");
   let i = 0;
   const blank = (from: number, to: number) => {
@@ -625,7 +808,7 @@ function blankNonCode(sql: string): string {
         else if (sql[k] === "'") break;
         else k++;
       }
-      blank(i + 1, k);
+      if (strings) blank(i + 1, k);
       i = k + 1;
     } else {
       i++;
@@ -666,13 +849,19 @@ function lineOf(text: string, index: number): number {
   return line;
 }
 
-function scanText(file: string, searchable: string): Finding[] {
+type RuleClasses = Array<[Finding["cls"], Rule[]]>;
+
+/** What `SCAN_ROOTS` is held to. `DELETION` has a pass of its own. */
+const SQL_CLASSES: RuleClasses = [
+  ["FORBIDDEN", FORBIDDEN],
+  ["DISCOURAGED", DISCOURAGED],
+  ["OWNERSHIP", OWNERSHIP],
+];
+
+const ALL_RULES = [...FORBIDDEN, ...DISCOURAGED, ...OWNERSHIP, ...DELETION];
+
+function scanText(file: string, searchable: string, classes: RuleClasses = SQL_CLASSES): Finding[] {
   const findings: Finding[] = [];
-  const classes: Array<[Finding["cls"], Rule[]]> = [
-    ["FORBIDDEN", FORBIDDEN],
-    ["DISCOURAGED", DISCOURAGED],
-    ["OWNERSHIP", OWNERSHIP],
-  ];
 
   for (const [cls, rules] of classes) {
     for (const rule of rules) {
@@ -743,8 +932,18 @@ function runScan(): number {
   const files = SCAN_ROOTS.flatMap((root) => filesUnder(root.dir, root.extensions));
   const findings = files.flatMap(scanFile);
 
+  const sources = deletionSourceFiles();
+  const deletions = sources.flatMap((path) => deletionsIn(path, readFileSync(join(ROOT, path), "utf8")));
+  const excuses = (sample: (typeof INTENTIONAL_SAMPLES)[number], finding: Finding) =>
+    finding.file === sample.file && finding.rule.id === sample.rule && finding.excerpt === sample.text;
+  findings.push(
+    ...deletions.filter((finding) => !INTENTIONAL_SAMPLES.some((sample) => excuses(sample, finding))),
+  );
+  const stale = INTENTIONAL_SAMPLES.filter((sample) => !deletions.some((finding) => excuses(sample, finding)));
+
   const roots = SCAN_ROOTS.map((root) => `${root.dir}/`).join(", ");
   console.log(`check:tsql -- scanned ${files.length} file(s) under ${roots}`);
+  console.log(`  and ${sources.length} source file(s) in the repository for physical deletion`);
 
   if (files.length === 0) {
     console.log(
@@ -754,9 +953,13 @@ function runScan(): number {
     );
   }
 
+  for (const { file, rule, text } of stale) {
+    console.error(`\nINTENTIONAL_SAMPLES excuses "${text}" (${rule}) in ${file}, which no longer has it: remove the entry.`);
+  }
+
   if (findings.length === 0) {
     if (files.length > 0) console.log("  no findings.");
-    return 0;
+    return stale.length === 0 ? 0 : 1;
   }
 
   console.error("");
@@ -767,7 +970,8 @@ function runScan(): number {
     `\n${findings.length} finding(s): ${count("FORBIDDEN")} FORBIDDEN (after ` +
       `the 2008 R2 floor), ${count("DISCOURAGED")} DISCOURAGED (available, ` +
       `rejected by design), ${count("OWNERSHIP")} OWNERSHIP (an object this ` +
-      `application must not touch).`,
+      `application must not touch), ${count("DELETION")} DELETION (a physical ` +
+      `deletion).`,
   );
   return 1;
 }
@@ -936,7 +1140,7 @@ const DISCRIMINATION: Array<[string, string, boolean]> = [
   ["events-migration-history-immutable", "DELETE FROM dbo.Events_SchemaMigrations", true],
   ["events-migration-history-immutable", "UPDATE dbo.Events_SchemaMigrations SET AppliedAt = @t", true],
   ["events-migration-history-immutable", "TRUNCATE TABLE dbo.Events_SchemaMigrations", true],
-  // The five domain tables a reset does clear are not this rule's business.
+  // Any other table is not this rule's business (`physical-delete` has it).
   ["events-migration-history-immutable", "DELETE FROM dbo.Events_Registrations", false],
   ["events-migration-history-immutable", "DELETE FROM dbo.Events_Users", false],
   // events-audit-append-only: insert and read yes, change no.
@@ -952,13 +1156,84 @@ const DISCRIMINATION: Array<[string, string, boolean]> = [
   ["events-audit-append-only", "DELETE FROM dbo.Events_Registrations WHERE Id = @id", false],
 ];
 
+/**
+ * What the deletion pass makes of a TypeScript file: [rule id or null, source].
+ * Exactly one finding each, so one mistake is not reported twice.
+ * `null` is a file it must leave alone.
+ */
+const DELETION_SOURCES: Array<[string | null, string]> = [
+  ["physical-delete", "const q = `DELETE FROM dbo.Events_Events WHERE Id = @id`;"],
+  ["physical-delete", "const q = `DELETE dbo.Events_Events WHERE Id = @id`;"],
+  ["physical-delete", "const q = `DELETE dbo.Events_Events`;"],
+  ["physical-delete", "const q = `DELETE Events_Events`;"],
+  ["physical-delete", "const q = `DELETE Users WHERE Id = @id`;"],
+  ["physical-delete", "const q = `DELETE Users`;"],
+  ["physical-delete", "const q = `DELETE [dbo].[Events_Users]`;"],
+  ["physical-delete", "const q = `DELETE[Events_Users]`;"],
+  ["physical-delete", "const q = `delete from users where id = 1`;"],
+  ["physical-delete", "const q = `delete from users`;"],
+  ["physical-delete", "const q = `delete dbo.Events_Users`;"],
+  ["physical-delete", "const q = `DELETE Users\nSELECT 1`;"],
+  ["physical-delete", "const q = `DELETE\n  FROM\n  dbo.Events_Users`;"],
+  ["physical-delete", "const q = `DELETE /* all */ FROM dbo.Events_Users`;"],
+  ["physical-delete", "const q = `DELETE TOP (10) FROM dbo.Events_Users`;"],
+  ["physical-delete", "const q = `DELETE TOP (10) PERCENT dbo.Events_Users`;"],
+  ["physical-delete", "const q = `DELETE e FROM dbo.Events_Events AS e WHERE e.Id = @id`;"],
+  ["physical-delete", "const q = `DELETE FROM dbo.Events_Users OUTPUT deleted.Id WHERE Id = @id`;"],
+  ["physical-delete", "const q = `WITH old AS (SELECT Id FROM dbo.Events_Users) DELETE FROM old`;"],
+  ["physical-delete", "const q = `IF @gone = 1 DELETE dbo.Events_Users`;"],
+  ["physical-delete", "const q = `EXEC(N'DELETE FROM dbo.Events_Users')`;"],
+  ["physical-delete", "const q = `DELETE FROM ${table}`;"],
+  ["physical-delete", "const q = `DELETE ${table} WHERE Id = @id`;"],
+  // Not only in template literals: a script can hold SQL in any string.
+  ["physical-delete", 'const q = "DELETE FROM dbo.Events_Users";'],
+  ["physical-delete", 'const q = "DELETE " + "FROM dbo.Events_Users";'],
+  ["physical-delete", 'const q = "DELETE FROM " + table + " WHERE Id = @id";'],
+  ["physical-delete", 'const q = "DELETE\\nFROM dbo.Events_Users";'],
+  ["physical-delete", "const q = `SELECT 1 ${drop ? `; DELETE FROM dbo.Events_Users` : ``}`;"],
+  ["physical-delete", "const re = /[\"'`]/; const q = `DELETE FROM dbo.Events_Users`;"],
+  ["merge-delete", "const q = `MERGE dbo.Events_Users AS t USING s ON t.Id = s.Id WHEN NOT MATCHED BY SOURCE THEN DELETE;`;"],
+  ["delete-cascade", "const q = `ALTER TABLE dbo.Events_X ADD FOREIGN KEY (A) REFERENCES dbo.Events_Y (A) ON DELETE CASCADE`;"],
+  ["truncate", 'const q = "TRUNCATE TABLE dbo.Events_Users";'],
+  ["drop-table", 'const q = "DROP TABLE dbo.Events_Users";'],
+
+  // Logical changes.
+  [null, "const q = `UPDATE dbo.Events_Events SET IsActive = 0, DeletedAt = @now WHERE Id = @id`;"],
+  [null, "const q = `UPDATE dbo.Events_EventInvites SET IsActive = 0 WHERE EventId = @id`;"],
+  [null, "const q = `UPDATE dbo.Events_Registrations SET Status = N'cancelled' WHERE Id = @id`;"],
+  [null, "const q = `UPDATE dbo.Events_Registrations SET Status = N'removed' WHERE Id = @id`;"],
+  // HTTP, whichever methods a route or a caller uses.
+  [null, "export const DELETE = withErrorHandling(async () => jsonOk({ deleted: true }));"],
+  [null, "export const PATCH = withErrorHandling(async () => jsonOk({ event }));"],
+  [null, "export async function DELETE(request: Request) { return new Response(); }"],
+  [null, 'await fetchJson(`/api/events/${id}`, { method: "DELETE" });'],
+  [null, 'await fetchJson(`/api/events/${id}`, { method: "PATCH" });'],
+  [null, 'const operation = { "DELETE /api/events/[id]": "event.delete" };'],
+  [null, "const line = `DELETE ${path}`;"],
+  [null, 'const methods = ["GET", "POST", "PATCH", "DELETE"];'],
+  // Comments, JavaScript's own `delete`, a foreign key, and prose.
+  [null, "// It used to run DELETE FROM dbo.Events_Users;\nconst a = 1;"],
+  [null, "/* DELETE FROM dbo.Events_Users; TRUNCATE TABLE x; DROP TABLE y */ const a = 1;"],
+  [null, "const q = `SELECT Id FROM dbo.Events_Users -- never DELETE FROM dbo.Events_Users\n`;"],
+  [null, "delete process.env.NODE_ENV; delete copy[key]; cookies.delete(name);"],
+  [null, "const q = `CREATE TABLE dbo.Events_X (A int REFERENCES dbo.Events_Y (A) ON DELETE NO ACTION)`;"],
+  [null, "const q = `SELECT HAS_PERMS_BY_NAME(@name, N'OBJECT', N'DELETE') AS del`;"],
+  [null, "const s = `Delete from your calendar?`;"],
+  [null, 'const s = "a delete that commits first wins";'],
+  [null, 'const s = "delete event";'],
+];
+
 function selftest(): number {
   const checks: Check[] = [];
   const add = (name: string, ok: boolean, detail?: string) =>
     checks.push({ name, ok, detail });
 
   // 1. The allowed fixture must be clean.
-  const allowed = scanFile(join(ROOT, FIXTURES.allowed));
+  const fixture = (path: string) => [
+    ...scanFile(join(ROOT, path)),
+    ...deletionsIn(path, readFileSync(join(ROOT, path), "utf8")),
+  ];
+  const allowed = fixture(FIXTURES.allowed);
   add(
     "allowed fixture produces no findings",
     allowed.length === 0,
@@ -967,9 +1242,9 @@ function selftest(): number {
 
   // 2. Every rule must be exercised by the rejected fixture. This is what keeps
   //    the fixture honest as rules are added: a new rule with no sample fails.
-  const rejected = scanFile(join(ROOT, FIXTURES.rejected));
+  const rejected = fixture(FIXTURES.rejected);
   const hit = new Set(rejected.map((f) => f.rule.id));
-  for (const rule of [...FORBIDDEN, ...DISCOURAGED, ...OWNERSHIP]) {
+  for (const rule of ALL_RULES) {
     add(`rejected fixture exercises rule "${rule.id}"`, hit.has(rule.id));
   }
 
@@ -987,12 +1262,35 @@ function selftest(): number {
     "rejected fixture yields OWNERSHIP findings",
     rejected.some((f) => f.cls === "OWNERSHIP"),
   );
+  add(
+    "rejected fixture yields DELETION findings",
+    rejected.some((f) => f.cls === "DELETION"),
+  );
+
+  // Physical deletion: every form refused, and nothing that only looks like one.
+  for (const [id, source] of DELETION_SOURCES) {
+    const hits = deletionsIn("sample.ts", source).map((f) => f.rule.id);
+    add(
+      `${id === null ? "leaves alone" : `refuses [${id}]`}: ${source.replace(/\s+/g, " ").slice(0, 90)}`,
+      hits.join() === (id ?? ""),
+      hits.join(", "),
+    );
+  }
+  const sources = deletionSourceFiles();
+  add(
+    "the deletion pass reads the application, the data layer, the scripts and the migrations",
+    ["app/api/events/[id]/route.ts", "lib/data/events.ts", "lib/data/seed.mts", "lib/db.ts", "scripts/check-target-compatibility.mts", "scripts/check-soft-delete.mts", "migrations/0001_create_events_tables.sql", "next.config.ts"].every(
+      (path) => sources.includes(path),
+    ),
+  );
+  add(
+    "the deletion pass leaves out this checker, its fixtures and installed code",
+    !sources.some((path) => path === SELF || path.startsWith(FIXTURES_DIR) || path.includes("node_modules")),
+  );
 
   // 4. Discrimination: the near-miss cases must not false-positive.
   for (const [id, sample, shouldMatch] of DISCRIMINATION) {
-    const rule = [...FORBIDDEN, ...DISCOURAGED, ...OWNERSHIP].find(
-      (r) => r.id === id,
-    );
+    const rule = ALL_RULES.find((r) => r.id === id);
     if (!rule) {
       add(`discrimination case names a real rule ("${id}")`, false);
       continue;
@@ -1111,7 +1409,6 @@ function selftest(): number {
       "offset-rows",
       "const q = `SELECT Id FROM Events_Users ORDER BY Name OFFSET 10 ROWS`;",
     ],
-    ["truncate", "const q = `TRUNCATE TABLE Events_Users`;"],
     [
       "events-dml-target-prefix",
       "const q = `INSERT INTO Invoices (Id) VALUES (1)`;",
@@ -1204,8 +1501,8 @@ function selftest(): number {
 
   // 7. The contract document and this checker must not drift apart.
   const doc = readFileSync(join(ROOT, CONTRACT_DOC), "utf8");
-  for (const rule of [...FORBIDDEN, ...DISCOURAGED, ...OWNERSHIP]) {
-    add(`${CONTRACT_DOC} documents rule "${rule.id}"`, doc.includes(rule.id));
+  for (const rule of ALL_RULES) {
+    add(`${CONTRACT_DOC} documents rule "${rule.id}"`, doc.includes(`\`${rule.id}\``));
   }
 
   // 8. Fixtures must never be inside a normal scan root.
@@ -1226,7 +1523,7 @@ function selftest(): number {
   console.log(
     `selftest -- ${checks.length - failed.length}/${checks.length} checks passed ` +
       `(${FORBIDDEN.length} forbidden, ${DISCOURAGED.length} discouraged, ` +
-      `${OWNERSHIP.length} ownership rules)`,
+      `${OWNERSHIP.length} ownership, ${DELETION.length} deletion rules)`,
   );
   return failed.length === 0 ? 0 : 2;
 }

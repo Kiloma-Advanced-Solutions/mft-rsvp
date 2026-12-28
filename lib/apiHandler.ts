@@ -19,7 +19,9 @@
  *     (`api.service_failure`, an `ApiError` of 500 or more). An `ApiError`
  *     below 500 is the caller's mistake or an expected refusal, and is not a
  *     technical failure: it is not logged here. Who did what is the audit
- *     log's job, not this one's.
+ *     log's job, not this one's;
+ *   - refuses a POST that does not declare `Content-Type: application/json`,
+ *     before the handler runs (`requireJsonPost`).
  *
  * Exactly one `api.*` line per failed request, and none for a successful one.
  * (An audited request whose audit write fails also gets the writer's
@@ -67,7 +69,9 @@ export const API_ROUTE_PATTERNS = [
   "/api/events",
   "/api/events/[id]",
   "/api/events/[id]/cancel",
+  "/api/events/[id]/delete",
   "/api/events/[id]/invitations/[userId]",
+  "/api/events/[id]/invitations/[userId]/revoke",
   "/api/events/[id]/invitations/by-username",
   "/api/events/[id]/people",
   "/api/events/[id]/publish",
@@ -76,6 +80,7 @@ export const API_ROUTE_PATTERNS = [
   "/api/events/[id]/registrations/[registrationId]/reject",
   "/api/events/[id]/registrations/[registrationId]/remove",
   "/api/events/[id]/registrations/[registrationId]/restore",
+  "/api/events/[id]/registrations/withdraw",
   "/api/events/[id]/share-emails/[userId]",
   "/api/events/[id]/share-emails/by-username",
   "/api/session",
@@ -177,11 +182,13 @@ export function availabilityReason(availability: { state: string; reason?: strin
 
 /**
  * The audit reason for a refused schedule: `schedule_locked` when a date may
- * not move at all (the event started or was cancelled), `validation` when the
+ * not move at all (the event started, ended or was cancelled), `validation` when the
  * new date is simply not acceptable.
  */
 export function scheduleReason(errors: Partial<Record<string, ScheduleRefusal>>): string {
-  return Object.values(errors).some((refusal) => refusal === "started" || refusal === "cancelled")
+  return Object.values(errors).some(
+    (refusal) => refusal === "started" || refusal === "ended" || refusal === "cancelled",
+  )
     ? "schedule_locked"
     : "validation";
 }
@@ -346,6 +353,48 @@ async function auditRequest(
   }
 }
 
+/* ------------------------------------------------------- the JSON requirement */
+
+const TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
+
+/**
+ * `application/json`, any casing, with any well-formed parameters (RFC 9110,
+ * section 8.3.1) -- and the whole value, so neither `text/plain;
+ * x=application/json` nor `application/json, text/plain` is mistaken for it.
+ */
+const JSON_CONTENT_TYPE = new RegExp(
+  `^application/json(?:[ \\t]*;(?:[ \\t]*${TOKEN}=(?:${TOKEN}|"(?:[^"\\\\]|\\\\.)*"))?)*[ \\t]*$`,
+  "i",
+);
+
+/** Whether a `Content-Type` header value says the body is JSON. */
+export function isJsonContentType(value: string | null): boolean {
+  return value !== null && JSON_CONTENT_TYPE.test(value);
+}
+
+/**
+ * Every POST must declare JSON, one with no body included: the header is asked
+ * for, never a body, and `fetchJson` always sends it.
+ *
+ * It is a defence against forged requests. A page on another origin can make a
+ * browser POST a form or plain text here with no permission asked, and one on
+ * the same *site* would send the session cookie with it, `SameSite=Lax` or not.
+ * It cannot send this header without a CORS preflight, which nothing in this
+ * application grants. That is one layer: it does not replace the session or
+ * permission checks, and it says nothing about a script on this same origin.
+ *
+ * It runs before the handler, so a refused request has read no session, created
+ * no user mapping, written no data and sent no email; the answer is the same
+ * 415 for everyone and every path. An audited action still gets its row, with
+ * no actor. The other methods are untouched: a browser never sends a
+ * cross-origin PATCH without a preflight.
+ */
+function requireJsonPost(request: Request | undefined): void {
+  if (request?.method === "POST" && !isJsonContentType(request.headers.get("content-type"))) {
+    throw ApiError.unsupportedMediaType();
+  }
+}
+
 /* ---------------------------------------------------------------- the wrapper */
 
 /**
@@ -400,6 +449,7 @@ async function settle<Args extends unknown[]>(
   startedAt: number,
 ): Promise<Settled> {
   try {
+    requireJsonPost(request);
     return { response: await handler(...args), threw: false };
   } catch (error) {
     if (error instanceof ApiError) {

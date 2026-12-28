@@ -78,6 +78,11 @@ export class ApiError extends Error {
   static conflict(message: string, reason?: string) {
     return new ApiError(409, message, { code: "conflict", reason });
   }
+
+  /** 415: a POST that did not say it is JSON. See `requireJsonPost` in `lib/apiHandler.ts`. */
+  static unsupportedMediaType() {
+    return new ApiError(415, API_ERRORS.unsupportedMediaType, { code: "unsupported_media_type" });
+  }
 }
 
 export function jsonOk<T>(data: T, status = 200): Response {

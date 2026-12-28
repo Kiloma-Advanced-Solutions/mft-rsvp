@@ -1206,7 +1206,7 @@ async function attempt(options: Parameters<typeof resolveWith>[0]): Promise<Atte
     );
     const request = new Request(`http://localhost/api/events/${EVENT_ID}/publish`, {
       method: "POST",
-      headers: { "x-request-id": REQUEST_ID },
+      headers: { "x-request-id": REQUEST_ID, "Content-Type": "application/json" },
     });
     rows.length = 0;
     const { result } = await captureLog(() => handler(request, { params: Promise.resolve({ id: EVENT_ID }) }));
@@ -2590,9 +2590,9 @@ const PROD_BUILD = { personas: false };
     return availability.state === "closed" ? availability.reason : "open";
   };
   add(
-    "removal: for an unresolved attendee the existing event rules still apply -- draft, cancelled, started, open access",
+    "removal: for an unresolved attendee the existing event rules still apply -- draft, cancelled, ended, open access",
     closedBy({}) === "open" && closedBy({ status: "draft" }) === "draft" && closedBy({ status: "cancelled" }) === "cancelled" &&
-      closedBy({ startsAt: "2000-01-01T00:00:00.000Z" }) === "started" && closedBy({ access: "open" }) === "open_access",
+      closedBy({ startsAt: "2000-01-01T00:00:00.000Z" }) === "open" && closedBy({ endsAt: "2000-01-01T00:00:00.000Z" }) === "ended" && closedBy({ access: "open" }) === "open_access",
   );
   delete (globalThis as Record<string, unknown>).__checkAuthDb;
 }
@@ -2601,13 +2601,13 @@ const PROD_BUILD = { personas: false };
 {
   const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
   const invite = read("app/api/events/[id]/invitations/[userId]/route.ts");
-  const post = invite.slice(invite.indexOf("export const POST"), invite.indexOf("export const DELETE"));
-  const del = invite.slice(invite.indexOf("export const DELETE"));
+  const post = invite.slice(invite.indexOf("export const POST"));
+  const revoke = read("app/api/events/[id]/invitations/[userId]/revoke/route.ts") + read("app/api/events/[id]/invitations/[userId]/target.ts");
   add(
     "invite route (id): refuses an unaddressable person -- fixtures outside development included (D2) -- before any rule or write; revoking does not",
     /if \(!isAddressable\(resolved, \{ personas: personasEnabled\(\) \}\)\) \{\s*throw ApiError\.notFound\(undefined, "invitee_unavailable"\);/.test(post) &&
       appearsBefore(post, "isAddressable(resolved", "getInvitationAvailability(") &&
-      appearsBefore(post, "isAddressable(resolved", "db.events.invite(") && !del.includes("isAddressable"),
+      appearsBefore(post, "isAddressable(resolved", "db.events.invite(") && !revoke.includes("isAddressable"),
   );
   const share = read("lib/shareEmail.ts");
   const shareBody = share.slice(share.indexOf("export async function shareEvent"));
@@ -3522,7 +3522,7 @@ const throwsBasePathError = (work: () => unknown) => {
     ["/unauthorized/?reason=not_eligible", "/unauthorized?reason=not_eligible"],
     ["/api/user/?returnTo=%2Fevents%2Fabc", "/api/user?returnTo=%2Fevents%2Fabc"],
     ["/api/events/", "/api/events", "POST"],
-    ["/api/events/abc/", "/api/events/abc", "DELETE"],
+    ["/api/events/abc/delete/", "/api/events/abc/delete", "POST"],
     // A raw backslash in the query, which a running Next encodes before the proxy
     // sees it and this direct call does not: encoded once, `%5C` left as it is.
     ["/events/?q=\\", "/events?q=%5C"],

@@ -7,8 +7,8 @@
  *   2. How the database scripts load configuration: `.env` only, through
  *      Node's `--env-file-if-exists`, the process environment winning, and
  *      the mode files never read.
- *   3. The seed and reset guards, run as the real commands in a scratch
- *      directory with dummy values. Every case here is refused BEFORE a
+ *   3. The seed guards, and that there is no reset, run as the real commands
+ *      in a scratch directory with dummy values. Every case here is refused BEFORE a
  *      connection is opened, so nothing is ever contacted; no case reaches
  *      the database.
  *   4. Git: every real env file name is ignored, and exactly the three
@@ -24,17 +24,18 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  ALL_ENV_FILES,
+  LOCAL_ENV_FILES,
+  MODE_ENV_FILES,
+  SHARED_ENV_FILE,
   declaredNames,
   envLayoutProblems,
   envLayoutReason,
-  fileDeclares,
   fileValue,
 } from "../lib/envFiles.ts";
 
@@ -114,7 +115,7 @@ function runScript(dir: string, script: string, args: string[] = [], env: Record
 
   add(
     "layout: the files Next.js could load are the three plus their .local forms",
-    ALL_ENV_FILES.join(",") === ".env,.env.development,.env.production,.env.local,.env.development.local,.env.production.local",
+    [SHARED_ENV_FILE, ...MODE_ENV_FILES, ...LOCAL_ENV_FILES].join(",") === ".env,.env.development,.env.production,.env.local,.env.development.local,.env.production.local",
   );
 
   const reasons = (files: Record<string, string>) =>
@@ -148,10 +149,9 @@ function runScript(dir: string, script: string, args: string[] = [], env: Record
   }
   withScratch(
     {
-      ".env": "events_db_allow_reset=yes\nEVENTS_FIXTURE_DATABASE=yes\nevents_fixture_database=no\nevents_db_connection_string=lower\n",
+      ".env": "EVENTS_FIXTURE_DATABASE=yes\nevents_fixture_database=no\nevents_db_connection_string=lower\n",
     },
     (dir) => {
-      add("files: a declaration is found in any letter case", fileDeclares(".env", "EVENTS_DB_ALLOW_RESET", dir) === true);
       add("files: a value spelled in one other letter case is read", fileValue(".env", "EVENTS_DB_CONNECTION_STRING", dir) === "lower");
       add(
         "files: a name spelled in two letter cases has no single value (Windows would merge them)",
@@ -186,11 +186,11 @@ function runScript(dir: string, script: string, args: string[] = [], env: Record
     !reasons({ ".env.development": "EVENTS_DB_CONNECTION_STRING=synthetic-secret-value\n" }).includes("synthetic-secret-value"),
   );
   add(
-    "layout: fileDeclares answers presence, and false for a missing file",
+    "files: fileValue gives the file's own value, and undefined for a missing name or file",
     withScratch({ ".env": "EVENTS_FIXTURE_DATABASE=no\n" }, (dir) =>
-      fileDeclares(".env", "EVENTS_FIXTURE_DATABASE", dir) === true &&
-      fileDeclares(".env", "EVENTS_DB_ALLOW_RESET", dir) === false &&
-      fileDeclares(".env.production", "EVENTS_FIXTURE_DATABASE", dir) === false,
+      fileValue(".env", "EVENTS_FIXTURE_DATABASE", dir) === "no" &&
+      fileValue(".env", "EVENTS_PEOPLE_TABLE", dir) === undefined &&
+      fileValue(".env.production", "EVENTS_FIXTURE_DATABASE", dir) === undefined,
     ),
   );
 }
@@ -230,7 +230,7 @@ function runScript(dir: string, script: string, args: string[] = [], env: Record
   add("scripts: migrate --dry-run needs no env file and no connection", dryRun.status === 0, dryRun.firstLine);
 }
 
-/* ------------------------------------------- 3. the seed and reset guards */
+/* ------------------------------------------- 3. the seed guards, and no reset */
 
 {
   const DB = `EVENTS_DB_CONNECTION_STRING=${DUMMY_CONNECTION}\n`;
@@ -241,30 +241,17 @@ function runScript(dir: string, script: string, args: string[] = [], env: Record
     ["seed: refused when the declaration is only on the command line", { ".env": DB }, SEED, [], { EVENTS_FIXTURE_DATABASE: "yes" }, /needs \.env to declare/],
     ["seed: refused when .env declares it as anything but yes", { ".env": `${DB}EVENTS_FIXTURE_DATABASE=no\n` }, SEED, [], {}, /needs \.env to declare/],
     ["seed: refused when the shell says yes over a no in .env", { ".env": `${DB}EVENTS_FIXTURE_DATABASE=no\n` }, SEED, [], { EVENTS_FIXTURE_DATABASE: "yes" }, /needs \.env to declare/],
-    ["seed: refused when the shell says yes over an empty declaration in .env", { ".env": `${DB}EVENTS_FIXTURE_DATABASE=\n` }, SEED, ["--reset"], { EVENTS_FIXTURE_DATABASE: "yes", EVENTS_DB_ALLOW_RESET: "yes" }, /needs \.env to declare/],
+    ["seed: refused when the shell says yes over an empty declaration in .env", { ".env": `${DB}EVENTS_FIXTURE_DATABASE=\n` }, SEED, [], { EVENTS_FIXTURE_DATABASE: "yes" }, /needs \.env to declare/],
     ["seed: refused when the process says no over a yes in .env", { ".env": DB + FIXTURE }, SEED, [], { EVENTS_FIXTURE_DATABASE: "no" }, /needs \.env to declare/],
-    ["reset: refused when the shell's connection string differs from the one in .env (Copilot, PR #60)", { ".env": DB + FIXTURE }, SEED, ["--reset"], { EVENTS_DB_CONNECTION_STRING: OTHER_CONNECTION_VALUE, EVENTS_DB_ALLOW_RESET: "yes" }, /will only use the EVENTS_DB_CONNECTION_STRING written in \.env/],
     ["seed: refused when the shell's connection string differs from the one in .env", { ".env": DB + FIXTURE }, SEED, [], { EVENTS_DB_CONNECTION_STRING: OTHER_CONNECTION_VALUE }, /will only use the EVENTS_DB_CONNECTION_STRING written in \.env/],
     ["seed: refused when .env declares a fixture database but no connection string, and the shell supplies one", { ".env": FIXTURE }, SEED, [], { EVENTS_DB_CONNECTION_STRING: OTHER_CONNECTION_VALUE }, /will only use the EVENTS_DB_CONNECTION_STRING written in \.env/],
-    ["reset: the same connection string in the shell and .env passes on to the opt-in guard", { ".env": DB + FIXTURE }, SEED, ["--reset"], { EVENTS_DB_CONNECTION_STRING: DUMMY_CONNECTION_VALUE }, /db:reset needs EVENTS_DB_ALLOW_RESET=yes/],
+    // Everything the old reset asked for, supplied: the option itself is gone.
+    ["reset: --reset is not an option, whatever is declared", { ".env": DB + FIXTURE }, SEED, ["--reset"], { EVENTS_DB_CONNECTION_STRING: DUMMY_CONNECTION_VALUE, EVENTS_DB_ALLOW_RESET: "yes" }, /^usage: node lib\/data\/seed\.mts \[--status\]$/m],
+    ["reset: --reset cannot ride along with --status", { ".env": DB + FIXTURE }, SEED, ["--status", "--reset"], { EVENTS_DB_ALLOW_RESET: "yes" }, /^usage: node lib\/data\/seed\.mts \[--status\]$/m],
     ["seed: refused when .env spells the fixture declaration in two letter cases", { ".env": `${DB}${FIXTURE}events_fixture_database=no\n` }, SEED, [], {}, /needs \.env to declare/],
-    ["reset: refused when a mode file declares the opt-in in another letter case", { ".env": DB + FIXTURE, ".env.development": "events_db_allow_reset=yes\n" }, SEED, ["--reset"], { EVENTS_DB_ALLOW_RESET: "yes" }, /EVENTS_DB_ALLOW_RESET is set in \.env\.development/],
     ["migrate: refused with a lower-case database setting in a mode file", { ".env": DB, ".env.production": "events_db_connection_string=synthetic\n" }, MIGRATE, [], {}, /not in the supported layout/],
     ["db:check: refused with a mixed-case database setting in a mode file", { ".env": DB, ".env.development": "Events_People_Table=dbo.People\n" }, DB_CHECK, [], {}, /not in the supported layout/],
     ["seed: refused under NODE_ENV=production, declaration or not", { ".env": DB + FIXTURE }, SEED, [], { NODE_ENV: "production" }, /refuses to run with NODE_ENV=production/],
-    ["reset: refused without a fixture declaration, opt-in or not", { ".env": DB }, SEED, ["--reset"], { EVENTS_DB_ALLOW_RESET: "yes" }, /db:reset needs \.env to declare/],
-    ["reset: refused without the command-line opt-in", { ".env": DB + FIXTURE }, SEED, ["--reset"], {}, /db:reset needs EVENTS_DB_ALLOW_RESET=yes/],
-    ...[".env", ".env.development", ".env.production"].map(
-      (file) =>
-        [
-          `reset: refused when ${file} declares the opt-in`,
-          file === ".env" ? { ".env": `${DB}${FIXTURE}EVENTS_DB_ALLOW_RESET=yes\n` } : { ".env": DB + FIXTURE, [file]: "EVENTS_DB_ALLOW_RESET=yes\n" },
-          SEED,
-          ["--reset"],
-          { EVENTS_DB_ALLOW_RESET: "yes" },
-          new RegExp(`EVENTS_DB_ALLOW_RESET is set in ${file.replace(/\./g, "\\.")}`),
-        ] as [string, Record<string, string>, string, string[], Record<string, string>, RegExp],
-    ),
     ["seed: refused with a stray .env.local", { ".env": DB + FIXTURE, ".env.local": "" }, SEED, [], {}, /not in the supported layout/],
     ["migrate: refused with a database setting in a mode file in `KEY: value` form", { ".env": DB, ".env.development": `EVENTS_DB_CONNECTION_STRING: ${DUMMY_CONNECTION}\n` }, MIGRATE, [], {}, /not in the supported layout/],
     ["seed --status: refused with a database setting in a mode file", { ".env": DB, ".env.development": DB }, SEED, ["--status"], {}, /not in the supported layout/],
@@ -283,6 +270,17 @@ function runScript(dir: string, script: string, args: string[] = [], env: Record
       `exit ${result.status}: ${result.firstLine}`,
     );
   }
+}
+
+{
+  const { scripts } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
+  const resets = Object.entries(scripts).filter(([name, command]) => /reset/i.test(name) || /--reset\b/.test(command));
+  add("reset: no npm script resets the database", resets.length === 0, resets.map(([name]) => name).join(","));
+  add("seed: db:seed runs the seed script with .env and no other option", /--env-file-if-exists=\.env lib\/data\/seed\.mts$/.test(scripts["db:seed"] ?? ""), scripts["db:seed"]);
+
+  const templates = [".env.example", ".env.development.example", ".env.production.example"];
+  const offering = templates.filter((file) => readFileSync(join(ROOT, file), "utf8").includes("EVENTS_DB_ALLOW_RESET"));
+  add("reset: no env template offers the old opt-in", offering.length === 0, offering.join(","));
 }
 
 /* ------------------------------------------------------------------ 4. Git */

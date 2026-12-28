@@ -2,16 +2,16 @@ import { Badge, Icon } from "@/components/ui";
 import type { IconName } from "@/components/ui";
 import { cx } from "@/lib/cx";
 import {
+  eventTimingLabel,
   formatDateLong,
   formatDateRange,
   formatDateTime,
   formatDayNumber,
   formatMonthShort,
-  formatRelativeDay,
   formatTimeRange,
   formatWeekdayShort,
-  isPast,
   isSameDay,
+  hasEnded,
 } from "@/lib/date";
 import {
   ACCESS_LABELS,
@@ -142,7 +142,7 @@ export function EventStatusBadge({
   event,
   size = "sm",
 }: {
-  event: Pick<EventRecord, "status" | "startsAt">;
+  event: Pick<EventRecord, "status" | "endsAt">;
   size?: "sm" | "lg";
 }) {
   if (event.status !== "published") {
@@ -153,7 +153,7 @@ export function EventStatusBadge({
     );
   }
 
-  if (isPast(event.startsAt)) {
+  if (hasEnded(event.endsAt)) {
     return (
       <Badge tone="neutral" size={size}>
         {CAPACITY_LABELS.past}
@@ -261,7 +261,7 @@ export function EventMetaDetails({
             <span className={struck}>{formatDateLong(event.startsAt)}</span>
             <span className={styles.factSub}>
               {formatTimeRange(event.startsAt, event.endsAt)} ·{" "}
-              {formatRelativeDay(event.startsAt)}
+              {eventTimingLabel(event, DETAIL_LABELS.ongoing)}
             </span>
           </span>
         ) : (
@@ -275,7 +275,7 @@ export function EventMetaDetails({
               <span className={struck}>{formatDateTime(event.endsAt)}</span>
             </span>
             <span className={styles.factSub}>
-              {formatRelativeDay(event.startsAt)}
+              {eventTimingLabel(event, DETAIL_LABELS.ongoing)}
             </span>
           </span>
         )}

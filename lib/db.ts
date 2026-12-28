@@ -79,7 +79,6 @@ import {
   findRegistration,
   getRegistration,
   listRegistrations,
-  removeRegistration,
   transitionRegistration,
   type RegistrationTransition,
 } from "./data/registrations";
@@ -104,7 +103,20 @@ import type {
 } from "./types";
 
 export type EventInput = Omit<EventRecord, "id" | "createdAt" | "updatedAt">;
-export type EventPatch = Partial<EventInput>;
+
+/**
+ * What `events.update` accepts: the event row's own fields.
+ *
+ * The membership lists are not a patch. Replacing one whole would mean removing
+ * rows, and nothing here removes a row: invitations change one person at a time
+ * through `events.invite` and `events.revokeInvitation`, and co-hosts are
+ * written when the event is created. `never` rather than leaving the keys out,
+ * for the reason `RegistrationUpdate` below gives.
+ */
+export type EventPatch = Partial<Omit<EventInput, "coHostIds" | "invitedUserIds">> & {
+  coHostIds?: never;
+  invitedUserIds?: never;
+};
 
 /**
  * Every field of a registration a write may touch. **`lib/data/` only.**
@@ -374,10 +386,6 @@ export const db = {
         updatedAt: now(),
         expectedStatus,
       });
-    },
-
-    async remove(id: string): Promise<boolean> {
-      return removeRegistration(id);
     },
 
     /**

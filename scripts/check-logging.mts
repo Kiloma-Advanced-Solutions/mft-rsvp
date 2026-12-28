@@ -747,7 +747,8 @@ async function captureOutput<T>(work: () => Promise<T>): Promise<{ result: T; li
 function apiRequest(path: string, requestId?: string, method = "POST"): Request {
   return new Request(`http://localhost${path}`, {
     method,
-    headers: requestId === undefined ? {} : { [REQUEST_ID_HEADER]: requestId },
+    // As `fetchJson` sends it: a POST that does not say so never reaches its handler.
+    headers: { "Content-Type": "application/json", ...(requestId === undefined ? {} : { [REQUEST_ID_HEADER]: requestId }) },
   });
 }
 
@@ -1034,10 +1035,11 @@ function apiRequest(path: string, requestId?: string, method = "POST"): Request 
     `${overrideAt} ${refusalAt} ${fetchAt}`,
   );
   add(
-    "override: the request's to is the resolved recipients, and cc and bcc are always empty",
-    /\bto: recipients,/.test(body) &&
+    "recipients: the request's bcc is the resolved recipients and nothing else, and to and cc are always empty",
+    /\bbcc: recipients,/.test(body) &&
+      /\bto: \[\],/.test(body) &&
       /\bcc: \[\],/.test(body) &&
-      /\bbcc: \[\],/.test(body) &&
+      (body.match(/\brecipients\b/g) ?? []).length === 1 &&
       !/\bto,/.test(body) &&
       /const recipients = redirected \? \[override\.address\] : to;/.test(transport),
     body,
@@ -1426,7 +1428,7 @@ function auditInput(overrides: Partial<AuditInput> = {}): AuditInput {
   add("audit: a row id that is not a UUID is refused", !toAuditRow(auditInput(), "not-a-uuid").ok);
   add(
     "audit: allowed reason codes pass",
-    ["closed:started", "email_delivery_failed", "full", "post_commit_error"].every(
+    ["closed:ended", "email_delivery_failed", "full", "post_commit_error"].every(
       (reasonCode) => toAuditRow(auditInput({ reasonCode }), newRequestId()).ok,
     ),
   );
@@ -2076,17 +2078,17 @@ const driverWrapped = (code: string) =>
 const API_AUDIT_MATRIX: Record<string, string> = {
   "POST /api/events": "event.create",
   "PATCH /api/events/[id]": "event.update",
-  "DELETE /api/events/[id]": "event.delete",
+  "POST /api/events/[id]/delete": "event.delete",
   "POST /api/events/[id]/publish": "event.publish",
   "POST /api/events/[id]/cancel": "event.cancel",
   "POST /api/events/[id]/registrations": "registration.register",
-  "DELETE /api/events/[id]/registrations": "registration.withdraw",
+  "POST /api/events/[id]/registrations/withdraw": "registration.withdraw",
   "POST /api/events/[id]/registrations/[registrationId]/approve": "request.approve",
   "POST /api/events/[id]/registrations/[registrationId]/reject": "request.reject",
   "POST /api/events/[id]/registrations/[registrationId]/remove": "attendee.remove",
   "POST /api/events/[id]/registrations/[registrationId]/restore": "attendee.restore",
   "POST /api/events/[id]/invitations/[userId]": "invitation.add",
-  "DELETE /api/events/[id]/invitations/[userId]": "invitation.revoke",
+  "POST /api/events/[id]/invitations/[userId]/revoke": "invitation.revoke",
   "POST /api/events/[id]/share-emails/[userId]": "share.email",
   // M13 S5: an employee named by username; the same operations as by id.
   "POST /api/events/[id]/invitations/by-username": "invitation.add",
@@ -2246,6 +2248,8 @@ const routeSources = (readdirSync(new URL("../app/api", import.meta.url), { recu
     [availabilityReason({ state: "approve_only" }), "stale"],
     [scheduleReason({ startsAt: "started" }), "schedule_locked"],
     [scheduleReason({ endsAt: "cancelled" }), "schedule_locked"],
+    [scheduleReason({ endsAt: "ended" }), "schedule_locked"],
+    [scheduleReason({ endsAt: "end_not_future" }), "validation"],
     [scheduleReason({ startsAt: "start_not_future" }), "validation"],
     [failureReason(Object.assign(new Error("x"), { number: 1205 })), "deadlock"],
     [failureReason(Object.assign(new Error("x"), { originalError: { number: 1205 } })), "deadlock"],
@@ -2301,7 +2305,7 @@ async function auditedCall(
   const requestId = options.requestId ?? newRequestId();
   const request = new Request(`http://localhost${path}`, {
     method: options.method ?? "POST",
-    headers: { [REQUEST_ID_HEADER]: requestId },
+    headers: { "Content-Type": "application/json", [REQUEST_ID_HEADER]: requestId },
     ...options.init,
   });
   const { result, lines } = await captureOutput(() => handler(request, { params: Promise.resolve(params) }));
@@ -2437,8 +2441,8 @@ const s4Lines: Captured[] = [];
   add(
     "s4: the reason never reaches the response body",
     !(await auditedCall("event.cancel", "/api/events/x/cancel", {}, async () => {
-      throw ApiError.conflict("msg", "closed:started");
-    })).text.includes("closed:started"),
+      throw ApiError.conflict("msg", "closed:ended");
+    })).text.includes("closed:ended"),
   );
 }
 
@@ -2548,11 +2552,11 @@ const s4Lines: Captured[] = [];
 }
 
 {
-  const call = await auditedCall("registration.withdraw", `/api/events/${S4_EVENT}/registrations`, { id: S4_EVENT }, async () => {
+  const call = await auditedCall("registration.withdraw", `/api/events/${S4_EVENT}/registrations/withdraw`, { id: S4_EVENT }, async () => {
     noteActor(S4_ACTOR, false);
     noteCommitted();
     throw new Error("failed after the write");
-  }, { method: "DELETE" });
+  });
   s4Lines.push(...call.lines);
   add(
     "s4: a failure after the commit note records post_commit_error",
@@ -2560,9 +2564,9 @@ const s4Lines: Captured[] = [];
     JSON.stringify(call.records[0]),
   );
 
-  const before = await auditedCall("registration.withdraw", `/api/events/${S4_EVENT}/registrations`, { id: S4_EVENT }, async () => {
+  const before = await auditedCall("registration.withdraw", `/api/events/${S4_EVENT}/registrations/withdraw`, { id: S4_EVENT }, async () => {
     throw new Error("failed before any write");
-  }, { method: "DELETE" });
+  });
   add("s4: a failure before any commit is an ordinary error, never a success", before.records[0]?.outcome === "error" && before.records[0].reasonCode === "internal");
 }
 
@@ -2598,7 +2602,7 @@ const s4Lines: Captured[] = [];
     const eventId = `${String(index).padStart(8, "0")}-aaaa-4222-8333-444455556666`;
     const request = new Request(`http://localhost/api/events/${eventId}/registrations?n=${index}`, {
       method: "POST",
-      headers: { [REQUEST_ID_HEADER]: requestId },
+      headers: { "Content-Type": "application/json", [REQUEST_ID_HEADER]: requestId },
     });
     return { index, requestId, eventId, promise: handler(request, { params: Promise.resolve({ id: eventId }) }) };
   });
@@ -2624,11 +2628,10 @@ const s4Lines: Captured[] = [];
   // A slow audit write is not part of DurationMs, and the response waits for it.
   let handlerDone = 0;
   let recordStarted = 0;
-  const call = await auditedCall("event.delete", `/api/events/${S4_EVENT}`, { id: S4_EVENT }, async () => {
+  const call = await auditedCall("event.delete", `/api/events/${S4_EVENT}/delete`, { id: S4_EVENT }, async () => {
     handlerDone = performance.now();
     return jsonOk({ deleted: true });
   }, {
-    method: "DELETE",
     recorder: async () => {
       recordStarted = performance.now();
       await tick(150);
@@ -2637,8 +2640,7 @@ const s4Lines: Captured[] = [];
   void call;
   let timedRow: AuditInput | undefined;
   const started = performance.now();
-  const timed = await auditedCall("event.delete", `/api/events/${S4_EVENT}`, { id: S4_EVENT }, async () => jsonOk({ deleted: true }), {
-    method: "DELETE",
+  const timed = await auditedCall("event.delete", `/api/events/${S4_EVENT}/delete`, { id: S4_EVENT }, async () => jsonOk({ deleted: true }), {
     recorder: async (input) => {
       await tick(400);
       timedRow = input;

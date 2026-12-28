@@ -65,7 +65,8 @@ export const POST = withErrorHandling(
 
     // A draft may be edited at any date, but it cannot go live already in the
     // past. A conflict, like the status check: the host may publish, this
-    // draft just has to be moved first. "Past" is `isPast`, as everywhere.
+    // draft just has to be moved first. It is the start that counts here, not
+    // the end: an event goes live before it begins.
     if (isPast(detail.event.startsAt)) {
       throw ApiError.conflict(MANAGE_ACTION_COPY.pastDraft, "past_start");
     }

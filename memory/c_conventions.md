@@ -14,6 +14,8 @@ this file.
 | Writing SQL — the SQL Server target, rejected constructs, ownership rules, and what `npm run check:tsql` enforces | [docs/sql-server-2008r2-compatibility.md](../docs/sql-server-2008r2-compatibility.md) |
 | Schema and migration changes | [docs/sql-server-2008r2-compatibility.md](../docs/sql-server-2008r2-compatibility.md) · runner rules in [lib/data/migrate.mts](../lib/data/migrate.mts) · operating contract in [u_environment.md](u_environment.md) |
 | API conventions | [CLAUDE.md](../CLAUDE.md) · helpers in [lib/api.ts](../lib/api.ts) · worked example [app/api/session/route.ts](../app/api/session/route.ts) |
+| HTTP methods, and the JSON content type every `POST` declares | [CLAUDE.md](../CLAUDE.md) "API routes" · enforced in [lib/apiHandler.ts](../lib/apiHandler.ts) · why in [a_system.md](a_system.md) "API layer" |
+| Deleting anything — logical only, `IsActive`, no reset | [CLAUDE.md](../CLAUDE.md) · what `check:tsql` refuses in [docs/sql-server-2008r2-compatibility.md](../docs/sql-server-2008r2-compatibility.md) "DELETION" · shape in [a_system.md](a_system.md) "Data layer" |
 | Styling — tokens, CSS Modules, both themes | [CLAUDE.md](../CLAUDE.md) · tokens in [app/styles/tokens.css](../app/styles/tokens.css) |
 | User-facing copy | [CLAUDE.md](../CLAUDE.md) · vocabulary in [lib/labels.ts](../lib/labels.ts) |
 | UI language, direction and bidi — Hebrew copy, RTL, logical properties, `dir="auto"` | [a_system.md](a_system.md) "Language and direction" · words in [lib/labels.ts](../lib/labels.ts) · dates in [lib/date.ts](../lib/date.ts) |
@@ -33,7 +35,8 @@ this file.
 ## Two things worth knowing up front
 
 **There is no automated test suite.** `package.json` defines no test runner, and
-nothing in the repository is set up to run one. Verification is the command
+nothing in the repository is set up to run one; the `check:*` scripts are
+self-checks run with bare Node, not integration tests. Verification is the command
 chain [CLAUDE.md](../CLAUDE.md) requires — it is the authority for which scripts
 run and in what order, so the list is not repeated here — plus clicking through
 the app as more than one persona. [TASKS.md](../TASKS.md) §7 is the definition

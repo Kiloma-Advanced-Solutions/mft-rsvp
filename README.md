@@ -40,16 +40,18 @@ Then open <http://localhost:3000>, which redirects to the board at `/events`.
 | `npm run build` | Production build |
 | `npm run typecheck` | Generate route types, then `tsc --noEmit` |
 | `npm run lint` | ESLint |
-| `npm run check:tsql` | Hold the project's T-SQL to the SQL Server 2008 R2 feature floor |
+| `npm run check:tsql` | Hold the project's T-SQL to the SQL Server 2008 R2 feature floor, and refuse a physical deletion anywhere in the repository |
 | `npm run check:logging` | Self-check the application log and the audit log (no database needed) |
 | `npm run check:redaction` | Self-check that connection-string secrets and the server host are masked (no database needed) |
 | `npm run check:auth` | Self-check sessions, the authentication modes, the IIS identity check, personas, page redirects and `fetchJson` (no database or server needed) |
-| `npm run check:env` | Self-check the environment-file layout, how the database scripts load it, the seed and reset guards, and that Git ignores every real env file (no database needed) |
-| `npm run check:dates` | Self-check that the dates shown and the dates typed into the event form are Jerusalem's in any time zone, and that an edit keeps untouched dates (no database needed) |
+| `npm run check:env` | Self-check the environment-file layout, how the database scripts load it, the seed guards, and that Git ignores every real env file (no database needed) |
+| `npm run check:dates` | Self-check that the dates shown and the dates typed into the event form are Jerusalem's in any time zone, when an event is ongoing or over, which dates may still move, and that an edit keeps untouched dates (no database needed) |
+| `npm run check:soft-delete` | Self-check that deleting an event and revoking an invitation keep the row and hide it from every read, against an in-memory model of the database — not SQL Server |
+| `npm run check:http` | Self-check the API's routes and methods, the JSON content type every `POST` needs, and the delete, withdraw and revoke answers (no database or server needed) |
+| `npm run check:clipboard` | Self-check Copy Link and its plain-HTTP fallback, against a stand-in browser |
 | `npm run db:check` | Read-only preflight against the configured SQL Server target |
 | `npm run db:migrate` | Apply pending schema migrations (`-- --dry-run`, `-- --status`) |
 | `npm run db:seed` | Insert the development fixtures into an empty SQL schema (`-- --status`) |
-| `npm run db:reset` | Clear this application's event data and re-seed it (the audit log is kept) |
 | `npm run email:preview` | Preview the email templates on port 3002 |
 
 ## How it fits together
@@ -102,11 +104,13 @@ the server was started (M15; [lib/auth/mode.ts](lib/auth/mode.ts)):
 | Mode | Runs under | Identity |
 | --- | --- | --- |
 | `iis` — the default | `npm run dev` and a production build | the Windows account IIS forwards |
-| `local` | `npm run dev` only | the configured `EVENTS_LOCAL_USERNAME`, looked up in People like an IIS identity |
+| `local` | `npm run dev` and a production build run on your own machine (M16) | the configured `EVENTS_LOCAL_USERNAME`, looked up in People like an IIS identity |
 | `personas` | `npm run dev` only | one of the five development fixtures |
 
-A production build configured with `local` or `personas` refuses every
-sign-in, even when started with `NODE_ENV=development`, and nothing ever falls
+A production build configured with `personas` refuses every
+sign-in, even when started with `NODE_ENV=development`. One configured with
+`local` works, for testing a production build locally; QA and Production always
+run `iis`. Nothing ever falls
 back from one source to another.
 
 **In `iis` mode** people sign in with their Windows account, through
@@ -134,7 +138,7 @@ sign-in runs for the username in `EVENTS_LOCAL_USERNAME`: your own People
 account, with your real role, on the database `.env` points at. It is a
 configured development override, **not authentication of whoever is using the
 browser**: every request that reaches the server acts as that person, so keep
-the development server unreachable from other people (that is the
+the server, a local production one included, unreachable from other people (that is the
 infrastructure's job; the application only refuses requests that carry an
 `Authorization` header or a `Host` other than `localhost`, `127.0.0.1` or
 `[::1]`). Open the board at `http://localhost:<port>`. The risks are spelled
@@ -155,7 +159,7 @@ application's logic, not that IIS is set up correctly.
 
 **Deploying in the organization** — the environment files (from
 [.env.example](.env.example) and
-[.env.production.example](.env.production.example)), the database pre-flight, migration 0005, building and starting
+[.env.production.example](.env.production.example)), the database pre-flight, the migrations, building and starting
 with the base path, the checks after deployment, rollback and troubleshooting —
 is [docs/deployment.md](docs/deployment.md).
 
@@ -173,7 +177,7 @@ The database needs two configuration variables, server-only:
 `EVENTS_DB_CONNECTION_STRING` (the board's own tables) and
 `EVENTS_PEOPLE_DB_CONNECTION_STRING` (the read-only People directory; in the
 organization it is on another SQL Server). Both are required; in development
-they hold the same value. The migration, seed and reset commands read only
+they hold the same value. The migration and seed commands read only
 the first. (Sharing and email have their own — see
 [Email](#email).)
 
@@ -245,7 +249,7 @@ stopped. None of these steps prints a value; do not `cat` the files.
 4. **Decide the fixture declaration.** Add `EVENTS_FIXTURE_DATABASE=yes` to
    `.env` **only** if its connection string points at a disposable fixture
    database. For a shared DEV database, leave it out unless its owner agrees
-   that seed and reset may run against it; without it they refuse.
+   that the fixtures may be written to it; without it `db:seed` refuses.
 
 5. **Remove `.env.local`** (only after step 1):
 
@@ -292,55 +296,46 @@ Migrations are the numbered files in `migrations/`, applied once each, in order,
 one transaction apiece, and recorded in `dbo.Events_SchemaMigrations`.
 
 Migration `0004` adds `dbo.Events_AuditLog`, the audit log: one row per audited
-page view or action, kept indefinitely and only ever appended to. No reset
-clears it, and the application has no screen for it — it is read with SQL.
+page view or action, kept indefinitely and only ever appended to. The
+application has no screen for it — it is read with SQL.
 What it records and why: [memory/a_system.md](memory/a_system.md) "Audit log".
 
 Migration `0005` (M13) prepares the schema for the organization's users:
 `dbo.Events_Users` gains a `UserName` that links a row to the organization's
 People directory, its display columns become optional for those rows, and
 `dbo.Events_UserRoles` holds the roles the organization's permissions
-application grants. Existing rows, ids and relationships are unchanged, and
-no reset clears the role table. Why: the M13 register in
+application grants. Existing rows, ids and relationships are unchanged. Why: the M13 register in
 [memory/dec_log.md](memory/dec_log.md) (2026-11-22).
 
-### Putting the fixtures back
+Migration `0006` adds `IsActive` to `dbo.Events_Events` and
+`dbo.Events_EventInvites`: deleting an event or revoking an invitation sets it
+to 0 and the row stays. **The schema and the application change together.** A
+build from before `0006` must not run against a database that has it, and a
+newer build cannot read a database without it. How it works:
+[memory/a_system.md](memory/a_system.md) "Data layer".
+
+### The fixtures
 
 ```bash
-EVENTS_DB_ALLOW_RESET=yes npm run db:reset
+npm run db:seed
 ```
 
-Both `db:seed` and `db:reset` refuse unless `.env` declares
-`EVENTS_FIXTURE_DATABASE=yes` — a statement that the database it points at is
-disposable fixture data. Never declare it for an organizational database; its
-absence is what keeps these commands away from one. They use only the
-`EVENTS_DB_CONNECTION_STRING` written in `.env` beside that declaration: a
-different one inherited from the shell makes them refuse before connecting.
-Both also refuse when `NODE_ENV=production` is set in the shell. Every
+`db:seed` inserts the development fixtures into an **empty** schema. If the
+tables already hold rows, logically deleted ones included, it says so and stops;
+it never deletes or overwrites. There is no command that empties the tables:
+application records are never physically deleted, in development either. For a
+fresh set, point `.env` at an empty disposable database, run `db:migrate`, and
+seed that.
+
+It refuses unless `.env` declares `EVENTS_FIXTURE_DATABASE=yes` — a statement
+that the database it points at is disposable fixture data. Never declare it for
+an organizational database; its absence is what keeps the fixtures away from
+one. It uses only the `EVENTS_DB_CONNECTION_STRING` written in `.env` beside that
+declaration: a different one inherited from the shell makes it refuse before
+connecting. It also refuses when `NODE_ENV=production` is set in the shell. Every
 variable-name check here, and the layout check above, ignores letter case,
-because Windows does.
-
-`db:seed` never deletes: if the tables already hold rows it says so and stops.
-`db:reset` is the one that deletes, and it needs, beyond that declaration,
-`EVENTS_DB_ALLOW_RESET=yes` supplied for that invocation. Both run in a single transaction, so a failure
-leaves the database exactly as it was.
-
-"For that invocation" is enforced, not asked for: reset reads every env file
-Next.js could load and **refuses if the variable is declared in any of them**,
-because Node merges `.env` into the environment and a value parked in a file
-would pre-authorise every future reset. `.env` remains where
-`EVENTS_DB_CONNECTION_STRING` belongs — it is only this one variable that may
-not live in an env file.
-
-Reset is a command, and only a command. There is no HTTP endpoint that resets
-anything: the opt-in above is stated at the moment of the reset, which is
-precisely what a web request cannot do.
-
-Stop the dev server first. Reset takes an exclusive lock on the events table
-before it deletes anything, which removes the known deadlock cycle between a
-reset and an application seat claim — it is not a proof that no deadlock is
-possible. And it still empties every table the app is reading, so a request that
-lands mid-reset either waits on the lock or sees a half-finished world.
+because Windows does. It runs in a single transaction, so a failure leaves the
+database exactly as it was.
 
 ### It is a shared database
 
@@ -352,11 +347,10 @@ needs. Every safeguard is therefore on our side:
   table it writes to — `npm run check:tsql` enforces both;
 - the migration runner creates and alters only those objects. It never creates,
   drops or alters a database;
-- `db:reset` deletes from five tables named as constants in the source. There is
-  no `LIKE 'Events_%'` sweep and no table name that is ever computed;
-- no statement in the seed or reset tool changes `Events_SchemaMigrations` — it
-  is read, and a reset checks it is unchanged afterwards, so migration history
-  survives;
+- nothing physically deletes application records, in development either —
+  `npm run check:tsql` refuses it. Every table a statement writes to is named as
+  a constant: no `LIKE 'Events_%'` sweep, no computed name;
+- `db:seed` only reads `Events_SchemaMigrations`, so migration history survives;
 - unrelated tables are never read or written by any of this.
 
 Read

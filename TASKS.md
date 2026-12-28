@@ -83,9 +83,9 @@ your visibility rules — be Priya, and the invite-only offsite should vanish.
 | Tom Alvarez | member | Someone with a rejected request |
 | Sara Klein | admin | Managing an event they do not host |
 
-Data lives in SQL Server and survives a dev-server restart. Setting it up,
-seeding the fixtures and resetting them are command-line steps, described in
-README.md "The database"; there is no HTTP reset.
+Data lives in SQL Server and survives a dev-server restart. Setting it up and
+seeding the fixtures are command-line steps, described in README.md "The
+database"; there is no reset.
 
 ---
 
@@ -131,6 +131,35 @@ registration: the organizer and every co-host are participants of it. A host
 therefore cannot register, request a place or withdraw on an event they host.
 An admin who does not host the event registers like anyone else.
 
+### When an event is upcoming, ongoing and over
+
+| | The time now is |
+| --- | --- |
+| **Upcoming** | before `startsAt` |
+| **Ongoing** | at or after `startsAt`, before `endsAt` |
+| **Over** (ended) | at or after `endsAt` |
+
+These come from the event's own two times and the server's clock; none is a
+stored status. A `cancelled` event is cancelled whatever the time.
+
+An ongoing event is still active: it stays among the upcoming events on the
+board, and what a host or a participant could do before the start stays open
+until the **end**. Only its start is settled ("Scheduling" below).
+
+| Action | Closes when the event is over |
+| --- | --- |
+| Register, request a place, withdraw | yes |
+| Approve or reject a request | yes |
+| Remove or restore an attendee | yes |
+| Invite someone (invite-only) | yes — on a draft too |
+| Cancel the event | yes |
+| Edit anything but the dates | no |
+| Revoke an invitation | no |
+| Share the event | no |
+| Delete the event | no |
+
+"No" means the end does not close it; the other rules here still apply.
+
 ### Registering
 
 | Access mode | Result |
@@ -142,12 +171,12 @@ An admin who does not host the event registers like anyone else.
 Registration is **closed** when any of these is true:
 
 - the event is a `draft` or is `cancelled`;
-- the event has already started;
+- the event is over;
 - the person hosts the event;
 - the event is full and its mode is `open` or `invite`.
 
-They are checked in that order, so a draft, cancelled or started event says
-so even to its hosts.
+They are checked in that order, so a draft, a cancelled event or one that is
+over says so even to its hosts.
 
 An event's **attendance** is its hosts — the organizer and each co-host,
 counted once — plus everyone with a `going` registration. `pending`,
@@ -171,27 +200,49 @@ anyone else, subject to the same closures and capacity.
 
 ### Scheduling
 
-An event has **started** once its start time has passed, by the server's
-clock. The server decides; the form only mirrors it.
+The start and the end lock separately. The server decides, from the stored
+event and its own clock; the form only mirrors it.
 
-| Event | Start and end may change | A start that changes |
+| Event | Start may change | End may change |
 | --- | --- | --- |
-| Being created | — | must be later than now |
-| `draft`, any date | yes | must be later than now |
-| `published`, not started | yes | must be later than now |
-| `published`, started | **no** | — |
-| `cancelled`, any date | **no** | — |
+| Being created | to later than now | to later than the start |
+| `draft`, any date | to later than now | to later than the start |
+| `published`, upcoming | to later than now | to later than the start |
+| `published`, ongoing | **no** | to later than now |
+| `published`, over | **no** | **no** |
+| `cancelled`, any date | **no** | **no** |
 
 - Only a date that changes is checked. A draft whose start has passed can still
-  have its other fields edited, and changing only the end is allowed wherever
-  the dates may change.
+  have its other fields edited, and so can an event whose dates are locked.
+- The end of an ongoing event may move earlier or later, but not to now or
+  before: an event is not ended by editing it. An event that is over is not
+  reopened either.
 - A submitted date in the same minute as the stored one counts as unchanged,
   and the stored value is kept.
 - A date and time entered in the form, or sent without a time zone, is
   Asia/Jerusalem's, whatever zone the server or the browser is in. Editing
   anything else never moves the start or the end.
-- A draft whose start has passed cannot be published until its start is moved.
+- A draft whose start has passed cannot be published until its start is moved,
+  even while its end is still ahead.
 - A refused date is a 400 naming the field; publishing a past draft is a 409.
+
+### Cancelling, deleting and revoking
+
+**Cancelling** calls a published event off. It stays visible to whoever could
+see it, and nothing about it opens again. **Deleting** makes the event
+nonexistent for everyone, admins included: a 404 everywhere. **Revoking** an
+invitation takes away the person's sight of the event and leaves any
+registration they hold as it is; they may be invited again.
+
+Deleting and revoking are logical. **No application record is ever physically
+deleted**, in any environment.
+
+### Sharing
+
+A host or an admin may share an event that is `published` — upcoming, ongoing
+or over — or `cancelled`, and never a `draft`. It may be emailed only to
+someone who can already see it. A link grants nothing: whoever opens it is answered by the rules above. The
+email about a cancelled event says that it was cancelled.
 
 ---
 
@@ -306,7 +357,8 @@ registrations, and the rule for when an event may be cancelled were all decided
 during M7 and are implemented. The requirement above is kept as it was set; the
 rule is `getCancellationAvailability()` in `lib/permissions.ts`, the transition
 is `POST /api/events/[id]/cancel`, and the reasoning is in
-`memory/dec_log.md`.
+`memory/dec_log.md`. (Since 2026-12-27 an event may be cancelled until it
+ends, not only until it starts: §4.)
 
 #### M8 — Remove attendees
 
@@ -367,10 +419,12 @@ registration and revoking leaves whatever registration the person holds as it
 is; the list is managed only while the event's access is `invite`, and is kept
 unchanged otherwise. The rules are `getInvitationListAvailability()`,
 `getInvitationAvailability()` and `getInvitationRevocationAvailability()` in
-`lib/permissions.ts`; the changes are `POST` and `DELETE`
-`/api/events/[id]/invitations/[userId]`, one person at a time; the host's
-invitation list is on the detail page; there was no schema change; and the
-reasoning is in `memory/dec_log.md`.
+`lib/permissions.ts`; the changes are `POST`
+`/api/events/[id]/invitations/[userId]` and `POST`
+`/api/events/[id]/invitations/[userId]/revoke` (an HTTP `DELETE` until
+2026-12-27), one person at a time; the host's
+invitation list is on the detail page; there was no schema change in M9; and
+the reasoning is in `memory/dec_log.md`.
 
 #### M10 — Shareable event links
 
@@ -395,11 +449,12 @@ URL, `/events/[id]`, on the origin configured as `EVENTS_APP_BASE_URL` — no
 token, slug or record — and it grants nothing: whoever opens it is answered by
 the ordinary visibility rules, so an invite-only event stays a 404 for anyone
 not on its list, there is nothing to revoke or regenerate, and registering goes
-through the event's normal rules. The product has no sign-in, so a recipient
-sees the event as their browser's persona, or the default persona if none is
-set. Hosts and admins share from the detail page — copying the link, or
-emailing it to people who can already see the event — while the event is
-published and has not started. The rule is `getSharingAvailability()` in
+through the event's normal rules. The product had no sign-in at M10, so a
+recipient saw the event as their browser's persona; since M13 they sign in
+first. Hosts and admins share from the detail page — copying the link, or
+emailing it to people who can already see the event — at any time once the
+event is published, cancelled events included (§4; until 2026-12-27 only before
+the start). The rule is `getSharingAvailability()` in
 `lib/permissions.ts`; the link is built in `lib/shareLinks.ts`; emailing is
 `POST /api/events/[id]/share-emails/[userId]`, one person at a time; there was
 no schema change; and the reasoning is in `memory/dec_log.md`.
@@ -643,7 +698,8 @@ the server was started.
 - **In the organization** the development file uses `local`; outside it,
   `personas`. DEV, QA and production use `iis` with `/MFT_EventsBoard`.
 - **Seed and reset** run only against a database `.env` declares disposable
-  (`EVENTS_FIXTURE_DATABASE=yes`).
+  (`EVENTS_FIXTURE_DATABASE=yes`). (The reset was removed on 2026-12-27; the
+  seed keeps the rule.)
 - **Not in scope:** local identity on a production build, separate launch
   commands, binding to `127.0.0.1`, network restrictions (the
   infrastructure's), running a local development server beside the IIS

@@ -11,14 +11,22 @@
  * exists without its co-hosts. Inviting and revoking change one person's invite
  * row at a time, under the event-row lock.
  *
- * **Deletion is soft.** Deleting an event stamps its `DeletedAt` and removes
- * nothing; its registrations, co-hosts and invitations stay in the database.
- * Every statement below that reads an event row filters on
- * `DeletedAt IS NULL`, so a deleted event is nonexistent to every read --
- * admins included -- and `DeletedAt` never reaches `EventRecord`. **A new event
- * read must carry the same filter**, or it leaks deleted events. The membership
- * reads that are not scoped to one event (`SELECT_COHOSTS`, `SELECT_INVITES`)
- * need none: their rows are only ever stitched onto events read here.
+ * **Deletion is soft, and `IsActive` is what says so** (migration 0006).
+ * Deleting an event sets `IsActive = 0` and removes nothing; its registrations,
+ * co-hosts and invitations stay in the database. Every statement below that
+ * reads an event row filters on `IsActive = 1`, so a deleted event is
+ * nonexistent to every read -- admins included. `DeletedAt` records when it
+ * happened and decides nothing; a CHECK constraint keeps the two in step.
+ * Neither reaches `EventRecord`. **A new event read must carry the same
+ * filter**, or it leaks deleted events.
+ *
+ * Revoking an invitation is the same: `IsActive = 0` on its row, and inviting
+ * the person again sets it back to 1. **Every read of
+ * `dbo.Events_EventInvites` must filter on `IsActive = 1` too** -- the list it
+ * builds is what `lib/permissions.ts` grants access by, so an unfiltered read
+ * lets a revoked person back in. The co-host reads need no filter: co-hosts
+ * have no such column, and their rows are only ever stitched onto events read
+ * here.
  */
 
 import sql from "mssql";
@@ -55,7 +63,7 @@ SELECT Id, Title, Summary, Description, StartsAt, EndsAt,
        LocationKind, LocationVenue, LocationAddress, LocationUrl, LocationPlatform,
        Category, Accent, Capacity, Access, Status, OrganizerId, CreatedAt, UpdatedAt
 FROM   dbo.Events_Events
-WHERE  DeletedAt IS NULL
+WHERE  IsActive = 1
 ORDER  BY StartsAt ASC, Id ASC;
 `;
 
@@ -64,7 +72,7 @@ SELECT Id, Title, Summary, Description, StartsAt, EndsAt,
        LocationKind, LocationVenue, LocationAddress, LocationUrl, LocationPlatform,
        Category, Accent, Capacity, Access, Status, OrganizerId, CreatedAt, UpdatedAt
 FROM   dbo.Events_Events
-WHERE  Id = @id AND DeletedAt IS NULL;
+WHERE  Id = @id AND IsActive = 1;
 `;
 
 /**
@@ -94,7 +102,7 @@ SELECT Id, Title, Summary, Description, StartsAt, EndsAt,
        LocationKind, LocationVenue, LocationAddress, LocationUrl, LocationPlatform,
        Category, Accent, Capacity, Access, Status, OrganizerId, CreatedAt, UpdatedAt
 FROM   dbo.Events_Events WITH (UPDLOCK, ROWLOCK)
-WHERE  Id = @id AND DeletedAt IS NULL;
+WHERE  Id = @id AND IsActive = 1;
 `;
 
 /**
@@ -109,7 +117,7 @@ WHERE  Id = @id AND DeletedAt IS NULL;
 const LOCK_EVENT = `
 SELECT Id
 FROM   dbo.Events_Events WITH (UPDLOCK, ROWLOCK)
-WHERE  Id = @id AND DeletedAt IS NULL;
+WHERE  Id = @id AND IsActive = 1;
 `;
 
 const SELECT_COHOSTS = `
@@ -121,6 +129,7 @@ ORDER  BY EventId ASC, UserId ASC;
 const SELECT_INVITES = `
 SELECT EventId, UserId
 FROM   dbo.Events_EventInvites
+WHERE  IsActive = 1
 ORDER  BY EventId ASC, UserId ASC;
 `;
 
@@ -134,7 +143,7 @@ ORDER  BY UserId ASC;
 const SELECT_INVITES_FOR_EVENT = `
 SELECT EventId, UserId
 FROM   dbo.Events_EventInvites
-WHERE  EventId = @id
+WHERE  EventId = @id AND IsActive = 1
 ORDER  BY UserId ASC;
 `;
 
@@ -161,31 +170,34 @@ INSERT INTO dbo.Events_EventInvites (EventId, UserId)
 VALUES (@eventId, @userId);
 `;
 
-const DELETE_COHOSTS_FOR_EVENT = `
-DELETE FROM dbo.Events_EventCoHosts
-WHERE  EventId = @id;
-`;
-
-const DELETE_INVITES_FOR_EVENT = `
-DELETE FROM dbo.Events_EventInvites
-WHERE  EventId = @id;
-`;
-
-/** One person's invitation, by the table's own key. */
-const DELETE_INVITE = `
-DELETE FROM dbo.Events_EventInvites
-WHERE  EventId = @eventId AND UserId = @userId;
+/** One person's standing invitation, by the table's own key. The row stays. */
+const REVOKE_INVITE = `
+UPDATE dbo.Events_EventInvites
+SET    IsActive = 0
+WHERE  EventId = @eventId AND UserId = @userId AND IsActive = 1;
 `;
 
 /**
- * Soft deletion. The row stays and is stamped; `DeletedAt IS NULL` in the
- * predicate makes a second delete affect nothing. `@now` is bound by the
- * application -- no statement here reads a server clock.
+ * The other way: a revoked invitation standing again, on the same row. Affects
+ * nothing for somebody who was never invited, who gets `INSERT_INVITE` instead.
+ */
+const REACTIVATE_INVITE = `
+UPDATE dbo.Events_EventInvites
+SET    IsActive = 1
+WHERE  EventId = @eventId AND UserId = @userId AND IsActive = 0;
+`;
+
+/**
+ * Soft deletion: both columns in one statement, as
+ * `CK_Events_Events_IsActive_DeletedAt` requires. `IsActive = 1` in the
+ * predicate makes a second delete affect nothing, so the first deletion time
+ * stands. `@now` is bound by the application -- no statement here reads a
+ * server clock.
  */
 const SOFT_DELETE_EVENT = `
 UPDATE dbo.Events_Events
-SET    DeletedAt = @now, UpdatedAt = @now
-WHERE  Id = @id AND DeletedAt IS NULL;
+SET    IsActive = 0, DeletedAt = @now, UpdatedAt = @now
+WHERE  Id = @id AND IsActive = 1;
 `;
 
 /* -------------------------------------------------------------------- reads */
@@ -475,14 +487,12 @@ function assignPatch(request: sql.Request, patch: EventPatch): string[] {
 }
 
 /**
- * Patch the row, replace the membership lists if the patch names them, and hand
- * back the event as it now stands.
+ * Patch the row and hand back the event as it now stands, in one transaction.
  *
- * All in one transaction, so a caller never sees an event whose co-hosts have
- * been cleared but not rewritten. No current caller patches `coHostIds` or
- * `invitedUserIds` -- `parseEventForm` cannot produce them, and publish and
- * cancel send only `status` -- but `EventPatch` allows them, so they are
- * handled rather than quietly ignored.
+ * It never touches the membership lists: `EventPatch` does not admit
+ * `coHostIds` or `invitedUserIds`. Co-hosts are written once, when the event is
+ * created, and invitations change one person at a time through `inviteToEvent`
+ * and `revokeInvitation`.
  *
  * `expectedStatus` is compare-and-set, and the lifecycle transitions are what
  * want it: two requests that both read a draft must not both publish it, nor
@@ -505,7 +515,7 @@ export async function updateEvent(
   const pool = await getPool();
 
   return inTransaction(pool, async (transaction) => {
-  const request = transaction.request();
+    const request = transaction.request();
     const assignments = assignPatch(request, patch);
     // Always present, so an empty patch still refreshes the stamp and returns
     // the row -- which is what the in-memory store did.
@@ -517,15 +527,15 @@ export async function updateEvent(
     // A separate parameter name from the patch's own `status`: one is the
     // value being written, the other the value being required.
     //
-    // `DeletedAt IS NULL` in both: a delete that commits between a handler's
+    // `IsActive = 1` in both: a delete that commits between a handler's
     // read and this write leaves the update affecting nothing, so no late
     // write lands on a deleted event. The `null` that follows is the same one a
     // lost compare-and-set produces; the route tells the two apart by
     // re-reading the event (`eventExists` in `lib/events.ts`).
-    let predicate = `WHERE Id = @id AND DeletedAt IS NULL`;
+    let predicate = `WHERE Id = @id AND IsActive = 1`;
     if (expectedStatus !== undefined) {
       request.input("expectedStatus", sql.NVarChar(16), expectedStatus);
-      predicate = `WHERE Id = @id AND Status = @expectedStatus AND DeletedAt IS NULL`;
+      predicate = `WHERE Id = @id AND Status = @expectedStatus AND IsActive = 1`;
     }
 
     // The only interpolation here carries no caller data: every fragment is a
@@ -537,40 +547,12 @@ export async function updateEvent(
 
     if (result.rowsAffected[0] === 0) return null;
 
-    if (Object.hasOwn(patch, "coHostIds")) {
-      await transaction
-        .request()
-        .input("id", sql.UniqueIdentifier, id)
-        .query(DELETE_COHOSTS_FOR_EVENT);
-      for (const userId of patch.coHostIds ?? []) {
-        await transaction
-          .request()
-          .input("eventId", sql.UniqueIdentifier, id)
-          .input("userId", sql.UniqueIdentifier, userId)
-          .query(INSERT_COHOST);
-      }
-    }
-
-    if (Object.hasOwn(patch, "invitedUserIds")) {
-      await transaction
-        .request()
-        .input("id", sql.UniqueIdentifier, id)
-        .query(DELETE_INVITES_FOR_EVENT);
-      for (const userId of patch.invitedUserIds ?? []) {
-        await transaction
-          .request()
-          .input("eventId", sql.UniqueIdentifier, id)
-          .input("userId", sql.UniqueIdentifier, userId)
-          .query(INSERT_INVITE);
-      }
-    }
-
-  return readEvent(transaction, id);
+    return readEvent(transaction, id);
   });
 }
 
 /**
- * Soft-delete the event: stamp `DeletedAt`, and `UpdatedAt` with it.
+ * Soft-delete the event: `IsActive = 0`, with `DeletedAt` and `UpdatedAt` stamped.
  *
  * Nothing is removed. The event's registrations, co-hosts and invitations stay
  * in the database exactly as they were; every event read filters the row out,
@@ -635,9 +617,14 @@ export type InvitationRevocation =
  * **The event row is locked first**, with the seat claim's own statement, and
  * the event -- its invite list included -- is read under that lock. That is
  * what makes the rule's answer the true one: every other writer of this event
- * row waits behind it, so the access mode, status, start time and list it sees
+ * row waits behind it, so the access mode, status, end time and list it sees
  * cannot change before the insert. It is the same event-first order every
  * transaction in this application follows, and it takes one event row.
+ *
+ * Somebody whose invitation was revoked still has its row, and the primary key
+ * admits no second one, so they get that row back; only a person never invited
+ * gets a new one. Both statements run under the lock, so nothing can move the
+ * row between them.
  *
  * It is not a seat claim. It writes no registration and reads no count, so
  * capacity is not its concern; it shares the lock with the seat protocol only so
@@ -671,11 +658,19 @@ export async function inviteToEvent({
           return { outcome: "refused", availability };
         }
 
-        await transaction
+        const reactivated = await transaction
           .request()
           .input("eventId", sql.UniqueIdentifier, eventId)
           .input("userId", sql.UniqueIdentifier, invitee.id)
-          .query(INSERT_INVITE);
+          .query(REACTIVATE_INVITE);
+
+        if (reactivated.rowsAffected[0] === 0) {
+          await transaction
+            .request()
+            .input("eventId", sql.UniqueIdentifier, eventId)
+            .input("userId", sql.UniqueIdentifier, invitee.id)
+            .query(INSERT_INVITE);
+        }
 
         return { outcome: "invited" };
       },
@@ -699,9 +694,9 @@ export async function inviteToEvent({
  * Revoke one person's invitation, atomically.
  *
  * The same shape as inviting: the event row first, the rule re-run against
- * what was read under it, then one row. Only the invitation goes -- whatever
- * registration the person holds stays exactly as it is, and a `going` place
- * keeps counting against capacity.
+ * what was read under it, then one row, which is marked inactive and kept.
+ * Only the invitation changes -- whatever registration the person holds stays
+ * exactly as it is, and a `going` place keeps counting against capacity.
  */
 export async function revokeInvitation({
   eventId,
@@ -735,11 +730,11 @@ export async function revokeInvitation({
         .request()
         .input("eventId", sql.UniqueIdentifier, eventId)
         .input("userId", sql.UniqueIdentifier, invitee.id)
-        .query(DELETE_INVITE);
+        .query(REVOKE_INVITE);
 
       // The rule just read this row under the lock, so nothing should have
-      // removed it since. If something did, the person is not invited, which
-      // is the answer -- not a success that deleted nothing.
+      // revoked it since. If something did, the person is not invited, which
+      // is the answer -- not a success that changed nothing.
       if (result.rowsAffected[0] === 0) {
         return {
           outcome: "refused",

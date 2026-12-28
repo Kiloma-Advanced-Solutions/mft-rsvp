@@ -1,12 +1,13 @@
 -- Fixture for `node scripts/check-tsql-compat.mts --selftest`.
 --
--- One instance of every construct the guard rejects, in all three classes:
+-- One instance of every construct the guard rejects, in all four classes:
 --
 --   FORBIDDEN   -- introduced after SQL Server 2008 R2
 --   DISCOURAGED -- available at the floor, rejected by this project's design
 --   OWNERSHIP   -- DDL aimed at an object this application has no business
 --                  touching: somebody else's table, or a kind of object we do
 --                  not create at any name
+--   DELETION    -- a physical deletion of application records
 --
 -- The self-test asserts that EVERY rule fires at least once here, so a new rule
 -- added without a sample fails the self-test. That is what keeps this file
@@ -130,10 +131,7 @@ ALTER DATABASE CURRENT SET RECOVERY SIMPLE;
 -- snapshot-isolation: needs a database-level change we do not own
 SET TRANSACTION ISOLATION LEVEL SNAPSHOT;
 
--- truncate: fails on a table a foreign key references, and has no CASCADE
-TRUNCATE TABLE dbo.Events_Example;
-
--- drop-database-or-schema: only app-owned Events_* objects may ever be dropped
+-- drop-database-or-schema: neither is ours to drop
 DROP SCHEMA app_events;
 
 /* ----------------- OWNERSHIP (an object this application must not touch) */
@@ -177,9 +175,8 @@ UPDATE dbo.Salaries SET Amount = @amount WHERE Id = @id;
 DELETE FROM dbo.Payroll WHERE Id = @id;
 
 -- events-migration-history-immutable: the history table is app-owned, so the
--- prefix rule above admits it. It still may only ever be appended to -- wiping
--- it would make the schema state unknowable, and it is deliberately not one of
--- the tables a data reset clears.
+-- prefix rule above admits it. It still may only ever be appended to -- changing
+-- it would make the schema state unknowable.
 DELETE FROM dbo.Events_SchemaMigrations;
 UPDATE dbo.Events_SchemaMigrations SET AppliedAt = @appliedAt WHERE MigrationId = @id;
 
@@ -188,3 +185,28 @@ UPDATE dbo.Events_SchemaMigrations SET AppliedAt = @appliedAt WHERE MigrationId 
 -- removed or purged.
 DELETE FROM dbo.Events_AuditLog WHERE OccurredAt < @cutoff;
 UPDATE dbo.Events_AuditLog SET Outcome = N'success' WHERE Id = @id;
+
+/* ------------ DELETION (application records are never physically deleted) */
+
+-- physical-delete: with or without FROM, through an alias, in batches, and
+-- inside a string that is executed.
+DELETE FROM dbo.Events_Registrations WHERE Id = @id;
+DELETE dbo.Events_EventInvites WHERE EventId = @id;
+DELETE TOP (100) FROM dbo.Events_Events;
+DELETE e FROM dbo.Events_Events AS e WHERE e.IsActive = 0;
+EXEC(N'DELETE FROM dbo.Events_Users');
+
+-- merge-delete: a MERGE branch deletes as surely as the statement
+MERGE dbo.Events_EventCoHosts AS target
+USING @wanted AS source ON target.UserId = source.UserId
+ WHEN NOT MATCHED BY SOURCE THEN DELETE;
+
+-- delete-cascade: deletes rows no statement names
+ALTER TABLE dbo.Events_Example ADD CONSTRAINT FK_Events_Example_Event
+    FOREIGN KEY (EventId) REFERENCES dbo.Events_Events (Id) ON DELETE CASCADE;
+
+-- truncate: empties the table
+TRUNCATE TABLE dbo.Events_Example;
+
+-- drop-table: deletes every record in it
+DROP TABLE dbo.Events_Example;

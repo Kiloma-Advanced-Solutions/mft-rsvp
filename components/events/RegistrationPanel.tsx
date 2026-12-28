@@ -1,5 +1,5 @@
 import { Card } from "@/components/ui";
-import { isPast } from "@/lib/date";
+import { hasEnded } from "@/lib/date";
 import {
   DETAIL_LABELS,
   closedAttendanceLabel,
@@ -30,11 +30,11 @@ import styles from "./RegistrationPanel.module.css";
  * comes from `lib/labels.ts` alone.
  *
  * A cancelled event keeps the viewer's badge -- cancelling rewrites no
- * registration -- and the note says the event will not take place. It drops the
+ * registration -- and the note says the event was cancelled. It drops the
  * capacity meter: places left, or "full", describe an event people can still
  * join. The headcount stays in the page's attendee section.
  *
- * An event that has already started drops the meter for the same reason, but
+ * An event that has ended drops the meter for the same reason, but
  * keeps a plain headcount in its place -- the same words a closed event's card
  * uses.
  *
@@ -52,7 +52,7 @@ export function RegistrationPanel({
   viewerRegistration,
   viewerIsHost,
 }: {
-  event: Pick<EventRecord, "id" | "capacity" | "status" | "startsAt">;
+  event: Pick<EventRecord, "id" | "capacity" | "status" | "endsAt">;
   availability: RegistrationAvailability;
   attendanceCount: number;
   viewerRegistration: Registration | null;
@@ -84,7 +84,7 @@ export function RegistrationPanel({
         </div>
 
         {showCount &&
-          (cancelled || isPast(event.startsAt) ? (
+          (cancelled || hasEnded(event.endsAt) ? (
             <p className={styles.count}>{closedAttendanceLabel(attendanceCount)}</p>
           ) : (
             <CapacityMeter going={attendanceCount} capacity={event.capacity} />

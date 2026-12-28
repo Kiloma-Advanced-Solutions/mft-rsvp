@@ -7,9 +7,10 @@
 -- NOT A MIGRATION. This file is never executed against any database, and it
 -- deliberately lives outside `migrations/` so no runner can pick it up.
 
--- Existence check without `DROP TABLE IF EXISTS`, which is SQL Server 2016.
-IF OBJECT_ID(N'dbo.Events_Example', N'U') IS NOT NULL
-    DROP TABLE dbo.Events_Example;
+-- Existence check without `DROP ... IF EXISTS`, which is SQL Server 2016. A
+-- constraint may be dropped to be replaced; a table never is (`drop-table`).
+IF OBJECT_ID(N'dbo.CK_Events_Example_Access', N'C') IS NOT NULL
+    ALTER TABLE dbo.Events_Example DROP CONSTRAINT CK_Events_Example_Access;
 
 -- `DEFAULT NEWID()` is kept here to prove NEWID() is within the floor and not
 -- flagged. It is NOT the project's own idiom: the real schema uses plain
@@ -98,9 +99,16 @@ IF @@ROWCOUNT > 0
     WHERE  Id = @id;
 GO
 
--- Deletes name their table explicitly and only ever touch Events_* objects.
-DELETE FROM dbo.Events_Example
-WHERE  Id = @id;
+-- Records are never physically deleted. An event is deleted logically...
+UPDATE dbo.Events_Events
+SET    IsActive = 0, DeletedAt = @now, UpdatedAt = @now
+WHERE  Id = @id AND IsActive = 1;
+GO
+
+-- ...and a registration changes status.
+UPDATE dbo.Events_Registrations
+SET    Status = N'cancelled', UpdatedAt = @now
+WHERE  Id = @id AND Status = N'going';
 GO
 
 INSERT INTO dbo.Events_Example

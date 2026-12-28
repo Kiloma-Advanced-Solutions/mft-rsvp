@@ -12,7 +12,7 @@
  *        answer, so this cannot confirm that a hidden event exists;
  *   403  the caller can see it but may not manage it;
  *   400  the request does not name anyone properly (the by-username body);
- *   409  sharing is closed (draft, cancelled, started);
+ *   409  sharing is closed (a draft);
  *   404  the recipient is not a person in the product, or is one nobody may
  *        start something new with (`isAddressable`): an inactive employee, one
  *        the directory cannot identify, or -- outside a development server --
@@ -61,6 +61,7 @@ import {
 import {
   canManageEvent,
   canViewEvent,
+  getInvitationAvailability,
   getSharingAvailability,
   isAddressable,
 } from "./permissions";
@@ -156,8 +157,13 @@ export async function shareEvent<Named>(
   if (person.id !== "") noteAuditSubjectUser(person.id);
 
   if (!canViewEvent(event, person)) {
+    // Inviting them first is suggested only while the host could do it.
+    const invitable =
+      getInvitationAvailability(event, { invitee: person }).state === "open";
     throw ApiError.conflict(
-      SHARE_EMAIL_ACTION_COPY.recipientCannotView,
+      invitable
+        ? `${SHARE_EMAIL_ACTION_COPY.recipientCannotView} ${SHARE_EMAIL_ACTION_COPY.inviteRecipientFirst}`
+        : SHARE_EMAIL_ACTION_COPY.recipientCannotView,
       "recipient_cannot_view",
     );
   }

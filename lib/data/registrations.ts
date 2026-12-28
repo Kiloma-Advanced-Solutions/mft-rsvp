@@ -86,11 +86,6 @@ FROM   dbo.Events_Registrations
 WHERE  EventId = @eventId AND Status = N'going';
 `;
 
-const DELETE = `
-DELETE FROM dbo.Events_Registrations
-WHERE  Id = @id;
-`;
-
 /* -------------------------------------------------------------------- reads */
 
 export async function listRegistrations(filter?: {
@@ -446,7 +441,7 @@ export async function transitionRegistration({
  * callers that are not making a state transition still want.
  *
  * **The statement also requires a live parent event** -- an `EXISTS` on
- * `dbo.Events_Events` with `DeletedAt IS NULL`, so a registration write checks
+ * `dbo.Events_Events` with `IsActive = 1`, so a registration write checks
  * its parent in the same statement. Every caller holds the event-row lock, so
  * today the condition is always true when it runs; it stays as a second line
  * of defence, so a future caller that forgets the lock still cannot write a
@@ -480,12 +475,12 @@ export async function updateRegistrationOn(
   // line of defence behind the caller's event-row lock -- see above.
   let predicate = `WHERE Id = @id
   AND EXISTS (SELECT 1 FROM dbo.Events_Events AS e
-              WHERE e.Id = dbo.Events_Registrations.EventId AND e.DeletedAt IS NULL)`;
+              WHERE e.Id = dbo.Events_Registrations.EventId AND e.IsActive = 1)`;
   if (expectedStatus !== undefined) {
     request.input("expectedStatus", sql.NVarChar(16), expectedStatus);
     predicate = `WHERE Id = @id AND Status = @expectedStatus
   AND EXISTS (SELECT 1 FROM dbo.Events_Events AS e
-              WHERE e.Id = dbo.Events_Registrations.EventId AND e.DeletedAt IS NULL)`;
+              WHERE e.Id = dbo.Events_Registrations.EventId AND e.IsActive = 1)`;
   }
 
   // The only interpolation in this file, and it carries no caller data: every
@@ -499,21 +494,4 @@ IF @@ROWCOUNT > 0
 
   const row = result.recordset?.[0];
   return row === undefined ? null : toRegistration(row);
-}
-
-/**
- * Preserved for API fidelity. Nothing in the product calls it -- withdrawing
- * sets `cancelled` rather than deleting, which is what keeps one registration
- * per person per event -- but the contract had it, so the swap keeps it.
- */
-export async function removeRegistration(id: string): Promise<boolean> {
-  if (!isUuid(id)) return false;
-
-  const pool = await getPool();
-  const result = await pool
-    .request()
-    .input("id", sql.UniqueIdentifier, id)
-    .query(DELETE);
-
-  return result.rowsAffected[0] > 0;
 }

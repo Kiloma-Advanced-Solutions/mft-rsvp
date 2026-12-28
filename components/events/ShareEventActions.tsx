@@ -11,6 +11,7 @@ import {
 } from "@/components/ui";
 import type { ActionMenuItem } from "@/components/ui";
 import { RequestError, fetchJson } from "@/lib/api";
+import { copyText } from "@/lib/copyText";
 import {
   DETAIL_LABELS,
   SHARE_EMAIL_LABELS,
@@ -34,9 +35,9 @@ type BatchFailure = { title: string; detail: string };
 
 /**
  * What the page decided about sharing, on the server: open, with the finished
- * URL and the people who can already see the event, or closed, with the
- * sentence that says why -- a draft, a cancelled or started event, or a base
- * URL this server was never given.
+ * URL, or closed, with the sentence that says why -- a draft, or a base URL
+ * this server was never given. Who may be emailed is not part of it: the
+ * dialog finds people through the People search.
  */
 export type ShareState =
   | { state: "open"; url: string }
@@ -57,10 +58,10 @@ export type ShareState =
  * When sharing is closed the menu still opens, on its copy item, disabled,
  * with the reason under it.
  *
- * Copying changes no server state, so there is no `router.refresh()`. A
- * clipboard refusal -- a denied permission, or an origin that is not a secure
- * context once deployed -- is reported, and the URL opens in a dialog, in a
- * read-only field, selected, so the host can still copy it by hand.
+ * Copying changes no server state, so there is no `router.refresh()`. It works
+ * over plain HTTP too (`lib/copyText.ts`). When the browser refuses every way
+ * of copying, that is reported, and the URL opens in a dialog, in a read-only
+ * field, selected, so the host can still copy it by hand.
  */
 export function ShareMenu({
   eventId,
@@ -74,12 +75,9 @@ export function ShareMenu({
   const toast = useToast();
 
   async function copy(url: string) {
-    try {
-      // Absent outside a secure context, so it fails here rather than later.
-      if (!navigator.clipboard) throw new Error("Clipboard unavailable");
-      await navigator.clipboard.writeText(url);
+    if (await copyText(url)) {
       toast.success(SHARE_LABELS.copied);
-    } catch {
+    } else {
       toast.error(SHARE_LABELS.copyFailed, SHARE_LABELS.copyFailedHint);
       setLinkOpen(true);
     }
