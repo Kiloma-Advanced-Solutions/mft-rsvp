@@ -252,7 +252,7 @@ export function InvitePicker({ eventId }: { eventId: string }) {
 
 /**
  * Revoke one invitation, always behind a confirmation: it hides the event from
- * the person, and once the event has started or been cancelled it cannot be
+ * the person, and once the event has ended or been cancelled it cannot be
  * given back. The dialog says what it leaves alone too -- their registration,
  * and any place they hold.
  */
@@ -280,8 +280,8 @@ export function RevokeInvitationButton({
   async function revoke() {
     setSubmitting(true);
     try {
-      await fetchJson(`/api/events/${eventId}/invitations/${userId}`, {
-        method: "DELETE",
+      await fetchJson(`/api/events/${eventId}/invitations/${userId}/revoke`, {
+        method: "POST",
       });
       toast.success(INVITATION_ACTION_COPY.revoked);
     } catch (error) {

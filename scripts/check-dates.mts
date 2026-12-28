@@ -35,6 +35,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   daysUntil,
+  eventTimingLabel,
   formatDateLong,
   formatDateRange,
   formatDateTime,
@@ -75,7 +76,17 @@ registerHooks({
 
 const { keepStoredDates, parseEventBody, parseEventForm, toFormValues } =
   await import("../lib/eventInput.ts");
-const { checkEventSchedule } = await import("../lib/permissions.ts");
+const {
+  checkEventSchedule,
+  getAttendeeRemovalAvailability,
+  getAttendeeRestoreAvailability,
+  getCancellationAvailability,
+  getInvitationListAvailability,
+  getRegistrationAvailability,
+  getRequestDecisionAvailability,
+  getScheduleLocks,
+  getSharingAvailability,
+} = await import("../lib/permissions.ts");
 const { toEventShareEmailContent } = await import("../lib/emails/eventShareEmailContent.ts");
 const { buildEventShareEmailText } = await import("../lib/emails/buildEventShareEmailText.ts");
 
@@ -173,7 +184,7 @@ equal(
 // plain one: the organization's Outlook shows no gap for `formatDateTime`'s.
 const emailRows = (name: string, startsAt: string, endsAt: string, expected: string) => {
   const content = toEventShareEmailContent(
-    { title: "", summary: "", startsAt, endsAt, location: { kind: "in_person", venue: "", address: "" } },
+    { title: "", summary: "", startsAt, endsAt, location: { kind: "in_person", venue: "", address: "" }, status: "published" },
     { recipientName: "", senderName: "", eventUrl: "" },
   );
   equal(name, content.when.map(({ label, value }) => `${label}: ${value}`).join("\n"), expected);
@@ -191,6 +202,19 @@ emailRows(
   "2026-12-20T12:00:00.000Z",
   "תאריך: יום ראשון, 20 בדצמבר 2026\nשעה: 13:30\u200F עד 14:00",
 );
+
+// Only a cancelled event says so: once, in the line that is also the preview.
+for (const [status, expected] of [
+  ["published", "דנה שיתף/ה איתך אירוע מלוח האירועים."],
+  ["cancelled", "דנה שיתף/ה איתך אירוע מלוח האירועים. האירוע הזה בוטל."],
+] as const) {
+  const content = toEventShareEmailContent(
+    { title: "כותרת", summary: "", startsAt: "2020-12-20T11:30:00.000Z", endsAt: "2020-12-20T12:00:00.000Z", location: { kind: "online" }, status },
+    { recipientName: "", senderName: "דנה", eventUrl: "" },
+  );
+  equal(`email: the opening line, ${status}`, content.intro, expected);
+  equal(`email: the opening line, ${status}, in the text part`, buildEventShareEmailText(content).split("\n").includes(expected), true);
+}
 
 /* ------------------------------------------------------ 3. relative labels */
 
@@ -298,13 +322,15 @@ type Status = "draft" | "published" | "cancelled";
 function save(
   stored: Dates,
   edit: Partial<EventFormValues>,
-  { status = "published", locked = false }: { status?: Status; locked?: boolean } = {},
+  { status = "published", openedAt = NOW }: { status?: Status; openedAt?: number } = {},
 ): string {
   const event = { ...CONTENT, ...stored };
   const initial = toFormValues(event);
-  // A disabled input submits nothing, which `readForm` reads as blank.
-  const typed = { ...initial, ...(locked && { startsAt: "", endsAt: "" }), ...edit };
-  const { values, kept } = keepStoredDates(typed, { initial, stored, locked });
+  // Decided when the form was opened, which may be before the save. A disabled
+  // input submits nothing, which `readForm` reads as blank.
+  const locks = getScheduleLocks({ ...stored, status }, openedAt);
+  const typed = { ...initial, ...edit, ...(locks.startsAt && { startsAt: "" }), ...(locks.endsAt && { endsAt: "" }) };
+  const { values, kept } = keepStoredDates(typed, { initial, stored, locks });
   const form = parseEventForm(values);
   if (!form.ok) return `form refused ${Object.keys(form.errors)}`;
 
@@ -362,15 +388,108 @@ equal("edit, a start moved into the past", save(precise, { startsAt: "2026-12-16
 equal("edit, a start moved a minute ahead", save(precise, { startsAt: "2026-12-16T12:01" }), "2026-12-16T10:01:00.000Z 2027-01-20T14:00:12.456Z");
 equal("edit, a cleared date", save(precise, { startsAt: "" }), "form refused startsAt");
 
+// In progress at NOW: the start is settled, the end moves, but never to the past.
+const HOUR = 60 * 60 * 1000;
 const started = { startsAt: "2026-12-16T09:00:37.123Z", endsAt: "2026-12-17T13:00:00.000Z" };
-equal("edit, a started event, dates locked", save(started, { title: "New" }, { locked: true }), `${started.startsAt} ${started.endsAt}`);
-equal("edit, one that started while the form was open", save(started, { title: "New" }), `${started.startsAt} ${started.endsAt}`);
-equal("edit, a started event's end", save(started, { endsAt: "2026-12-18T15:00" }), 'refused {"endsAt":"started"}');
-equal("edit, a cancelled event, dates locked", save(precise, { title: "New" }, { status: "cancelled", locked: true }), `${precise.startsAt} ${precise.endsAt}`);
-equal("edit, a cancelled event's start", save(precise, { startsAt: "2027-01-20T14:30" }, { status: "cancelled" }), 'refused {"startsAt":"cancelled"}');
+equal("edit, in progress: the title", save(started, { title: "New" }), `${started.startsAt} ${started.endsAt}`);
+equal("edit, in progress: a later end", save(started, { endsAt: "2026-12-18T15:00" }), `${started.startsAt} 2026-12-18T13:00:00.000Z`);
+equal("edit, in progress: an earlier end, still ahead", save(started, { endsAt: "2026-12-16T12:01" }), `${started.startsAt} 2026-12-16T10:01:00.000Z`);
+equal("edit, in progress: an end that is now", save(started, { endsAt: "2026-12-16T12:00" }), 'refused {"endsAt":"end_not_future"}');
+equal("edit, in progress: an end in the past", save(started, { endsAt: "2026-12-16T11:59" }), 'refused {"endsAt":"end_not_future"}');
+equal("edit, in progress: an end before the start", save(started, { endsAt: "2026-12-16T10:00" }), "form refused endsAt");
+equal("edit, in progress: the start, by hand", patch(started, { startsAt: "2026-12-17T10:00:00.000Z" }), 'refused {"startsAt":"started"}');
+equal("edit, in progress: both by hand", patch(started, { startsAt: "2026-12-16T08:00:00.000Z", endsAt: "2026-12-16T09:30:00.000Z" }), 'refused {"startsAt":"started","endsAt":"end_not_future"}');
+
+const ended = { startsAt: "2026-12-16T08:00:00.000Z", endsAt: "2026-12-16T09:00:00.000Z" };
+equal("edit, ended: the title", save(ended, { title: "New" }), `${ended.startsAt} ${ended.endsAt}`);
+equal("edit, ended: a later end does not reopen it", patch(ended, { endsAt: "2026-12-18T13:00:00.000Z" }), 'refused {"endsAt":"ended"}');
+equal("edit, ended: nor do two new dates", patch(ended, { startsAt: "2026-12-18T12:00:00.000Z", endsAt: "2026-12-18T13:00:00.000Z" }), 'refused {"startsAt":"ended","endsAt":"ended"}');
+
+// A form opened earlier than it was saved: what it did not touch stays, and
+// what it did is judged as things stand now.
+const beforeStart = Date.parse(started.startsAt) - HOUR;
+equal("edit, a form from before the start: the title", save(started, { title: "New" }, { openedAt: beforeStart }), `${started.startsAt} ${started.endsAt}`);
+equal("edit, a form from before the start: the start", save(started, { startsAt: "2026-12-17T10:00" }, { openedAt: beforeStart }), 'refused {"startsAt":"started"}');
+equal("edit, a form from before the end: the end", save(ended, { endsAt: "2026-12-18T15:00" }, { openedAt: Date.parse(ended.endsAt) - 1 }), 'refused {"endsAt":"ended"}');
+
+equal("edit, a draft's end may be in the past, as before", save(started, { endsAt: "2026-12-16T11:30" }, { status: "draft" }), `${started.startsAt} 2026-12-16T09:30:00.000Z`);
+equal("edit, a cancelled event, dates locked", save(precise, { title: "New" }, { status: "cancelled" }), `${precise.startsAt} ${precise.endsAt}`);
+equal("edit, a cancelled event's start", patch(precise, { startsAt: "2027-01-20T12:30:00.000Z" }, "cancelled"), 'refused {"startsAt":"cancelled"}');
 equal("edit, a past draft's title", save(started, { title: "New" }, { status: "draft" }), `${started.startsAt} ${started.endsAt}`);
 
-/* ------------------------------------------------ 6. what the API accepts */
+/* --------------------------------------- 6. active until the end, not the start */
+
+/** Every rule that asks about time, as one word each, for an event at a moment. */
+function rulesAt(now: string | number, dates: Dates, status: Status): string {
+  mock.timers.enable({ apis: ["Date"], now: new Date(now) });
+  const event = {
+    ...CONTENT, ...dates, access: "invite", status, id: "e", accent: "blue", organizerId: "host",
+    coHostIds: [], invitedUserIds: ["guest"], createdAt: "", updatedAt: "",
+  } as Parameters<typeof getRegistrationAvailability>[0];
+  const guest = { id: "guest", role: "member" } as Parameters<typeof getRegistrationAvailability>[1];
+  const row = (state: string) =>
+    ({ id: "r", eventId: "e", userId: "guest", status: state }) as Parameters<typeof getAttendeeRemovalAvailability>[1]["registration"];
+  const answers = [
+    getRegistrationAvailability(event, guest, { attendanceCount: 1, viewerRegistration: null }),
+    getRequestDecisionAvailability(event, { attendanceCount: 1, registration: row("pending") }),
+    getAttendeeRemovalAvailability(event, { registration: row("going"), attendee: guest }),
+    getAttendeeRestoreAvailability(event, { attendanceCount: 1, registration: row("removed") }),
+    getInvitationListAvailability(event),
+    getCancellationAvailability(event),
+    getSharingAvailability(event),
+  ].map((answer) => ("reason" in answer ? answer.reason : answer.state));
+  const locks = getScheduleLocks(event, Date.now());
+  mock.timers.reset();
+  // Six that close together, then sharing, then the two dates.
+  const six = new Set(answers.slice(0, 6));
+  return `${six.size === 1 ? [...six][0] : answers.slice(0, 6).join()} | ${answers[6]} | ${locks.startsAt ?? "-"} ${locks.endsAt ?? "-"}`;
+}
+
+const meeting = { startsAt: "2026-12-16T10:00:00.000Z", endsAt: "2026-12-16T12:00:00.000Z" };
+const conference = { startsAt: "2026-12-14T07:00:00.000Z", endsAt: "2026-12-17T15:00:00.000Z" };
+const ACTIVE = "open | open | - -";
+const IN_PROGRESS = "open | open | started -";
+const OVER = "ended | open | ended ended";
+for (const [name, now, dates, expected] of [
+  ["an hour before", "2026-12-16T09:00:00.000Z", meeting, ACTIVE],
+  ["a millisecond before the start", Date.parse(meeting.startsAt) - 1, meeting, ACTIVE],
+  ["at the start", meeting.startsAt, meeting, IN_PROGRESS],
+  ["in the middle", "2026-12-16T11:00:00.000Z", meeting, IN_PROGRESS],
+  ["a millisecond before the end", Date.parse(meeting.endsAt) - 1, meeting, IN_PROGRESS],
+  ["at the end", meeting.endsAt, meeting, OVER],
+  ["the third day of four", "2026-12-16T03:00:00.000Z", conference, IN_PROGRESS],
+  ["after the fourth", conference.endsAt, conference, OVER],
+] as const) {
+  equal(`active: ${name}`, rulesAt(now, dates, "published"), expected);
+  equal(`active: ${name}, cancelled`, rulesAt(now, dates, "cancelled"), "cancelled | open | cancelled cancelled");
+}
+
+// The event page's relative label: by the start, but "on now" while it is.
+const timingAt = (now: string | number, dates: Dates, status: Status = "published") => {
+  mock.timers.enable({ apis: ["Date"], now: new Date(now) });
+  const label = eventTimingLabel({ ...dates, status });
+  mock.timers.reset();
+  return label;
+};
+const thirdDay = "2026-12-16T03:00:00.000Z";
+for (const [name, now, dates, status, expected] of [
+  ["days before", "2026-12-12T10:00:00.000Z", meeting, "published", "בעוד 4 ימים"],
+  ["a millisecond before the start", Date.parse(meeting.startsAt) - 1, meeting, "published", "היום"],
+  ["at the start", meeting.startsAt, meeting, "published", "מתקיים כעת"],
+  ["a millisecond before the end", Date.parse(meeting.endsAt) - 1, meeting, "published", "מתקיים כעת"],
+  ["at the end", meeting.endsAt, meeting, "published", "היום"],
+  ["the third day of four", thirdDay, conference, "published", "מתקיים כעת"],
+  ["at the end of the fourth", conference.endsAt, conference, "published", "לפני 3 ימים"],
+  ["the third day of four, cancelled", thirdDay, conference, "cancelled", "לפני יומיים"],
+  ["the third day of four, a draft", thirdDay, conference, "draft", "לפני יומיים"],
+] as const) {
+  equal(`event page: ${name}`, timingAt(now, dates, status), expected);
+}
+
+equal("active: a draft in progress", rulesAt("2026-12-16T11:00:00.000Z", meeting, "draft"), "draft,draft,draft,draft,open,draft | draft | - -");
+equal("active: a draft that is over", rulesAt(meeting.endsAt, meeting, "draft"), "draft,draft,draft,draft,ended,draft | draft | - -");
+
+/* ------------------------------------------------ 7. what the API accepts */
 
 /** `[what is sent, the instant, or null where it is refused]`. */
 const API_DATES: Array<[string, string | null]> = [

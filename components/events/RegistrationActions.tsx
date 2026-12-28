@@ -15,13 +15,13 @@ import type { RegistrationAvailability } from "@/lib/types";
  * It decides nothing about whether the action is allowed. `availability` was
  * worked out on the server by `getRegistrationAvailability()`, and the route
  * handler works it out again from the store before it writes anything -- so
- * this component only picks the method to call and reports what came back. A
+ * this component only picks the action to call and reports what came back. A
  * disabled or missing button is an affordance; the refusal that matters happens
  * on the server.
  *
  * `router.refresh()` runs after a failure as well as a success. A refusal
  * usually means the page it was clicked from is out of date -- the event filled
- * up, or started -- and the refresh is what replaces it with the truth.
+ * up, or ended -- and the refresh is what replaces it with the truth.
  *
  * The refresh goes through a transition, and the button stays busy for it as
  * well as for the request. Re-enabling on the response alone would leave the
@@ -51,11 +51,10 @@ export function RegistrationActions({
   async function submit() {
     setSubmitting(true);
     try {
-      await fetchJson(`/api/events/${eventId}/registrations`, {
-        // No body: the server takes the actor from the session and the
-        // resulting status from the event's access mode.
-        method: withdrawing ? "DELETE" : "POST",
-      });
+      const path = `/api/events/${eventId}/registrations`;
+      // No body: the server takes the actor from the session and the
+      // resulting status from the event's access mode.
+      await fetchJson(withdrawing ? `${path}/withdraw` : path, { method: "POST" });
       toast.success(successTitle(availability));
     } catch (error) {
       toast.error(

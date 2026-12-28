@@ -69,25 +69,31 @@ organizational database**, not a disposable local one.
   `EVENTS_PEOPLE_DB_CONNECTION_STRING` (M14). **On DEV both hold the same
   value** — People and the Events tables share one Azure SQL database — and
   both must be set: there is no fallback, and without the People one sign-in
-  and every page showing an employee fail. The migration, seed and reset
+  and every page showing an employee fail. The migration and seed
   CLIs read only the Events one. Both live in `.env` and nowhere else (M15;
   see "Environment files" above for worktrees). Sharing and email have their own variables, below.
   [.env.example](../.env.example) is authoritative for which variables exist
   and what they mean.
-- **Setup, migrate, seed, reset and the read-only status checks** — the workflow
+- **Setup, migrate, seed and the read-only status checks** — the workflow
   and its commands are in [README.md](../README.md) "The database", which is
   authoritative. The fixtures — 12 events, 5 people, every state covered — are
   defined in [lib/seed.ts](../lib/seed.ts); seeding only ever fills an empty
   schema and never deletes.
-- **Reset is a CLI command and only a command.** There is no HTTP endpoint that
-  resets anything. Since M15 seed and reset both refuse unless `.env`
-  declares `EVENTS_FIXTURE_DATABASE=yes`. **This database is shared, so
+- **There is no reset**, and no other command that deletes rows: application
+  records are never physically deleted, in development or when cleaning up test
+  data either ([dec_log.md](dec_log.md), 2026-12-27). Test data is deleted the
+  way the product does it, logically, and stays. For a clean set of fixtures,
+  use an empty database of its own.
+- **The seed refuses** unless `.env`
+  declares `EVENTS_FIXTURE_DATABASE=yes` (M15). **This database is shared, so
   whether to declare it is your decision, not yet taken**: the M15 worktree's
-  `.env` does not declare it, so seed and reset refuse there. Reset also needs
-  an explicit opt-in supplied **for that invocation** — which must never be
-  parked in an env file; reset inspects every env file and refuses if the
-  opt-in is declared in any. Stop the
-  dev server before resetting. Why it works this way: [dec_log.md](dec_log.md).
+  `.env` does not declare it. It would refuse on DEV anyway, whose tables hold
+  rows; logically deleted ones count.
+- **Never run a build from before migration `0006` against DEV** — an older
+  branch or worktree, or one started to compare behaviour. DEV has had `0006`
+  since 2026-12-27: such a build counts revoked invitations as standing,
+  physically deletes the row when it revokes one, and cannot delete an event.
+  Bring the branch up to date first.
 - **What we may and may not do to a shared database** — object naming, what
   destructive statements may target, migration history — is in
   [docs/sql-server-2008r2-compatibility.md](../docs/sql-server-2008r2-compatibility.md)
@@ -160,9 +166,8 @@ constraint. It changes no data: every existing event reads `NULL` and stays
 live, and nothing is removed from any table. It was applied to the shared Azure
 SQL DEV database on 2026-10-26, from the C5 branch and with explicit approval,
 after a `sys.tables` snapshot before and after showed that only
-`Events_Events` changed. Because the database is shared, a dev server running
-code from before C5 still sees soft-deleted events as live — see
-[s_status.md](s_status.md) "Known limitations".
+`Events_Events` changed. Since `0006` its column holds only the time of the
+deletion; `IsActive` decides.
 
 **Migration `0004` (M12)** creates `dbo.Events_AuditLog`: 17 columns, a
 nonclustered primary key on `Id`, `UNIQUE(RequestId)`, three CHECK constraints
@@ -201,6 +206,17 @@ tables unchanged. It is **not** applied to production, and running on Azure
 SQL does not show it runs on SQL Server 2008 R2. The checks and the
 production prerequisites are in [dec_log.md](dec_log.md) (2026-11-23).
 
+**Migration `0006` (logical deletion)** adds `IsActive bit NOT NULL`, default 1,
+to `dbo.Events_Events` and `dbo.Events_EventInvites`, sets it to 0 on the events
+that already had a `DeletedAt`, and adds the CHECK that keeps the two event
+columns consistent. It was applied to the shared Azure SQL DEV database on
+2026-12-27 at 08:25:19 UTC, with explicit approval, by the same single runner
+command (four batches): six migrations applied, none pending. It is **not**
+applied anywhere in the organization. The user is the only developer, so nobody
+else had to be told; the rule about older builds is under "The database" above.
+What it changes and the order to deploy it in:
+[docs/deployment.md](../docs/deployment.md) "The pending release" and C.
+
 `npm run db:check` reports the target's isolation flavour. On Azure SQL DEV it
 reports `READ_COMMITTED_SNAPSHOT` on; C5 additionally observed that optimized
 locking is on there (`DATABASEPROPERTYEX(DB_NAME(), 'IsOptimizedLockingOn')`),
@@ -235,7 +251,7 @@ database call is two round trips.
   line per audit row, with its timing -- useful when checking the audit
   writer, noisy otherwise.
 - **The audit table** is read through SQL only; there is no screen for it.
-  Its rows stay indefinitely, and `db:reset` does not clear it.
+  Its rows stay indefinitely, and nothing clears it.
 - **Investigating an incident.** Find the audit row by user, event or time in
   `dbo.Events_AuditLog` and take its `RequestId`; then search the application
   log -- the PM2 log files -- for that id. The same id is the `X-Request-Id`

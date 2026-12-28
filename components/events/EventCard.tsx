@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { AppLink, AvatarStack } from "@/components/ui";
 import { cx } from "@/lib/cx";
-import { isPast } from "@/lib/date";
+import { hasEnded } from "@/lib/date";
 import {
   CATEGORY_LABELS,
   attendanceLabel,
@@ -54,11 +54,11 @@ export function EventCard({
 }) {
   const going = attendanceCount;
   const cancelled = event.status === "cancelled";
-  // Cancelled or already started: nobody can join it any more. Its attendance
+  // Cancelled or already over: nobody can join it any more. Its attendance
   // line is a plain headcount with no capacity bar, and it is never "full" --
   // the full styling would suggest it is only a lack of room. It is not
   // dimmed: its pills already say what state it is in.
-  const closed = cancelled || isPast(event.startsAt);
+  const closed = cancelled || hasEnded(event.endsAt);
   const full = !closed && event.capacity !== null && going >= event.capacity;
   const showsCapacity = !closed && event.capacity !== null;
 

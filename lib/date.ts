@@ -284,9 +284,17 @@ export function partOfDay(now: Date = new Date()): PartOfDay {
   return "night";
 }
 
-
 export function isPast(iso: string): boolean {
   return new Date(iso).getTime() < Date.now();
+}
+
+/**
+ * Whether an event with this end time is over: at the end itself, and after it.
+ * Until then an event that has started is still active. Pass `now` where
+ * several answers have to agree on one clock reading.
+ */
+export function hasEnded(endsAt: string, now: number = Date.now()): boolean {
+  return Date.parse(endsAt) <= now;
 }
 
 /**
@@ -323,6 +331,24 @@ export function formatRelativeDay(iso: string): string {
   if (ago < 14) return "בשבוע שעבר";
   if (ago < 31) return `לפני ${weekCount(Math.round(ago / 7))}`;
   return `לפני ${monthCount(Math.round(ago / 30))}`;
+}
+
+/**
+ * When an event is, relative to now: "היום", "בעוד 4 ימים", "לפני 3 ימים" by
+ * its start -- except that a published one in progress is on now, however long
+ * ago it started. Reads the clock, so call it from a Server Component.
+ */
+export function eventTimingLabel(event: {
+  status: string;
+  startsAt: string;
+  endsAt: string;
+}): string {
+  const now = Date.now();
+  const ongoing =
+    event.status === "published" &&
+    Date.parse(event.startsAt) <= now &&
+    !hasEnded(event.endsAt, now);
+  return ongoing ? "מתקיים כעת" : formatRelativeDay(event.startsAt);
 }
 
 /* ------------------------------------------------------------- event form */

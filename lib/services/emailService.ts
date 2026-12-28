@@ -22,9 +22,13 @@
  * `lib/emails/recipientOverride.ts`), applied here because this is the only
  * request to the mail service: when it holds one valid address, that address
  * replaces every caller-supplied recipient; when it holds anything else, the
- * send is refused before any request. `cc` and `bcc` are always empty, so the
- * intended recipient has no other way onto the message. It is applied after
+ * send is refused before any request. It is applied after
  * the caller has decided the send is allowed, so it never makes one possible.
+ *
+ * Whoever the message goes to is sent in `bcc`, as the organization requires;
+ * `to` and `cc` are always empty, so with an override active the intended
+ * recipient has no other way onto the message. The `to` a caller passes to
+ * `sendMail()` says who should receive it, not which field carries them.
  */
 
 import "server-only";
@@ -118,12 +122,12 @@ export async function sendMail({
         senderName: sender.senderName,
         senderEmail: sender.senderEmail,
         systemID: sender.systemID,
-        to: recipients,
+        to: [],
         subject,
         text,
         html,
         cc: [],
-        bcc: [],
+        bcc: recipients,
       }),
       signal: AbortSignal.timeout(timeoutMs),
     });

@@ -1,21 +1,16 @@
 /**
- * A host inviting one existing person to an event, or revoking that invitation.
+ * A host inviting one existing person to an event.
  *
- *   POST   /api/events/[id]/invitations/[userId] -> 201 { invitation: { eventId, userId } }
- *   DELETE /api/events/[id]/invitations/[userId] -> { revoked: true }
+ *   POST /api/events/[id]/invitations/[userId] -> 201 { invitation: { eventId, userId } }
  *
- * An invitation is one `(event, person)` row that either exists or does not, so
- * it is addressed by that pair and created or deleted there -- the same POST /
- * DELETE pair the caller's own registration uses, rather than the verb routes a
- * registration row needs for its several transitions. Both handlers read **no
- * body**: the session says who is acting, the URL says which event and which
- * person, and the method says which change. `[userId]` is the *target* of the
- * action and never the actor.
+ * An invitation is one `(event, person)` row, so it is addressed by that pair.
+ * Revoking it is `POST …/invitations/[userId]/revoke`; what the two share is in
+ * `target.ts`, beside this file. The handler reads **no body**: the session says
+ * who is acting, the URL says which event and which person. `[userId]` is the
+ * *target* of the action and never the actor.
  *
  * An invitation is not a registration. Inviting writes no registration -- the
- * person can now see the event and register through the ordinary flow -- and
- * revoking leaves whatever registration they hold exactly as it is, a `going`
- * place included.
+ * person can now see the event and register through the ordinary flow.
  *
  * It decides nothing itself: identity from `getCurrentUser()`, visibility from
  * `lib/events.ts`, manageability and both rules from `lib/permissions.ts`.
@@ -24,60 +19,14 @@
 import { ApiError, jsonOk } from "@/lib/api";
 import { closedReason, withErrorHandling } from "@/lib/apiHandler";
 import { db } from "@/lib/db";
-import { getEventDetailForViewer } from "@/lib/events";
-import {
-  MANAGE_ACTION_COPY,
-  invitationClosedNote,
-  invitationRevocationClosedNote,
-} from "@/lib/labels";
-import {
-  canManageEvent,
-  getInvitationAvailability,
-  getInvitationRevocationAvailability,
-  isAddressable,
-} from "@/lib/permissions";
+import { MANAGE_ACTION_COPY, invitationClosedNote } from "@/lib/labels";
+import { getInvitationAvailability, isAddressable } from "@/lib/permissions";
 import { noteCommitted } from "@/lib/requestContext";
 import { personasEnabled } from "@/lib/auth/mode";
-import { getCurrentUser } from "@/lib/session";
-import type { EventDetailContext, ResolvedUser } from "@/lib/types";
+
+import { loadInvitationTarget } from "./target";
 
 type Context = RouteContext<"/api/events/[id]/invitations/[userId]">;
-
-/**
- * The event and the person the caller is acting on, in the order `remove` and
- * `restore` refuse in -- and the order is the security property:
- *
- *   - 404 for an event that does not exist and for one the caller may not see
- *     alike, so this endpoint cannot confirm that an invite-only event exists;
- *   - 403 for a caller who can see the event but may not manage it;
- *   - 404 for a target who is not a person in the product -- a malformed id
- *     included, which `db.users.get` answers with `null` rather than a driver
- *     error -- and, for a new invitation, for one nobody may invite anew: an
- *     inactive employee or one the directory cannot identify (M13 S4). Who the people are is no secret (`GET /api/session` lists them),
- *     but this is only reached by a manager anyway.
- *
- * Every refusal comes before any write, and nothing reads a body.
- */
-async function loadInvitationTarget(
-  context: Context,
-): Promise<{ detail: EventDetailContext; invitee: ResolvedUser }> {
-  const [viewer, { id, userId }] = await Promise.all([
-    getCurrentUser(),
-    context.params,
-  ]);
-
-  const detail = await getEventDetailForViewer(id, viewer);
-  if (!detail) throw ApiError.notFound();
-
-  if (!canManageEvent(detail.event, viewer)) {
-    throw ApiError.forbidden(MANAGE_ACTION_COPY.cannotManage);
-  }
-
-  const invitee = await db.users.get(userId);
-  if (!invitee) throw ApiError.notFound();
-
-  return { detail, invitee };
-}
 
 /**
  * Invite: the person may see the event from now on, and register like anyone
@@ -135,52 +84,4 @@ export const POST = withErrorHandling(
     }
   },
   { audit: "invitation.add" },
-);
-
-/**
- * Revoke: the person may no longer see the event, unless they manage it.
- *
- * Open on a cancelled event and on one that has started, unlike inviting:
- * revoking only narrows who can see the event, and a host may still need to
- * take access to it back. Their registration is not touched -- removing a
- * confirmed place is the attendee list's own action.
- */
-export const DELETE = withErrorHandling(
-  async (_request: Request, context: Context) => {
-    const {
-      detail,
-      invitee: { user: invitee },
-    } = await loadInvitationTarget(context);
-
-    const availability = getInvitationRevocationAvailability(detail.event, {
-      inviteeId: invitee.id,
-    });
-    if (availability.state === "closed") {
-      throw ApiError.conflict(
-        invitationRevocationClosedNote(availability.reason),
-        closedReason(availability.reason),
-      );
-    }
-
-    const revocation = await db.events.revokeInvitation(
-      detail.event.id,
-      invitee,
-    );
-
-    switch (revocation.outcome) {
-      case "revoked":
-        noteCommitted();
-        return jsonOk({ revoked: true });
-      case "refused":
-        throw revocation.availability.state === "closed"
-          ? ApiError.conflict(
-              invitationRevocationClosedNote(revocation.availability.reason),
-              closedReason(revocation.availability.reason),
-            )
-          : ApiError.conflict(MANAGE_ACTION_COPY.stale, "stale");
-      case "gone":
-        throw ApiError.notFound(undefined, "gone");
-    }
-  },
-  { audit: "invitation.revoke" },
 );

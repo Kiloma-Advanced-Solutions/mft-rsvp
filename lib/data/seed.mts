@@ -2,7 +2,6 @@
  * Development fixtures for the SQL database. A CLI, not part of the application.
  *
  *   npm run db:seed     # insert the fixtures into an empty application schema
- *   npm run db:reset    # clear this application's domain data, then re-seed
  *   npm run db:seed -- --status    # read-only: what is in our tables right now
  *
  * It lives under `lib/data/` for the same reason `migrate.mts` does: that
@@ -11,33 +10,30 @@
  * rules that keep this project's writes inside its own tables.
  *
  * The application does not use any of this. It reads and writes SQL through
- * `lib/db.ts`, which has no reset and is not meant to grow one -- product
- * persistence and database administration are different jobs. Nothing in `app/`,
- * `components/` or `lib/*.ts` imports this module, which `npm run lint` now
- * enforces (see `eslint.config.mjs`), so no request -- starting the server,
- * loading the board, viewing an event, registering, approving -- can reach the
- * code below. There is no HTTP route that resets anything either; the opt-in
- * below is stated at the moment of the reset, which is exactly what a web
- * request cannot do. A reset happens because somebody typed the command and
- * supplied the opt-in, or it does not happen.
+ * `lib/db.ts` -- product persistence and database administration are different
+ * jobs. Nothing in `app/`, `components/` or `lib/*.ts` imports this module,
+ * which `npm run lint` enforces (see `eslint.config.mjs`), so no request can
+ * reach the code below.
+ *
+ * IT ONLY EVER INSERTS. Application records are never physically deleted, in
+ * development either, so there is no reset: seeding fills an empty schema, and
+ * on one that holds anything it refuses and changes nothing. `npm run
+ * check:tsql` refuses a physical deletion written anywhere in the repository.
  *
  * THE SHARED DATABASE. This runs against an organizational database full of
  * tables that are not ours, with an account that holds `db_owner`. Every
  * safeguard is therefore application-side:
  *
- *   - the five tables a reset clears are written out as string constants. There
- *     is no `LIKE 'Events_%'` sweep, no catalog lookup, and no table name that
- *     is ever computed -- a dynamic name would also trip this project's own
- *     `check:tsql` ownership rule, which is the point of having it;
- *   - `Events_SchemaMigrations` is not one of them, and no statement here
- *     changes it. It is read -- the row counts report it, and a reset checks it
- *     is the same afterwards -- but never written, because wiping it would make
- *     the schema state unknowable;
+ *   - every table is named as a literal in its statement. There is no
+ *     `LIKE 'Events_%'` sweep, no catalog lookup, and no table name that is ever
+ *     computed -- a dynamic name would also trip this project's own `check:tsql`
+ *     ownership rule, which is the point of having it;
+ *   - `Events_SchemaMigrations` is read, because the row counts report it, and
+ *     never written;
  *   - nothing here issues DDL. It cannot create, alter or drop anything;
- *   - seed and reset both need `.env` to declare the target a disposable
- *     fixture database (`EVENTS_FIXTURE_DATABASE=yes`, M15), and reset also
- *     needs an opt-in stated on the command line. None of these is the
- *     connection string.
+ *   - seeding needs `.env` to declare the target a disposable fixture database
+ *     (`EVENTS_FIXTURE_DATABASE=yes`, M15). Being able to connect is not that
+ *     declaration.
  *
  * Written to the SQL Server 2008 R2 feature floor and statically enforced;
  * runtime execution has been verified against Azure SQL DEV only.
@@ -47,11 +43,9 @@ import sql from "mssql";
 import type { ConnectionPool, Transaction } from "mssql";
 
 import {
-  ALL_ENV_FILES,
   SHARED_ENV_FILE,
   describeEnvLayoutProblems,
   envLayoutProblems,
-  fileDeclares,
   fileValue,
 } from "../envFiles.ts";
 import { createRedactor } from "./redact.mts";
@@ -63,32 +57,14 @@ import { createRedactor } from "./redact.mts";
 const CONNECTION_STRING_VAR = "EVENTS_DB_CONNECTION_STRING";
 
 /**
- * The second of the two guards a reset needs, and the one that has to be
- * supplied deliberately.
- *
- * Presence is not enough: the value must be exactly `yes`. Someone who sets
- * `EVENTS_DB_ALLOW_RESET=false` is trying to turn this *off*, and a
- * presence-only check would read that as permission.
- *
- * It belongs on the command line, and **not** in any env file: a value parked
- * in one would pre-authorise every future reset and turn the guard into a
- * one-time setup step. That is not left to discipline -- reset reads every env
- * file Next.js could load and refuses outright if the variable is declared in
- * any of them, because Node merges `.env` into `process.env` and keeps no
- * record of where a variable came from.
- */
-const RESET_OPT_IN_VAR = "EVENTS_DB_ALLOW_RESET";
-const RESET_OPT_IN_VALUE = "yes";
-
-/**
- * The first guard seed and reset need (M15): `.env` has to say that the
- * Events database it points at is a disposable fixture database.
+ * The guard seeding needs (M15): `.env` has to say that the Events database it
+ * points at is a disposable fixture database.
  *
  * It replaces the role `NODE_ENV=production` in the env file used to play.
  * That line protected only the hosts whose file carried it, and the three-file
  * layout keeps `NODE_ENV` out of the files altogether, so an organizational
- * database would otherwise be guarded by the reset opt-in alone. The default
- * is now refusal: a database is fixture data only where somebody wrote so.
+ * database would otherwise not be guarded at all. The default is refusal: a
+ * database is fixture data only where somebody wrote so.
  *
  * Two conditions, both required:
  *
@@ -96,8 +72,7 @@ const RESET_OPT_IN_VALUE = "yes";
  *     `=no` is somebody saying no);
  *   - `.env` itself declares it. It describes the database, so it lives beside
  *     the connection string, and a value typed into the shell for one command
- *     does not count: that would make the declaration a per-command opt-in,
- *     which is what the reset guard already is.
+ *     does not count: it would describe the command, not the database.
  *
  * A mode file may not set it either; `lib/envFiles.ts` refuses that layout
  * before this guard is reached.
@@ -105,68 +80,19 @@ const RESET_OPT_IN_VALUE = "yes";
 const FIXTURE_DECLARATION_VAR = "EVENTS_FIXTURE_DATABASE";
 const FIXTURE_DECLARATION_VALUE = "yes";
 
-/** The env files that declare the reset opt-in, which none may. */
-function envFilesDeclaringOptIn(): string[] {
-  // An unreadable file counts as declaring it: this decides a guard, and the
-  // safe answer to "cannot tell" is to refuse.
-  return ALL_ENV_FILES.filter((file) => fileDeclares(file, RESET_OPT_IN_VAR) !== false);
-}
-
-/* -------------------------------------------------------------- the tables */
+/* ---------------------------------------------------------- the statements */
 
 /**
- * Everything this tool may touch, and the order a reset must delete in.
+ * The event-side lock, **taken before touching anything else.**
  *
- * Child before parent, because every foreign key in `migrations/0001` is
- * `ON DELETE NO ACTION` -- deliberately, so that a forgotten cleanup fails
- * loudly instead of silently cascading. Registrations, co-hosts and invites all
- * point at both events and users; events point at users.
+ * `TABLOCKX` because seeding decides on the whole table being empty, so there
+ * is no single row to lock; `HOLDLOCK` so it is held to the end of the
+ * transaction rather than the end of the statement -- released early, it would
+ * let another writer in between the emptiness check and the inserts.
  *
- * `Events_SchemaMigrations` is absent on purpose and must stay absent.
- */
-const DOMAIN_TABLES = [
-  "Events_Registrations",
-  "Events_EventCoHosts",
-  "Events_EventInvites",
-  "Events_Events",
-  "Events_Users",
-] as const;
-
-/**
- * One `DELETE` per table, each naming its table as a literal.
- *
- * Written out rather than generated from the list above. A generated
- * DELETE with the table name interpolated would read identically to a human
- * and would be exactly the dynamically-targeted destructive SQL the
- * shared-database rules forbid -- and `check:tsql` would reject it, because
- * it could no longer see which table was being emptied.
- *
- * The order here is `DOMAIN_TABLES`, and `assertAllowlistMatchesStatements()`
- * below proves it -- run before any destructive work, so the two lists cannot
- * drift into disagreeing about what a reset clears.
- */
-const DELETE_STATEMENTS = [
-  `DELETE FROM dbo.Events_Registrations;`,
-  `DELETE FROM dbo.Events_EventCoHosts;`,
-  `DELETE FROM dbo.Events_EventInvites;`,
-  `DELETE FROM dbo.Events_Events;`,
-  `DELETE FROM dbo.Events_Users;`,
-] as const;
-
-/**
- * The event-side lock **both commands take before touching anything else.**
- *
- * `TABLOCKX` because a reset clears every event, so there is no single row to
- * lock; `HOLDLOCK` so it is held to the end of the transaction rather than the
- * end of the statement, which is the whole point -- a lock released early would
- * let a seat claim slip in between this and the deletes and restore the cycle.
- *
- * Taken first by `reset` *and* by `seed`, which is what puts every writer in
- * this application on one lock order: the event side, then whatever references
- * it. `lib/data/seats.ts` does the same for one row with `UPDLOCK, ROWLOCK`.
- * Two writers that agree on the order cannot form a cycle, so this is also the
- * whole of the deadlock story here -- there is no application lock and no
- * second mutex to keep in step with it.
+ * It also puts seeding on the lock order every writer in this application
+ * follows: the event side, then whatever references it. `lib/data/seats.ts`
+ * does the same for one row with `UPDLOCK, ROWLOCK`.
  *
  * Both hints predate SQL Server 2008 R2. The isolation level is untouched.
  */
@@ -174,45 +100,6 @@ const LOCK_EVENTS_TABLE = `
 SELECT COUNT(*) AS Locked
 FROM   dbo.Events_Events WITH (TABLOCKX, HOLDLOCK);
 `;
-
-/**
- * Proves the destructive statements are exactly the allowlist, in order.
- *
- * Two lists describing one thing will drift eventually, and the failure is
- * quiet: `DOMAIN_TABLES` is what the operator is *shown* as the scope of a
- * reset, while `DELETE_STATEMENTS` is what actually runs. A drift would make
- * the printed scope a lie about a destructive operation on a shared database.
- *
- * The regex is deliberately strict -- `DELETE FROM dbo.<Table>;` and nothing
- * else -- so a statement that grew a `WHERE`, a second table or an interpolated
- * name fails here rather than executing.
- *
- * Called from `main()` before any command runs, so `db:seed` and `--status`
- * check it too: a drift is a programming error and there is no reading of it
- * under which the tool should carry on.
- */
-function assertAllowlistMatchesStatements(): void {
-  const targets = DELETE_STATEMENTS.map((statement) => {
-    const match = /^DELETE FROM dbo\.([A-Za-z0-9_]+);$/.exec(statement.trim());
-    return match === null ? null : match[1];
-  });
-
-  const agrees =
-    targets.length === DOMAIN_TABLES.length &&
-    targets.every((target, index) => target === DOMAIN_TABLES[index]);
-
-  if (!agrees) {
-    throw new SeedError(
-      `The reset allowlist and the reset statements disagree.\n\n` +
-        `  allowlist:  ${DOMAIN_TABLES.join(", ")}\n` +
-        `  statements: ${targets.map((t) => t ?? "<unrecognised>").join(", ")}\n\n` +
-        `  These two lists describe the same thing and one of them has moved. ` +
-        `Nothing was\n  run. Fix lib/data/seed.mts before using this tool ` +
-        `again.`,
-      2,
-    );
-  }
-}
 
 const INSERT_USER = `
 INSERT INTO dbo.Events_Users
@@ -355,8 +242,7 @@ type Fixtures = {
  * Note that the fixtures' timestamps are computed relative to now, by design:
  * `lib/seed.ts` spreads events across past, present and future so the board is
  * worth looking at whenever it is built. Ids are fixed; timestamps are not, so
- * a reset deliberately produces a fresh spread rather than restoring the
- * timestamps a previous seed happened to write.
+ * each seeding of an empty schema produces a fresh spread.
  */
 async function loadFixtures(): Promise<Fixtures> {
   const seed = (await import(
@@ -428,10 +314,6 @@ async function readCounts(runner: ConnectionPool | Transaction): Promise<Counts>
 
 /**
  * Writes every fixture row. The one and only insert path.
- *
- * `db:seed` and `db:reset` both come through here, so a reset cannot produce
- * different data from a fresh seed -- which is the failure a second
- * implementation would eventually cause.
  *
  * Users first, then events, then everything that points at both. That order is
  * the foreign keys read forwards.
@@ -581,11 +463,10 @@ function requireEnvLayout(): void {
 }
 
 /**
- * Neither command may run against a production database. Seeding one with
- * demonstration data is as unwelcome as clearing it.
+ * Seeding may not run against a production database.
  *
  * Kept from before M15 as a second line: the env files no longer set
- * `NODE_ENV`, but a shell or service that does still stops both commands.
+ * `NODE_ENV`, but a shell or service that does still stops the command.
  */
 function refuseInProduction(command: string): void {
   if (process.env.NODE_ENV === "production") {
@@ -599,8 +480,9 @@ function refuseInProduction(command: string): void {
 }
 
 /**
- * Seed and reset both need `.env` to declare a fixture database. The value is
- * not echoed back, for the same reason as the reset opt-in's.
+ * Seeding needs `.env` to declare a fixture database. The value found is not
+ * echoed back: the operator knows what they set, and saying it invites pasting
+ * a connection-adjacent value into a terminal.
  */
 function requireFixtureDeclaration(command: string): void {
   // The file's own value decides, not `process.env`: `--env-file` never
@@ -637,7 +519,7 @@ function requireFixtureDeclaration(command: string): void {
 
 /**
  * The declaration describes the connection string beside it in `.env`, so
- * that is the only one seed and reset may use. `--env-file` never overrides a
+ * that is the only one seeding may use. `--env-file` never overrides a
  * variable the shell already set: an inherited `EVENTS_DB_CONNECTION_STRING`
  * would otherwise be used under a fixture database's declaration. Refused
  * before any connection, and neither value is shown -- not even whether they
@@ -660,54 +542,7 @@ function requireDeclaredConnection(command: string): void {
   );
 }
 
-/**
- * The second guard, required only by reset because only reset destroys
- * anything. Being able to connect is not permission to empty the tables.
- *
- * The value is never echoed back -- saying what was found invites pasting a
- * connection-adjacent value into a terminal, and the operator knows what they
- * set.
- */
-function requireResetOptIn(): void {
-  // The opt-in must be stated for *this* invocation, so a value parked in an
-  // env file is refused before the value itself is even considered. Node loads
-  // `.env` into `process.env` and keeps no record of where a variable came
-  // from, so the files are the thing that has to be asked.
-  const parked = envFilesDeclaringOptIn();
-  if (parked.length > 0) {
-    throw new SeedError(
-      `${RESET_OPT_IN_VAR} is set in ${parked.join(", ")}, and reset will not accept ` +
-        `that.\n\n` +
-        `  The opt-in has to mean "empty the database now", which a value ` +
-        `sitting in a file\n  cannot: it would pre-authorise every future ` +
-        `reset, including the ones nobody\n  meant to run. Remove the line ` +
-        `(or comment it out) and state the intent on the\n  command line ` +
-        `instead:\n\n` +
-        `      ${RESET_OPT_IN_VAR}=${RESET_OPT_IN_VALUE} npm run db:reset\n\n` +
-        `  ${SHARED_ENV_FILE} is still where ${CONNECTION_STRING_VAR} belongs. It is ` +
-        `only this one\n  variable that may not live in an env file.`,
-      2,
-    );
-  }
-
-  const value = process.env[RESET_OPT_IN_VAR];
-  if (value === undefined || value.trim() !== RESET_OPT_IN_VALUE) {
-    throw new SeedError(
-      `db:reset needs ${RESET_OPT_IN_VAR}=${RESET_OPT_IN_VALUE}.\n\n` +
-        `  Reset deletes every row this application owns. Being able to reach ` +
-        `the database\n  is not authorisation to empty it, so the intent has to ` +
-        `be stated:\n\n` +
-        `      ${RESET_OPT_IN_VAR}=${RESET_OPT_IN_VALUE} npm run db:reset\n\n` +
-        `  Supply it on the command line. It may not be set in an env file: a ` +
-        `value parked\n  there would pre-authorise every future reset, which ` +
-        `is the opposite of what this\n  guard is for, and is refused ` +
-        `separately.`,
-      2,
-    );
-  }
-}
-
-/** Our schema has to exist before either command has anything to do. */
+/** Our schema has to exist before there is anything to count or fill. */
 async function requireSchema(pool: ConnectionPool): Promise<void> {
   const result = await pool
     .request()
@@ -766,7 +601,7 @@ const INSPECT = "Run `npm run db:seed -- --status` to see what is there.";
  *
  * The reassuring sentence appears exactly once, against the one state that has
  * earned it. An operator told the database is unchanged, when it has just been
- * emptied and refilled, will act on that.
+ * filled, will act on that.
  */
 const OUTCOME: Record<Phase, string> = {
   "read-only": "Nothing was written -- this command only reads.",
@@ -788,7 +623,7 @@ function reportCounts(counts: Counts): void {
   }
   console.log(
     `    ${"(migrations)".padEnd(15)} ${String(counts.Migrations).padStart(4)}` +
-      `   -- history, never touched by seed or reset`,
+      `   -- history, never touched by seeding`,
   );
 }
 
@@ -815,25 +650,14 @@ async function seed(pool: ConnectionPool, fixtures: Fixtures): Promise<number> {
   phase = "in-transaction";
   await inTransaction(pool, async (transaction) => {
     // The event side first, before reading or writing anything that references
-    // it -- the same ordering rule `reset` below follows and `lib/data/seats.ts`
-    // follows for one row. Seeding inserts users before it inserts events, so
-    // this looks unnecessary, and that is exactly the problem it fixes: without
-    // it, seed is the only writer in the system that takes its locks in a
-    // different order from everybody else.
+    // it -- the ordering rule `lib/data/seats.ts` follows for one row. Seeding
+    // inserts users before it inserts events, so without this it would be the
+    // only writer in the system that takes its locks in a different order.
     //
-    // Concretely, against a concurrent `db:reset`: seed would hold its new
-    // `Events_Users` rows and wait for `Events_Events` to insert into, while
-    // reset held `Events_Events` and waited on those same user rows to delete
-    // them. That is a cycle, and SQL Server resolves it by killing one of them.
-    //
-    // Taking this lock first means one of the two runs to the end while the
-    // other waits at its first statement holding nothing, and then does the
-    // right thing with what it finds: a seed that waited finds the tables
-    // occupied and refuses, a reset that waited clears them and refills.
-    // Neither is a deadlock and neither is a half-written database.
-    //
-    // It also makes the emptiness check below stronger than it was: no other
-    // writer can create an event between the count and the inserts.
+    // It is also what makes the emptiness check below hold: no other writer can
+    // create an event between the count and the inserts, and of two concurrent
+    // seeds the second waits here holding nothing, then finds the tables
+    // occupied and refuses.
     await transaction.request().query(LOCK_EVENTS_TABLE);
 
     const counts = await readCounts(transaction);
@@ -845,9 +669,11 @@ async function seed(pool: ConnectionPool, fixtures: Fixtures): Promise<number> {
           occupied
             .map((key) => `      ${key.padEnd(15)} ${counts[key]} row(s)`)
             .join("\n") +
-          `\n\n  Nothing was changed and nothing was deleted. Seeding is for an ` +
-          `empty schema.\n  To replace what is there:\n\n` +
-          `      ${RESET_OPT_IN_VAR}=${RESET_OPT_IN_VALUE} npm run db:reset\n`,
+          `\n\n  Nothing was changed. Seeding only fills an empty schema, and there ` +
+          `is no command\n  that empties one: application records are never ` +
+          `physically deleted. For a fresh\n  set of fixtures, point .env at an ` +
+          `empty disposable database, run\n  \`npm run db:migrate\` and seed ` +
+          `that.\n`,
         1,
       );
     }
@@ -863,72 +689,12 @@ async function seed(pool: ConnectionPool, fixtures: Fixtures): Promise<number> {
   return 0;
 }
 
-/**
- * Clear this application's domain data and put the fixtures back.
- *
- * One transaction around both halves: a failure anywhere leaves the database
- * exactly as it was, never emptied-but-not-refilled.
- */
-async function reset(pool: ConnectionPool, fixtures: Fixtures): Promise<number> {
-  await requireSchema(pool);
-  console.log(`db:reset\n`);
-
-  const before = await readCounts(pool);
-  console.log(`  rows before:`);
-  reportCounts(before);
-
-  // The allowlist, printed so the output says exactly what is about to be
-  // cleared -- and so a reader can check it against the statements that run.
-  console.log(
-    `\n  clearing (child to parent): ${DOMAIN_TABLES.join(" -> ")}\n` +
-      `  not cleared: Events_SchemaMigrations`,
-  );
-
-  phase = "in-transaction";
-  await inTransaction(pool, async (transaction) => {
-    // The event side first, before anything that references it. This is the
-    // same ordering rule `lib/data/seats.ts` follows for one row, applied to
-    // the whole table because a reset clears every event: without it, a reset
-    // holding the registration rows and a seat claim holding an event row each
-    // wait on what the other has. The count is not the point -- acquiring the
-    // lock is, and a scan is what acquires it.
-    await transaction.request().query(LOCK_EVENTS_TABLE);
-
-    for (const statement of DELETE_STATEMENTS) {
-      await transaction.request().query(statement);
-    }
-    await insertFixtures(transaction, fixtures);
-  });
-
-  phase = "committed";
-
-  console.log(`\n  rows after:`);
-  const after = await readCounts(pool);
-  reportCounts(after);
-
-  if (after.Migrations !== before.Migrations) {
-    // Nothing here can do this -- no statement in this file names the history
-    // table. Checked anyway, because the one invariant worth being loud about
-    // is the one that makes the schema state knowable.
-    throw new SeedError(
-      `Migration history changed during reset (${before.Migrations} -> ` +
-        `${after.Migrations}). This should be impossible; do not trust the ` +
-        `schema state until it is understood.`,
-      1,
-    );
-  }
-
-  console.log("");
-  return 0;
-}
-
 /* --------------------------------------------------------------------- main */
 
 function usage(): number {
   console.error(
-    `usage: node lib/data/seed.mts [--reset | --status]\n\n` +
+    `usage: node lib/data/seed.mts [--status]\n\n` +
       `  (no flag)    insert the fixtures into an empty application schema\n` +
-      `  --reset      clear this application's domain data, then re-seed\n` +
       `  --status     report the row counts; changes nothing\n`,
   );
   return 2;
@@ -948,29 +714,17 @@ function readConnectionString(): string {
 }
 
 async function main(): Promise<number> {
-  // Before anything else, including argument parsing: if the two descriptions
-  // of the reset scope disagree, nothing this tool does can be trusted.
-  assertAllowlistMatchesStatements();
-
   const argument = process.argv[2];
   if (process.argv.length > 3) return usage();
-  if (
-    argument !== undefined &&
-    argument !== "--reset" &&
-    argument !== "--status"
-  ) {
-    return usage();
-  }
+  if (argument !== undefined && argument !== "--status") return usage();
 
   // Every guard is decided before a connection is opened, so a refusal never
   // reaches the database at all.
   requireEnvLayout();
   if (argument !== "--status") {
-    const command = argument === "--reset" ? "db:reset" : "db:seed";
-    refuseInProduction(command);
-    requireFixtureDeclaration(command);
+    refuseInProduction("db:seed");
+    requireFixtureDeclaration("db:seed");
   }
-  if (argument === "--reset") requireResetOptIn();
 
   const connectionString = readConnectionString();
   const redact = createRedactor(connectionString);
@@ -988,10 +742,7 @@ async function main(): Promise<number> {
 
     if (argument === "--status") return await status(pool);
 
-    const fixtures = await loadFixtures();
-    return argument === "--reset"
-      ? await reset(pool, fixtures)
-      : await seed(pool, fixtures);
+    return await seed(pool, await loadFixtures());
   } catch (error) {
     if (error instanceof SeedError) throw error;
     console.error(`\n  FAILED -- ${describeError(error, redact)}`);

@@ -656,7 +656,7 @@ Server Component / Route Handler → lib/session, lib/events → lib/db.ts → l
   and timestamps come from [lib/seed.ts](../lib/seed.ts), and migration-history
   timestamps come from the migration runner.
 - **It keeps the old store's contract** where that still applies — every method
-  async, a miss is `null` (or `false` for a delete), reads return fresh
+  async, a miss is `null` (or `false` for a logical delete), reads return fresh
   objects, and in a patch a key present with `undefined` clears the field while
   an absent key leaves it. The header of [lib/db.ts](../lib/db.ts) states the
   contract and its one deliberate exception.
@@ -695,7 +695,7 @@ Server 2022, so no statement may name both.
 - **Who may read People.** Only [lib/data/people.ts](../lib/data/people.ts)
   (sign-in's read, the search) and [lib/data/users.ts](../lib/data/users.ts)
   (the user read) call `readPeople`; no transaction, the migration runner,
-  the seed or the reset can reach it (`check:auth` section 17 pins this).
+  or the seed can reach it (`check:auth` section 17 pins this).
   People is only ever read.
 - **How the two are combined.** In the application, after each read, never by
   a join: People rows are fetched by username, then the Events rows for those
@@ -712,7 +712,7 @@ Server 2022, so no statement may name both.
   username (fixtures only) does not touch People at all, not even its
   configuration.
 - **The database administration CLIs** — the migration runner and the
-  seed/reset tool under `lib/data/`, and the read-only target check under
+  seed tool under `lib/data/`, and the read-only target check under
   `scripts/` — are not part of the application. They read the connection
   string themselves and run under bare Node with their own short-lived pools.
   Application code must not depend on them; lint rejects static imports of the
@@ -723,31 +723,61 @@ Fixtures — 12 events, 5 people, every state covered — are defined once in
 The application reads only their fixed ids and the persona order from that file,
 never the records.
 
-**Deletion is soft (C5).** `dbo.Events_Events.DeletedAt` (`datetime2(3)`,
-nullable, migration `0003`) is `NULL` for a live event and stamped, together
-with `UpdatedAt`, from the application's clock when the event is deleted.
+**Deletion is logical, everywhere.** No application record is ever physically
+deleted: not by the product, a script or a developer, and there is no reset.
+Two tables carry `IsActive` (`bit NOT NULL`, default 1, migration `0006`),
+because they are the two whose rows the product takes away:
+
+| Table | `IsActive = 0` means | Comes back |
+| --- | --- | --- |
+| `Events_Events` | the event was deleted; `DeletedAt` says when | never |
+| `Events_EventInvites` | the invitation was revoked | the same row, when the person is invited again |
+
+Registrations have none: withdrawing, rejecting and removing already are states
+of a row that stays (`Status`), and a second flag could contradict it. Co-hosts
+and users are never taken away, and audit and migration history are
+append-only. Both defaults are named, so a later migration can find them.
+
+Deleting an event sets `IsActive = 0`, `DeletedAt` and `UpdatedAt` in one
+statement, from the application's clock. `CK_Events_Events_IsActive_DeletedAt`
+allows only an active event with no `DeletedAt` or an inactive one with one, so
+the two cannot disagree; the application decides on `IsActive` alone.
 Nothing else is written: the event's registrations, co-hosts and invitations
 stay exactly as they were. A deleted event is treated as nonexistent at the
 data layer, which is what makes it nonexistent everywhere above it:
 
-- **Every statement that reads an event row filters `DeletedAt IS NULL`** — the
+- **Every statement that reads an event row filters `IsActive = 1`** — the
   board list, the single-event read, the seat claim's locked read and the bare
-  event-row lock, all in [lib/data/events.ts](../lib/data/events.ts). Pages and
+  event-row lock, all in [lib/data/events.ts](../lib/data/events.ts) — **and
+  so does every read of the invite rows**, or a revoked invitation would count
+  again. Pages and
   routes therefore give a deleted event the same 404 as a missing one, admins
   included; the seat protocol and the invitation writes see it as gone.
-  **A new event read must carry the same filter.** Reads of child rows that are
-  not scoped to one event — the co-host, invite and registration lists the board
-  loads — need none, because their rows are only ever attached to events that
-  came through the filtered read.
-- **`DeletedAt` never reaches `EventRecord`.** There is no "deleted" status and
+  **A new read of either table must carry the same filter**
+  (`check:soft-delete` looks for it). The co-host and registration lists the
+  board loads need no event filter of their own, because their rows are only
+  ever attached to events that came through the filtered read.
+- **Neither column reaches `EventRecord`.** There is no "deleted" status and
   no domain field; a deleted event is simply absent.
 - **Writes refuse a deleted event as well as reads.** `updateEvent` requires
-  `DeletedAt IS NULL` in its predicate; the registration update requires a live
+  `IsActive = 1` in its predicate; the registration update requires a live
   parent in the same statement; and every write that touches an event's
   registrations takes the event-row lock first — see "Seat-taking and
   concurrency".
-- **Nothing restores or purges.** A development reset still hard-deletes every
-  row, deleted events included.
+- **Nothing restores an event or purges anything.**
+
+**Three things hold this, and none is enough alone.** The application has no
+statement that deletes. `check:tsql` refuses one written into the repository,
+with the gaps [its contract](../docs/sql-server-2008r2-compatibility.md) lists
+under "DELETION". A login without the `DELETE` permission is the only one that
+binds SQL from outside this repository; it is the organization's to set
+([docs/deployment.md](../docs/deployment.md) B2).
+
+**Schema and build go together.** Migration `0006` sets `IsActive = 0` on the
+events already deleted and changes no other row. A build older than it must
+never run against a migrated database: it counts revoked invitations as
+standing, its revoke physically deletes the row, and its delete fails on the
+CHECK. A newer build cannot read an unmigrated one.
 
 Cancelling and deleting are different things: a cancelled event is a live
 event in its terminal `cancelled` status, still visible to whoever could see
@@ -781,8 +811,8 @@ The mixed-moment window is narrow today. No product route writes co-host rows
 on their own. Invite rows are written one person at a time by the invitation
 routes, and only under the event-row lock, so a write that reads the list under
 that lock sees a stable one — but a page render takes no lock, and can still
-read a list that is changing. `db.events.update` also still replaces either
-list when a patch names it, though no current caller does. Do not treat a
+read a list that is changing. `db.events.update` cannot write either list: the
+patch type has no such field. Do not treat a
 loaded aggregate as though it were a stable snapshot or a lock.
 
 **Errors.** In the application, one driver failure is a domain outcome, in two
@@ -829,7 +859,7 @@ request id.
   -- writes a row.
 
 The table is append-only by convention, enforced on application SQL by
-`check:tsql`. It has no foreign keys and is not cleared by `db:reset`.
+`check:tsql`. It has no foreign keys, and nothing clears it.
 Why, and the write policy: [dec_log.md](dec_log.md) (2026-11-15).
 
 **When a row can be missing.** The audit log is not a complete record; a row
@@ -883,6 +913,30 @@ list, and `npm run check:logging` fails until it has one. A new *mutating*
 handler also needs an audit operation (`{ audit: ... }`, added to the union in
 `lib/audit.ts`), a reason on each refusal it throws, and `noteCommitted()` after
 its write; `check:logging` holds the 14 existing ones to the approved list.
+
+**Methods.** Reads are `GET`, editing an event is `PATCH`, and every other
+change is a `POST`. Deleting an event, withdrawing and revoking an invitation
+were HTTP `DELETE` until the organization's front end answered all three with
+405; they are now `POST` to `/delete`, `/withdraw` and `/revoke`. Only the
+method and path changed: who may do it, what it writes, the locking and the
+audit operation names (`event.delete`, `registration.withdraw`,
+`invitation.revoke`) are the same, so audit rows from before read the same way.
+`PATCH` stayed because it works there.
+
+**Every `POST` declares JSON.** `withErrorHandling` refuses a `POST` whose
+`Content-Type` is not `application/json` (any case, with or without
+parameters) with 415 `unsupported_media_type`, before the handler runs: no
+session is read and nothing is written but the audit row, which has no actor.
+It asks for the header, not for a body, so a bodyless action needs it too;
+`fetchJson` always sends it. `GET` and `PATCH` are not checked.
+
+It is one layer against forged requests, not a complete CSRF defence. A form on
+another page cannot set that header, and a script on another origin can only
+after a CORS preflight, which nothing here grants. `SameSite=Lax` already keeps
+the session cookie off a cross-*site* `POST`; the header covers what `Lax` does
+not, a page on another origin of the same site. Neither helps against a script
+running on the board's own origin, and both assume that the front end adds no
+permissive CORS headers. The session and permission checks are what authorise.
 
 For a handler that has to **authorise** before it writes, the example is
 [app/api/events/\[id\]/registrations/route.ts](../app/api/events/[id]/registrations/route.ts).
@@ -1121,7 +1175,11 @@ Added by M10 for sharing an event. Email is rendered and sent on the server;
   `emailService.ts` is the organization's transport: one JSON `POST` to
   `${MAIL_SERVICE_URL}/sendMail` with the sender, recipients, subject and both
   parts, a caller-supplied timeout, and every expected failure *returned* as a
-  result rather than thrown. The sender is the Events Board system, read from
+  result rather than thrown. **The recipient goes in `bcc`; `to` and `cc` are
+  always empty** — an organizational requirement ([dec_log.md](dec_log.md),
+  2026-12-28). A share is one request per person, so `bcc` holds one address.
+  The `to` that `sendMail()` takes from its caller names who should receive the
+  message, not the field that carries them. The sender is the Events Board system, read from
   configuration on every send with no default. `sendEventShareEmail()` in
   `lib/services/emails/sendEventShareEmail.ts` checks the recipient address,
   renders, and hands both parts to `sendMail()`. Neither decides who may send
@@ -1131,9 +1189,9 @@ Added by M10 for sharing an event. Email is rendered and sent on the server;
   `EVENTS_MAIL_RECIPIENT_OVERRIDE`: absent or empty is off; exactly one plain
   address is active; anything else (a list, a display name, only whitespace,
   a malformed address) is invalid. `sendMail()` applies it as the one
-  exception to "nothing here decides to whom": active replaces `to` with that
-  address, invalid refuses the send (`recipient_override_invalid`) before the
-  request, and `cc`/`bcc` are always empty. It runs after every permission and
+  exception to "nothing here decides to whom": active replaces the recipient
+  with that address, in `bcc` like any other, and invalid refuses the send
+  (`recipient_override_invalid`) before the request. It runs after every permission and
   eligibility check, so it grants nothing. The result's `redirected` flag
   reaches `shareEvent`, which calls `noteMailRedirected()`, and the audit row
   of the send gets `Metadata.mailRedirected: true` while its subject stays
@@ -1160,7 +1218,11 @@ in the headers of `emails/BaseEmail/BaseEmail.tsx` and
 navy header with the header label and the logo, a separate card that `BaseEmail`
 opens with the email's `title` above a divider, and a footer line under the
 card. The colours are the M11 tokens' values written as literals. Rounded
-corners are progressive enhancement, square in Outlook. The one `<style>` block
+corners are progressive enhancement, square in Outlook. A cancelled event's
+email says "האירוע הזה בוטל." at the end of its opening line, which is in the
+HTML, the plain text and the inbox preview alike; the subject and the layout are the
+same as any other's, and an event that is over gets no wording of its own.
+The one `<style>` block
 adds a narrow-screen media query to the MSO resets. Its `em-*` classes only
 override values that are already inline, so a client that ignores it shows the
 620px layout. The event-share email has no access note for any access mode,
@@ -1200,8 +1262,9 @@ added to the invite list right now, may this person be, may this person's
 invitation be revoked, and may the event be shared right now — called from both
 pages and route handlers so no two callers can drift apart.
 
-Beside them sit the schedule rules: `getScheduleAvailability()` (may this
-event's dates still change) and `checkEventSchedule()` (may it be written with
+Beside them sit the schedule rules: `getScheduleLocks()` (which of this
+event's two dates may no longer change) and `checkEventSchedule()` (may it be
+written with
 these dates), with `isStartInFuture()` as the one piece the form mirrors. Unlike
 the rest they take `now` from the caller instead of reading the clock, so a
 request decides against a single reading — see "Managing events" below.
@@ -1227,8 +1290,9 @@ just as the seat protocol re-runs its own.
 They are **synchronous, with no store and no session**: the caller resolves the
 viewer through `getCurrentUser()` and passes it in along with any counts, which
 keeps the trusted-identity boundary at [lib/session.ts](../lib/session.ts)
-rather than spreading it. The one impurity is the clock — availability reads
-`isPast` to decide whether an event has already started.
+rather than spreading it. The one impurity is the clock — availability asks
+`hasEnded()` in [lib/date.ts](../lib/date.ts), which is true from the end
+itself onwards.
 
 The rules themselves are specified in [TASKS.md](../TASKS.md) §4, which is
 authoritative and is not restated here or in the module.
@@ -1266,11 +1330,14 @@ page (server) → getCurrentUser() → lib/events → canViewEvent() → lib/db
 Server-rendered end to end: the data, the filtering, the sections and the URL
 state are all decided on the server, and no board data reaches client code.
 It asks `lib/events.ts` for what the viewer may see, then filters that already-authorised set and sorts it
-into three sections: **upcoming** (not started, soonest first), **cancelled**
-(the ones not yet started soonest first, then the started ones most recent
-first) and **past** (started, most recent first). Cancelled is grouping only:
-every cancelled event the viewer may see is still there. `isPast` — the
-start — is the boundary, as it is for closing registration.
+into three sections: **upcoming** (not over, so ongoing events too, earliest
+start first), **cancelled** (the ones not over in the same order, then the ones
+that are, latest start first) and **past** (over, latest start first).
+Cancelled is grouping only: every cancelled event the viewer may see is still
+there. The end is the boundary, as it is for closing registration, and one
+clock reading sorts the whole page, so no event can fall between two sections
+or into both. Nothing moves by itself: an event changes section at the next
+navigation or refresh.
 
 Above the title, [components/events/BoardGreeting.tsx](../components/events/BoardGreeting.tsx)
 greets the viewer by the first word of the session's display name and the part of
@@ -1372,10 +1439,18 @@ is presentation only and stays a Server Component, and the host-only section is
 gated on manageability and absent from the markup for everyone else — hiding it
 in CSS would still ship it.
 
-**Attendance once nobody can join.** An event that is cancelled or has started
-(`isPast`, so one in progress too) shows attendance as a plain headcount —
+**"מתקיים כעת".** The "מתי ואיפה" card has a short line that says how far off
+the event is. While a published event is ongoing it says "מתקיים כעת" instead,
+for events of one day or several. `eventTimingLabel()` in
+[lib/date.ts](../lib/date.ts) decides, and leaves everything else to
+`formatRelativeDay()`: an event before its start or after its end, a draft and
+a cancelled event. It is a label at render time, not a badge or a status, and
+changes at the next navigation or refresh.
+
+**Attendance once nobody can join.** An event that is cancelled or over
+(`hasEnded()`) shows attendance as a plain headcount —
 `closedAttendanceLabel()` on the board card, never "full", "be the first" or
-places left. On the detail page a started event shows that headcount in place
+places left. On the detail page an event that is over shows that headcount in place
 of the capacity meter. A cancelled event otherwise keeps its own detail-page
 presentation: no meter and no headcount in the registration panel.
 Presentation only — what is open or closed is still decided by
@@ -1455,8 +1530,9 @@ The registration call to action acts through a client leaf, described next.
 
 ### Registering — `/api/events/[id]/registrations`
 
-The registration write path. `POST` registers or requests a place, `DELETE`
-withdraws, and both concern **the caller's own** registration and nobody else's.
+The registration write path. `POST` registers or requests a place, `POST` to
+`/withdraw` beneath it withdraws, and both concern **the caller's own**
+registration and nobody else's.
 
 The handler answers nothing itself. It takes the acting user from
 `getCurrentUser()`, the event from `lib/events.ts` — which returns `null` for
@@ -1486,7 +1562,7 @@ here writes `waitlisted`.
 
 **Hosts are refused (C6).** A host takes part by role and holds no
 registration, so `getRegistrationAvailability()` closes with reason `host` for
-anyone who hosts the event — after the draft, cancelled and started closures,
+anyone who hosts the event — after the draft, cancelled and ended closures,
 which still say so to hosts, and before everything else. Registering, requesting
 and withdrawing all answer 409 with that note. `claimSeat` re-runs the same rule
 after it has locked the event row and read its hosts in the same transaction,
@@ -1510,7 +1586,7 @@ RegistrationActions (client) → fetchJson → route handler
 ```
 
 [components/events/RegistrationActions.tsx](../components/events/RegistrationActions.tsx)
-is the client leaf, and it holds interaction only — it picks the method, reports
+is the client leaf, and it holds interaction only — it picks the route, reports
 what came back, and asks the server to re-render. The refresh runs after a
 failure as well as a success, because a refusal usually means the page it was
 clicked from is out of date, and the control stays busy until that refresh has
@@ -1531,7 +1607,7 @@ POST   /api/events               create, always as a draft
 PATCH  /api/events/[id]          the event's editable content
 POST   /api/events/[id]/publish  draft -> published, no request body
 POST   /api/events/[id]/cancel   published -> cancelled, no request body
-DELETE /api/events/[id]          soft delete: the event ceases to exist for everyone
+POST   /api/events/[id]/delete   logical delete: the event ceases to exist for everyone, no request body
 ```
 
 **Where creation and editing live.** A new event is created at its own route,
@@ -1601,7 +1677,7 @@ field on `PATCH`, which is what keeps the content editor free of lifecycle logic
 The product performs two: `draft -> published` and `published -> cancelled`.
 Both are expected-status compare-and-set writes to the event row alone, so of
 two requests that read the same status only one moves it. Cancelling is further
-gated by `getCancellationAvailability()` — published and not yet started — read
+gated by `getCancellationAvailability()` — published and not over — read
 before the write, and `cancelled` is terminal: nothing moves an event out of it.
 A cancelled event can still be edited and deleted — its dates excepted, which
 stay as they were — and because `PATCH` cannot reach `status`, editing it never
@@ -1609,15 +1685,16 @@ changes its status. Cancelling leaves every
 registration row as it was; the event's status is what closes registering,
 withdrawing and deciding, through the shared rules that close on it.
 
-**Deleting is not a lifecycle transition.** It sets no status: it stamps
-`DeletedAt` (see "Data layer"), after which every read treats the event as
+**Deleting is not a lifecycle transition.** It sets no status: it sets
+`IsActive = 0` and stamps `DeletedAt` (see "Data layer"), after which every
+read treats the event as
 nonexistent — a cancelled event stays visible, a deleted one is visible to
 nobody, admins included. Any event can be deleted, at any status and any date,
 by whoever may manage it. `db.events.remove()` takes the event-row lock first
 and stamps the row only if it is still live, so a second delete is a 404.
 
 **Deleted is 404, stale is 409.** Editing, publishing and cancelling write the
-event row with `DeletedAt IS NULL` in the predicate, so a delete that commits
+event row with `IsActive = 1` in the predicate, so a delete that commits
 between the route's read and its write leaves the update affecting nothing.
 The route then asks `eventExists()` in [lib/events.ts](../lib/events.ts) —
 the ordinary filtered read — and answers 404 if the event is gone and the
@@ -1629,18 +1706,31 @@ own lock orders the two.
 answered in [lib/permissions.ts](../lib/permissions.ts), not by the parser:
 `checkEventSchedule()` takes the stored event (or none, on create), the dates
 that would be written and the server's `now`, and judges only a date that
-changes — a new start must be later than now, and a published event that has
-started or a cancelled one keeps both dates. `POST` and `PATCH` run it after
+changes. The start and the end lock separately (`getScheduleLocks()`): once a
+published event starts, its start is settled and its end may still move, to a
+time later than now; once it ends, or is cancelled, neither moves. `POST` and
+`PATCH` run it after
 parsing and answer a 400 with field errors; publishing a draft whose start has
-passed is a 409. The rules are in [TASKS.md](../TASKS.md) §4 "Scheduling".
+passed is a 409, even while its end is ahead, because publishing it would
+announce an event already under way. The rules are in
+[TASKS.md](../TASKS.md) §4 "Scheduling".
 Before it runs, `parseEventBody` keeps the stored value wherever a `PATCH`
 sends a date in the same minute, since the form cannot express seconds, so
 "unchanged" there is exact and nothing can move a locked date by seconds. The
-detail page asks `getScheduleAvailability()` and passes the answer to the form,
-which disables the two date inputs with the reason as their hint. The form also refuses a
+detail page asks `getScheduleLocks()` and passes the answer to the form,
+which disables each locked date with its reason as the hint. The form also refuses a
 changed start that is not in the future against the browser's clock, sets the
 start picker's minimum — now, in Jerusalem — when it is focused, and shows the server's field errors
 — carried on `RequestError` — beside their fields.
+
+**What that does and does not protect.** The rule is judged against the stored
+event, never against what the form believed, so a form opened before the start
+or the end cannot move a date that has locked since; an omitted date is filled
+in from the stored event, and saving other fields still works. But it is a
+check before the write, not a lock: a request that passed it just before the
+boundary may be written just after it, and an edit carries no version, so of
+two hosts saving at once the last write wins, field by field as sent and
+filled in. This is the accepted behaviour of every edit, not special to dates.
 
 **Dates in the form are Jerusalem's, and an unchanged one is never sent.** A
 date and time without a zone — what a `datetime-local` input holds — means
@@ -1658,7 +1748,7 @@ The inputs show whole minutes, so they cannot carry seconds or say which of the
 two repeated hours is meant. `keepStoredDates()` in
 [lib/eventInput.ts](../lib/eventInput.ts) therefore puts back the exact stored
 timestamp for every date that still reads as it did when the form opened, and
-for both when they are locked. The form validates those values and leaves the
+for each one that is locked. The form validates those values and leaves the
 dates out of the `PATCH`; the route fills them in from the stored event and
 judges the two together.
 
@@ -1689,7 +1779,7 @@ lost. That is why the UI puts a confirmation in front of it that first states,
 in bold, the attendance — hosts included — and any pending requests
 separately, and then says the event is removed for every user and cannot be
 restored. The cancel confirmation opens with the same line. Both dialogs are
-affordances; the `DELETE` and cancel handlers are what authorise and act.
+affordances; the delete and cancel handlers are what authorise and act.
 
 ### Deciding requests — the approval queue
 
@@ -1730,7 +1820,7 @@ their registration to `cancelled` — neither of the two statuses this queue
 holds — and a rejected person on an `open` event may register, which sets it
 to `going`.
 
-**What closes it.** A draft, a cancelled event or one that has already started
+**What closes it.** A draft, a cancelled event or one that is over
 refuses both decisions, the same closure `getRegistrationAvailability()` applies
 to registering and withdrawing. Capacity closes only approving, and only
 approving: a full `approval` event still accepts new requests and still accepts
@@ -1802,7 +1892,7 @@ not this one.
 
 **The rules.** `getAttendeeRemovalAvailability()` and
 `getAttendeeRestoreAvailability()` close on a draft, a cancelled event and one
-that has already started, like every other availability rule. Removing needs a
+that is over, like registering. Removing needs a
 `going` row whose person may not manage the event; it never consults capacity.
 Restoring needs a `removed` row and a seat — capacity closes it, as it closes
 approving.
@@ -1866,30 +1956,34 @@ The fourth part of the host half. An invitation decides who may *see* an
 invite-only event; it is not a registration and not a seat.
 
 ```
-POST   /api/events/[id]/invitations/[userId]   invite this person   -> 201
-DELETE /api/events/[id]/invitations/[userId]   revoke their invitation
+POST /api/events/[id]/invitations/[userId]          invite this person   -> 201
+POST /api/events/[id]/invitations/by-username       the same, for an employee by username
+POST /api/events/[id]/invitations/[userId]/revoke   revoke their invitation
 ```
 
-An invitation is one `(event, person)` row that exists or does not, so it is
-addressed by that pair and created or deleted there, rather than through verb
-routes. **No body**: the session says who is acting, the URL says which event
-and which person, and the method says which change. `[userId]` is the *target*,
+An invitation is one `(event, person)` row, active or not, so it is
+addressed by that pair. By id there is **no body**: the session says who is
+acting, the URL says which event
+and which person, and the path says which change. `[userId]` is the *target*,
 never the actor. The order of refusals is `remove` and `restore`'s — 404 for a
 missing or invisible event, 403 for a viewer who may not manage it — then 404
 for a target who is not a person in the product, and 409 when the rule says no.
 
 **Invitation and registration stay separate.** Inviting writes no
 registration: the person can now see the event and registers through the
-ordinary flow. Revoking deletes the invite row alone — whatever registration
+ordinary flow. Revoking sets `IsActive = 0` on the invite row alone — whatever registration
 the person holds keeps its status, and a `going` place keeps counting against
 capacity. Capacity plays no part in either. A confirmed attendee who has lost
 sight of the event is flagged on the host's attendee list, not resolved; see
 [s_status.md](s_status.md) "Known limitations" for what that leaves them able
-to do.
+to do. Inviting them again sets the same row back to 1; the primary key is the
+pair, so there is never a second row, and no record on it of how often that
+happened — the audit log has each action.
 
 **The rules.** `getInvitationListAvailability()` asks whether anybody may be
 added: only while access is `invite`, open on a draft, closed once the event is
-cancelled or has started. `getInvitationAvailability()` asks that first, then
+cancelled or its end has passed — a draft's too.
+`getInvitationAvailability()` asks that first, then
 refuses a target who may manage the event or is already on the list.
 `getInvitationRevocationAvailability()` needs `invite` access and the person
 on the list, and nothing else — revoking is not closed by the lifecycle. On any
@@ -1907,15 +2001,15 @@ nobody the server would refuse — but it is a projection of the rule, not the
 authority; the route asks again.
 
 **How the writes are made safe.** `db.events.invite` and
-`db.events.revokeInvitation` change one row, never the whole list — the list
-replacement in `db.events.update` would let two hosts overwrite each other. Each
+`db.events.revokeInvitation` change one row, never the whole list, so two hosts
+cannot overwrite each other. Each
 runs as one transaction that locks the event row with the seat claim's own
 statement, reads the event and its invite list under that lock, re-runs the
 same rule the route ran, and writes. They are **not seat claims** — they write
 no registration and read no count — but sharing the lock means a seat claim,
 which holds it while it reads the invite list, never decides on a list that is
 changing. A duplicate key on the invite row is answered as "already invited",
-and a revoke that deletes nothing as "not invited", rather than as a server
+and a revoke that changes nothing as "not invited", rather than as a server
 error or a silent success.
 
 **Server and client.** `InvitationList` is a Server Component that derives
@@ -1942,7 +2036,8 @@ event's **share link** and changes nothing: no invitation, registration,
 request or seat is written, and there is no schema change.
 
 ```
-POST /api/events/[id]/share-emails/[userId]   email this person the link -> { sent: true }
+POST /api/events/[id]/share-emails/[userId]      email this person the link -> { sent: true }
+POST /api/events/[id]/share-emails/by-username   the same, for an employee by username
 ```
 
 **The link.** `buildEventShareUrl()` in [lib/shareLinks.ts](../lib/shareLinks.ts)
@@ -1957,8 +2052,10 @@ unaffected, and nothing falls back to another origin. Because the link is the
 canonical URL, whoever opens it is answered by `canViewEvent()` as if they had
 typed it: an invite-only event stays a 404 for anyone not on its list.
 
-**The rule.** `getSharingAvailability()` closes sharing on a draft, a cancelled
-event and one that has started, and nothing else; *who* may share is
+**The rule.** `getSharingAvailability()` closes sharing on a draft and nothing
+else: an event that is upcoming, ongoing, over or cancelled may be shared,
+whether or not registration is open, since the page is still there to be read.
+A deleted event is a 404 before the question arises. *Who* may share is
 `canManageEvent()`. On the detail page, `shareState()` asks it on the server
 and hands the header's `ShareMenu` either the finished URL while it is open,
 or the sentence naming the reason — or the "unavailable"
@@ -1967,44 +2064,65 @@ item's note.
 
 **Copy Link.** `ShareMenu` is a client leaf handed the finished URL; it builds
 none and reads no `window.location`. Copying changes no server state, so it
-does not refresh the page. If the clipboard is refused — a denied permission,
-or an origin that is not a secure context — it says so and opens a dialog with
-the URL in a read-only field to copy by hand.
+does not refresh the page. `copyText()` in
+[lib/copyText.ts](../lib/copyText.ts) copies it, in this order:
+
+1. `navigator.clipboard`, where the browser offers it. It does so only in a
+   secure context, which plain `http` on another machine is not — and that is
+   how the organization serves the board.
+2. Where it is missing or refuses, a temporary read-only text field and
+   `execCommand("copy")`. It counts as copied only if that field really held
+   the focus with all of the link selected, because a browser can answer "yes"
+   having copied nothing. The field is then removed, and the focus and any
+   selected text are put back.
+3. If that fails too, the menu says so and opens a dialog with the link in a
+   read-only field to copy by hand.
+
+`execCommand` is deprecated and a browser or a policy may refuse it, so step 3
+is part of the design, not an error case. Nothing reads the clipboard.
 
 **Who can be emailed.** Since M13 S5 the dialog finds recipients through the
 People search with `purpose: "share"`: people `isAddressable()` and
 `canViewEvent()` admit — on an invite-only event its invitees, hosts and
 admins — the caller included, and people with no usable address included
 (M16 S2: the send then says why it was refused); nobody while sharing is
-closed. A result carries a
+closed. That the event is over or cancelled changes none of this: on an
+invite-only one it is still the people who can see it, and a revoked
+invitation no longer counts. A result carries a
 name, initials, an accent and an id or username, never an address. It is a
 projection of the rules, not the authority: the route asks again.
 
 **The routes.** Two since M13 S5 — by id, and by username for an employee —
 which differ only in how they find the recipient and both run `shareEvent()`
-([lib/shareEmail.ts](../lib/shareEmail.ts)). **No body**: the session says who
-is sending, the URL says which event and to whom, and the address, the names
+([lib/shareEmail.ts](../lib/shareEmail.ts)). By id there is **no body**: the
+URL names the person. By username the JSON body is `{ "username": "…" }`, so
+that a username stays out of URLs and logs, and it is read only after steps 1
+and 2. Either way the session says who is sending, the URL which event, and the
+address, the names
 and the link are all read on the server (an employee's from People). In the
 order the code runs them, they refuse with:
 
 1. 404 — the event is missing or the caller may not see it (`getEventForViewer()`);
 2. 403 — the caller may not manage it;
-3. 409 — sharing is closed;
-4. 404 — the recipient is not a person in the product, or is one nobody may
+3. 400 — the by-username body does not name anyone properly;
+4. 409 — sharing is closed (a draft);
+5. 404 — the recipient is not a person in the product, or is one nobody may
    start something new with (`isAddressable()`);
-5. 409 — the recipient cannot see the event (`recipient_cannot_view`), or
+6. 409 — the recipient cannot see the event (`recipient_cannot_view`; the
+   message suggests inviting them first only while they could be), or
    has no plausible address on file (`invalid_recipient_email`, M16-D16);
    being the caller refuses nothing since M16 S2;
-6. 503 — no usable `EVENTS_APP_BASE_URL`;
-7. 409 — the transport's own plausibility check (step 5 already refused
+7. 503 — no usable `EVENTS_APP_BASE_URL`;
+8. 409 — the transport's own plausibility check (step 6 already refused
    anyone it would refuse; kept as the reference implementation's guard);
-8. 500 — the email could not be rendered;
-9. 503 — the mail service or sender is not configured;
-10. 502 — the mail service timed out, was unreachable, or answered with an
+9. 500 — the email could not be rendered;
+10. 503 — the mail service or sender is not configured;
+11. 502 — the mail service timed out, was unreachable, or answered with an
     error.
 
-Steps 7–10 happen inside `sendEventShareEmail()` and `sendMail()`, which return
-a result `shareEvent()` maps to a status. Every refusal before step 10 is
+Both write the same `share.email` audit row, whatever state the event is in.
+Steps 8–11 happen inside `sendEventShareEmail()` and `sendMail()`, which return
+a result `shareEvent()` maps to a status. Every refusal before step 11 is
 decided without contacting the mail service, and neither route writes
 anything. Each operational failure carries a short, fixed message; the mail
 service's status and response stay in the server log. The header comment of
@@ -2102,12 +2220,12 @@ The rest of the rules around it:
   two event rows. Since C5 every runtime registration write takes its event's
   row first, so no transaction holds a registration row while it waits for
   that event's row, and the two cannot form a cycle.
-- **The seed and reset tooling is out of band.** It writes the fixtures —
-  including registrations already `going` — into an empty or just-cleared
+- **The seed is out of band.** It only inserts the fixtures —
+  including registrations already `going` — into an empty
   schema, under its own safety model ([u_environment.md](u_environment.md)).
   Its write transaction takes a lock on the whole events table before it
-  mutates anything, and seed checks the tables are empty under that lock; the
-  schema check, and reset's before-counts, are read beforehand outside it. It
+  writes anything and checks the tables are empty under that lock; the
+  schema check is read beforehand outside it. It
   is bootstrap, not a runtime seat claim, so the seat-taking rule does not
   apply to it.
 - **Capacity lowered by a host is not a seat claim.** M4 lets a host lower
@@ -2145,7 +2263,7 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | Sending a share email, for both share routes | [lib/shareEmail.ts](../lib/shareEmail.ts) — server only |
 | Persistence boundary, ids and timestamps | [lib/db.ts](../lib/db.ts) — server only |
 | SQL and data access | [lib/data/](../lib/data/) — server only; both connection strings and pools in [lib/data/client.ts](../lib/data/client.ts) |
-| Soft deletion, the `DeletedAt IS NULL` read filter and the event-row lock (`lockEvent`) | [lib/data/events.ts](../lib/data/events.ts) |
+| Logical deletion, the `IsActive = 1` read filter, revoking and reactivating an invitation, and the event-row lock (`lockEvent`) | [lib/data/events.ts](../lib/data/events.ts) |
 | Withdraw, reject and remove under the event-row lock (`transitionRegistration`) | [lib/data/registrations.ts](../lib/data/registrations.ts) |
 | The seat-claim protocol — the only runtime path that may produce `going` | [lib/data/seats.ts](../lib/data/seats.ts) |
 | Schema | [migrations/](../migrations/) |
@@ -2154,23 +2272,25 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | Derived event context | [lib/events.ts](../lib/events.ts) — server only |
 | Fixtures / personas | [lib/seed.ts](../lib/seed.ts) |
 | API helpers | [lib/api.ts](../lib/api.ts) |
+| The API boundary: errors, the audit row, and the JSON content type every `POST` declares | [lib/apiHandler.ts](../lib/apiHandler.ts) — server only |
 | API house style, worked example | [app/api/session/route.ts](../app/api/session/route.ts) |
-| Registration writes, and the authorised-mutation example | [app/api/events/\[id\]/registrations/route.ts](../app/api/events/[id]/registrations/route.ts) |
+| Registration writes, and the authorised-mutation example | [app/api/events/\[id\]/registrations/route.ts](../app/api/events/[id]/registrations/route.ts) · withdrawing [.../withdraw/route.ts](../app/api/events/[id]/registrations/withdraw/route.ts) |
 | Approving and rejecting a request | [app/api/events/\[id\]/registrations/\[registrationId\]/approve/route.ts](../app/api/events/[id]/registrations/[registrationId]/approve/route.ts) · [.../reject/route.ts](../app/api/events/[id]/registrations/[registrationId]/reject/route.ts) |
 | Removing and restoring an attendee | [app/api/events/\[id\]/registrations/\[registrationId\]/remove/route.ts](../app/api/events/[id]/registrations/[registrationId]/remove/route.ts) · [.../restore/route.ts](../app/api/events/[id]/registrations/[registrationId]/restore/route.ts) |
-| Inviting a person and revoking an invitation | [app/api/events/\[id\]/invitations/\[userId\]/route.ts](../app/api/events/[id]/invitations/[userId]/route.ts) · writes in [lib/data/events.ts](../lib/data/events.ts) |
+| Inviting a person and revoking an invitation | [app/api/events/\[id\]/invitations/\[userId\]/route.ts](../app/api/events/[id]/invitations/[userId]/route.ts) · [.../by-username/route.ts](../app/api/events/[id]/invitations/by-username/route.ts) · [.../\[userId\]/revoke/route.ts](../app/api/events/[id]/invitations/[userId]/revoke/route.ts) · writes in [lib/data/events.ts](../lib/data/events.ts) |
 | An event's share link, and its origin | [lib/shareLinks.ts](../lib/shareLinks.ts) — server only |
+| Copying text to the clipboard, over HTTPS and plain HTTP | [lib/copyText.ts](../lib/copyText.ts) — client only |
 | The public prefix, and adding it to a URL or taking it off | [lib/basePath.ts](../lib/basePath.ts) (the setting, `withBasePath`, `stripBasePath`, the cookie path; client-safe); links [components/ui/AppLink.tsx](../components/ui/AppLink.tsx), the router and pathname [lib/navigation.ts](../lib/navigation.ts), a page's redirect [lib/redirectTo.ts](../lib/redirectTo.ts); the start-up check in [lib/basePathGuard.ts](../lib/basePathGuard.ts) |
 | Deploying in the organization: the steps, owners, checks, rollback and troubleshooting | [docs/deployment.md](../docs/deployment.md); the templates [.env.example](../.env.example), [.env.development.example](../.env.development.example) and [.env.production.example](../.env.production.example), and the layout check in [lib/envFiles.ts](../lib/envFiles.ts); what has been verified: the matrix in [s_status.md](s_status.md) |
-| Emailing a person an event's link | [app/api/events/\[id\]/share-emails/\[userId\]/route.ts](../app/api/events/[id]/share-emails/[userId]/route.ts) |
+| Emailing a person an event's link | [app/api/events/\[id\]/share-emails/\[userId\]/route.ts](../app/api/events/[id]/share-emails/[userId]/route.ts) · [.../by-username/route.ts](../app/api/events/[id]/share-emails/by-username/route.ts) |
 | Email content, rendering and delivery | [lib/emails/](../lib/emails/) · [lib/services/](../lib/services/) — the latter server only |
 | Email templates, their Outlook constraints and the email palette | [emails/](../emails/) — the headers of [BaseEmail.tsx](../emails/BaseEmail/BaseEmail.tsx) and [BaseEmailStyles.ts](../emails/BaseEmail/BaseEmailStyles.ts) |
-| Event create / edit / publish / cancel / delete | [app/api/events/route.ts](../app/api/events/route.ts) · [app/api/events/\[id\]/route.ts](../app/api/events/[id]/route.ts) · [app/api/events/\[id\]/publish/route.ts](../app/api/events/[id]/publish/route.ts) · [app/api/events/\[id\]/cancel/route.ts](../app/api/events/[id]/cancel/route.ts) |
+| Event create / edit / publish / cancel / delete | [app/api/events/route.ts](../app/api/events/route.ts) · [app/api/events/\[id\]/route.ts](../app/api/events/[id]/route.ts) · [app/api/events/\[id\]/publish/route.ts](../app/api/events/[id]/publish/route.ts) · [app/api/events/\[id\]/cancel/route.ts](../app/api/events/[id]/cancel/route.ts) · [app/api/events/\[id\]/delete/route.ts](../app/api/events/[id]/delete/route.ts) |
 | What a host may set, and the rules it must satisfy | [lib/eventInput.ts](../lib/eventInput.ts) — shared by the form and the routes |
 | The create / edit form | [components/events/EventForm.tsx](../components/events/EventForm.tsx) |
 | Domain model | [lib/types.ts](../lib/types.ts) |
 | User-facing copy | [lib/labels.ts](../lib/labels.ts) |
-| Date formatting and grouping | [lib/date.ts](../lib/date.ts) |
+| Date formatting and grouping, and when an event is over (`hasEnded`) or ongoing (`eventTimingLabel`) | [lib/date.ts](../lib/date.ts) |
 | Design tokens | [app/styles/tokens.css](../app/styles/tokens.css) |
 | Language, direction and fonts | [app/layout.tsx](../app/layout.tsx) — `lang`, `dir` and the font variables · font stack in [app/styles/tokens.css](../app/styles/tokens.css) |
 | UI kit barrel | [components/ui/index.ts](../components/ui/index.ts) |

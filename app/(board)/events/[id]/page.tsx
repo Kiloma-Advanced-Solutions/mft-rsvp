@@ -29,13 +29,13 @@ import { beginPageAudit } from "@/lib/pageAudit";
 import {
   getCancellationAvailability,
   getRegistrationAvailability,
-  getScheduleAvailability,
+  getScheduleLocks,
   getSharingAvailability,
   isHost,
 } from "@/lib/permissions";
 import { getCurrentUser } from "@/lib/session";
 import { buildEventShareUrl } from "@/lib/shareLinks";
-import type { EventRecord, ScheduleLockReason } from "@/lib/types";
+import type { EventRecord, ScheduleLocks } from "@/lib/types";
 
 import styles from "./detail.module.css";
 
@@ -204,7 +204,7 @@ export default async function EventDetailPage({
             endsAt: event.endsAt,
           }}
           initialValues={toFormValues(event)}
-          scheduleLock={scheduleLock(event)}
+          scheduleLocks={scheduleLocks(event)}
         />
       ) : (
         <div className={styles.layout}>
@@ -308,13 +308,12 @@ function isEditing(value: string | string[] | undefined): boolean {
 }
 
 /**
- * Why the form's dates are locked, or `undefined` when they may change. Decided
- * here, on the server, by the same rule the `PATCH` route runs; the form only
- * disables what this says is locked.
+ * Which of the form's dates are locked, and why. Decided here, on the server, by
+ * the same rule the `PATCH` route runs; the form only disables what this says
+ * is locked.
  */
-function scheduleLock(event: EventRecord): ScheduleLockReason | undefined {
-  const availability = getScheduleAvailability(event, Date.now());
-  return availability.state === "locked" ? availability.reason : undefined;
+function scheduleLocks(event: EventRecord): ScheduleLocks {
+  return getScheduleLocks(event, Date.now());
 }
 
 /** Plain text, with blank lines separating paragraphs — see `EventRecord`. */

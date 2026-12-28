@@ -5,6 +5,49 @@ progresses — it is current state, not a changelog.
 
 ## Active milestone
 
+**Organizational compliance** (approved 2026-12-24) — on
+`yardenah/organizational-compliance-fixes`, created from `b7e2318`. One body of
+work in six slices, going out as **one consolidated deployment**.
+
+| Slice | What | State |
+| --- | --- | --- |
+| 1 | Logical deletion: `IsActive`, migration `0006` | approved |
+| 2 | No physical deletion: no reset, insert-only seed, `check:tsql` refuses it | approved |
+| 3 | `DELETE` routes become `POST`; every `POST` declares JSON | approved |
+| 4 | Copy Link over plain HTTP | approved |
+| 5 | Sharing past and cancelled events; events active until their end; "מתקיים כעת" | approved |
+| 6 | This documentation, and four small corrections after it | approved |
+| — | Email recipients in BCC, an organizational requirement (2026-12-28) | approved |
+
+Why: [dec_log.md](dec_log.md), 2026-12-27 (nine entries) and 2026-12-28. How to deploy it:
+[docs/deployment.md](../docs/deployment.md) "The pending release".
+
+- **Nothing is committed, pushed or deployed.** Migration `0006` is applied to the
+  external DEV database only (2026-12-27).
+- **Verified, slice by slice, as each was finished:** the check chain of the time;
+  deletion, revoking and inviting again against the real external DEV database;
+  the screens in a browser as personas, at the root and under the prefix through
+  a throwaway proxy that refuses `DELETE`; pasted links on a plain-HTTP address in
+  Chrome, Chromium and WebKit; the emails against a mock, none sent. "מתקיים כעת"
+  is covered by `check:dates` only, which the owner accepted as enough.
+- **Reviewed as a whole (2026-12-28):** the complete diff against `b7e2318`, with
+  a second, independent reading of the code. No functional defect was found. Two
+  comments the release had made inaccurate were corrected. The full chain in
+  [CLAUDE.md](../CLAUDE.md) passes on the result, with production builds at the
+  root and under `/MFT_EventsBoard`. The chain uses no
+  database, browser or email.
+- **Left as they are, both harmless:** a draft published in the exact millisecond
+  of its start is let through, because `isPast()` is strict and the lifecycle is
+  not; and a comment in `claimSeat` ([lib/data/seats.ts](../lib/data/seats.ts))
+  still says withdrawing takes no lock, untrue since C5.
+- **Not verified:** anything in the organization (V37–V41 below, and V21 for a
+  delivered email).
+- **Next, each on its own approval:** commit, push and a pull request; its
+  review and merge; then one deployment package.
+- **For that package:** what differs in the organization, and the files its last
+  package did not carry over, are in the runbook, "Where the organization
+  differs from this repository".
+
 **M16, local testing, email configuration and branding** — two PRs, with
 slices written PR1-S1–S3 and PR2-S1–S3 ([TASKS.md](../TASKS.md) "M16";
 decisions in [dec_log.md](dec_log.md), 2026-12-13 and 2026-12-14).
@@ -73,8 +116,8 @@ decisions in [dec_log.md](dec_log.md), 2026-12-13 and 2026-12-14).
   into `yardenah/events-board` (`73db907`, 2026-12-15).**
 - **The space before the time in that email's "התחלה" and "סיום" rows**
   (2026-12-17) — on `yardenah/multi-day-email-spacing-fix`, created from
-  `3441bc7`. **Implemented, verified and approved by the owner; it merges into
-  `yardenah/events-board` through its own pull request and is not merged yet.**
+  `3441bc7`. **Implemented, verified, approved by the owner and merged as PR #66
+  (`beed6a2`).**
   The organization already runs the same two lines of code, committed there by
   the owner after seeing them work in its Outlook
   ([dec_log.md](dec_log.md), 2026-12-17). Only this repository has the comments,
@@ -90,8 +133,9 @@ decisions in [dec_log.md](dec_log.md), 2026-12-13 and 2026-12-14).
 M16 is not complete.
 
 **The public prefix** (2026-12-23) — on `yardenah/public-prefix-management`,
-created from `beed6a2`. **Implemented and verified locally; not committed, not
-approved, not run in the organization.** Two changes, kept apart
+created from `beed6a2`. **Merged as PR #67 (`b7e2318`) and deployed by the owner
+to the organization's DEV,** where the board opens at its full address. Not every
+navigation or session-expiry case has been tried there. Two changes, kept apart
 ([dec_log.md](dec_log.md), 2026-12-23, five entries):
 - **The rename** `/MFT_Events` → `/MFT_EventsBoard` in current settings,
   instructions, comments and checks. The organization had already made it by
@@ -105,7 +149,7 @@ approved, not run in the organization.** Two changes, kept apart
 - **Deferred by the owner, not started:** signing in again in the background so
   that unsaved input survives, and three older gaps found on the way; both under
   "Known limitations".
-- **Outstanding:** whether ordinary clicks work on DEV with prefixed links
+- **Outstanding:** whether every kind of click works on DEV with prefixed links
   (V3). A synthetic test of Next's navigation headers failed there, and nobody
   knows yet which header or parameter is altered, or by what. No setting was
   changed because of it.
@@ -178,7 +222,7 @@ deployed ([dec_log.md](dec_log.md), 2026-12-09, "M15", and 2026-12-10, "M15
 targeted verification and approval"). Three env
 files (`.env`, `.env.development`, `.env.production`) replace `.env.local`,
 with the database settings in `.env` only and the layout enforced by the
-application and every database script; seed and reset need
+application and every database script; the seed needs
 `EVENTS_FIXTURE_DATABASE=yes` in `.env`; `EVENTS_AUTH_MODE` (`iis` default,
 `local`, `personas`) decides the identity source instead of `next dev`.
 Verified locally and against the shared external DEV database (V34–V35
@@ -317,14 +361,14 @@ there.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | V1 | IIS **replaces** a browser-sent `Authorization` header, POST included | Open | Only simulated locally (S2–S6); never exercised through IIS | A request through IIS naming someone else acts as the signed-in person | Org (E2) | Tester, Ops | Deployment done | Blocker |
 | V2 | Next.js reachable only through IIS | Open | Depends on the host and network (ORG-5) | A direct request from another machine gets no connection | Org (E1) | Ops | — | Blocker |
-| V3 | The board works under `/MFT_EventsBoard` with the prefix removed before Next.js, and clicks keep it | **Open; partly observed on DEV (2026-12-23):** page requests work without `basePath`, so Next.js receives paths without the prefix. This replaces the earlier assumption that IIS preserves it | The explicit prefix has not run on DEV; that AuthProxy removes the prefix is inferred; a synthetic test of Next's navigation headers failed there, unexplained | Links, filters, Create, Back and Forward stay under the prefix by clicking; other casings recorded | Org (D3, E3) | Ops, tester | — | Blocker |
+| V3 | The board works under `/MFT_EventsBoard` with the prefix removed before Next.js, and clicks keep it | **Open; partly observed on DEV (2026-12-23):** page requests work without `basePath`, so Next.js receives paths without the prefix. This replaces the earlier assumption that IIS preserves it. Since then the owner deployed the explicit prefix to DEV and the board opens at its full address | The clicks below are not recorded one by one; that AuthProxy removes the prefix is inferred; a synthetic test of Next's navigation headers failed there, unexplained | Links, filters, Create, Back and Forward stay under the prefix by clicking; other casings recorded | Org (D3, E3) | Ops, tester | — | Blocker |
 | V4 | Relative `Location` headers reach the browser unchanged | Open | Same; a change would break sign-in | Sign-in redirects through IIS land back on the page | Org (E3) | Tester | — | Blocker |
 | V5 | The identity IIS sends: `DOMAIN\username` or bare, the `EVENTS_IIS_DOMAIN` value, and that the username is the person's `People.UserName` (compared without regard to case) | Open | S3's tests simulate the header | A real employee signs in under their People name | Org (A3, E3) | Ops, tester | — | Blocker |
 | V6 | What IIS and any proxy log: query strings, request bodies (the search text and by-username usernames travel in bodies), cookies, `Authorization` | Open | Outside the application; nothing here can promise a body is never logged | Ops's description of the logged fields; your written acceptance of anything sensitive | Org (E5) | Ops, you | — | Blocker |
 | V7 | Production SQL Server 2008 R2 target: version, driver, TLS and TDS connection | Open | Only Azure SQL DEV so far | `db:check` against the production target | Org (B1) | DBA | Your approval to connect | Blocker |
-| V8 | Grants of the board's **two SQL logins** (M14-D5: the Events login, one for the application and migrations as M13-D-S7-8, with no People access; the People login, SELECT only on People) — originally M13's one login: SELECT only on People; the application's Events permissions; the runner's and migration 0005's permissions (B2); no `sysadmin`, `db_owner` or `db_ddladmin`. Separately, `INSERT` and `UPDATE` on `Events_UserRoles` for the permissions application's login | Open | The organization's existing login is not known to hold every B2 permission (ORG-11). The DEV login is `db_owner` and can write People (M13-D16), so DEV says nothing about production; the application never writes People, and `check:tsql` refuses a write through the interpolated People name | The DBA's record of the login's effective permissions against B2; `db:check` "People permissions" = SELECT only (since the PR #57 review, only an explicit SELECT 1 with INSERT, UPDATE and DELETE 0; an unknown answer is a FAIL, and how 2008 R2 answers for People in another database is not yet seen) and "CREATE TABLE permission" OK, with `db_owner` and `db_ddladmin` false or explicitly accepted by you; E4 exercising the actions | Org (B2) | DBA | Your approval for any grant or revocation | Blocker |
+| V8 | Grants of the board's **two SQL logins** (M14-D5: the Events login, one for the application and migrations as M13-D-S7-8, with no People access; the People login, SELECT only on People) — originally M13's one login: SELECT only on People; the application's Events permissions; the runner's and migrations 0005's and 0006's permissions (B2); no `sysadmin`, `db_owner` or `db_ddladmin`, and since 2026-12-27 no `DELETE` on the board's tables. Separately, `INSERT` and `UPDATE` on `Events_UserRoles` for the permissions application's login | Open | The organization's existing login is not known to hold every B2 permission (ORG-11). The DEV login is `db_owner` and can write People (M13-D16), so DEV says nothing about production; the application never writes People, and `check:tsql` refuses a write through the interpolated People name | The DBA's record of the login's effective permissions against B2; `db:check` "People permissions" = SELECT only (since the PR #57 review, only an explicit SELECT 1 with INSERT, UPDATE and DELETE 0; an unknown answer is a FAIL, and how 2008 R2 answers for People in another database is not yet seen) and "CREATE TABLE permission" OK, with `db_owner` and `db_ddladmin` false or explicitly accepted by you; E4 exercising the actions | Org (B2) | DBA | Your approval for any grant or revocation | Blocker |
 | V9 | Production People name, its six columns and `IsActive` as `bit`, and People's `UserName` collation equal to the Events database's | Open | A mismatch makes sign-in and the role match compare usernames by two collations, and stops index seeks on People for every user read (B3); a missing column or a non-`bit` `IsActive` is a `db:check` `FAIL` since the final review (R3) | `db:check` exits 0 with no `FAIL`; People lines OK, collations equal | Org (B1, B3) | DBA | Your approval to connect | Blocker |
-| V10 | Migration 0005 on production: 0005 the only pending migration, precondition, backup, apply, catalog check | Open; applied and verified on DEV only (2026-11-23) | Never run on SQL Server 2008 R2; the precondition's refusal path never exercised | `--status`, a backup id, exit 0, the catalog checks | Org (B3, B4, C1, C2) | DBA | Your approval for each of the backup and the run; window agreed | Blocker |
+| V10 | Migration 0005 on production: pending as B3 finds it (0006 follows it, V37), precondition, backup, apply, catalog check | Open; applied and verified on DEV only (2026-11-23) | Never run on SQL Server 2008 R2; the precondition's refusal path never exercised | `--status`, a backup id, exit 0, the catalog checks | Org (B3, B4, C1, C2) | DBA | Your approval for each of the backup and the run; window agreed | Blocker |
 | V11 | The environment files for build, start and the database scripts (since M15: `.env` and `.env.production` on a host, the database settings in `.env` only, no `.local` file); nothing in PM2; the same base path at build and start; no `$` in values, checked by the operator in each populated file | Verified locally with dummy values (2026-11-30, S7, for the single `.env.local` of the time; 2026-12-09, M15, for the three-file layout and its guards — `check:env`, real starts); open on the host | PM2, the host's OS and Windows line endings untested; the `$` rule is a documented limitation (V28) that only the real values can satisfy | D1 manifest shows `/MFT_EventsBoard`; each process logs `app.started`, `auth.mode` `iis` and no `config.base_path_mismatch` or `config.env_layout`; the operator's check that no value contains `$` | Org (D1, D2) | Ops | — | Blocker |
 | V12 | One session secret for every PM2 process; `NODE_ENV=production`; `kill_timeout` of at least 1.6 s; log paths and rotation | Open | The repository has no PM2 configuration | Ops's PM2 settings; sign-in survives requests served by different processes | Org (D2) | Ops | — | Blocker (secret, `NODE_ENV`); the rest go-live gate |
 | V13 | Personas and fixtures absent from a production build | Verified locally: S2, S5 and S6 production builds, your own check on 2026-11-29, the V20 run on 2026-11-30 (persona route 404 for GET and POST, a signed persona token refused, fixtures neither invitable nor shareable), and since the final review (I1) also for a production build started with `NODE_ENV=development` (persona route 404, no-cookie pages to `/api/user`, a missing identity refused; before the fix it answered 401 and offered personas) | Not yet seen in the organization | No switcher; `/MFT_EventsBoard/api/session` answers 404 | Org (E3) | Tester | — | Blocker |
@@ -335,7 +379,7 @@ there.
 | V18 | A successful invitation by username, and the locally verifiable part of a share by username, under `/MFT_Events` | **Verified on DEV, local production build (2026-11-30)**; accepted by you 2026-11-30 | — (email delivery stays V21) | Recorded: invite and share searches; invitation by username 201 on PersonID 28185's existing row, exactly one invitation, no new `Events_Users` row; duplicate (both routes), self, unknown, malformed, empty and fixture refused; revoke and re-invite by id; shares by username and by id 503 `email_not_configured` after the server logged `mail.not_configured` (`no_api_url`), which comes only after the email rendered; the link `http://127.0.0.1:3001/MFT_Events/events/<id>` on the host's page and in an isolated render of the real template, prefix once ([dec_log.md](dec_log.md), 2026-11-30, "M13 V18–V20") | DEV (A5.1) | Dev | Done under your approval of 2026-11-30 | Pre-PR |
 | V19 | A share to an eligible employee with no `Events_Users` row, creating no row | **Verified on DEV, local production build (2026-11-30)**; accepted by you 2026-11-30 | — | Recorded: the recipient, a People test record with no row, refused on the invite-only event (409 `recipient_cannot_view`); after the switch to public, offered by the share search by username only and shared to 503 `email_not_configured`; no `Events_Users`, role, invitation or registration row for them before, during or after; the audit rows carry no subject ([dec_log.md](dec_log.md), 2026-11-30, "M13 V18–V20") | DEV (A5.2) | Dev | Same | Pre-PR |
 | V20 | The production build driven over HTTP by an organizational test employee who manages an event | **Verified on DEV, local production build (2026-11-30)**; accepted by you 2026-11-30 | — (real IIS is V1–V5) | Recorded: PersonID 28187 with a temporary `organizer` role row (removed afterwards) signed in through `/MFT_Events/api/user`, created, edited and published the dedicated event and managed its invitations and shares; refused: a member (PersonID 28185) on nine management actions, 28187 on another organizer's event, a missing identity, a mismatched identity, a persona token, the persona route, unprefixed paths; audit actor and subject as expected; no identity in any log line ([dec_log.md](dec_log.md), 2026-11-30, "M13 V18–V20") | DEV (A5.3) | Dev | Same | Pre-PR |
-| V21 | A delivered share email | Open | No mail service locally, and it is reachable only inside the organization's network. A share by username to an invited test employee passed every check live (recipient resolved, able to see the event, link built, email rendered) and stopped at 503 `email_not_configured`, writing only its audit row — not evidence of delivery | One message received by a recipient you approve, with its audit row and `mail.*` log lines | Org (E6) | Tester, mail service owner | Your approval of the recipient | Open, not blocking: not a blocker for S7, the PR, merge, deployment or go-live (decision S7-4); required before claiming the email integration works |
+| V21 | A delivered share email | Open | No mail service locally, and it is reachable only inside the organization's network. A share by username to an invited test employee passed every check live (recipient resolved, able to see the event, link built, email rendered) and stopped at 503 `email_not_configured`, writing only its audit row — not evidence of delivery | One message received by a recipient you approve, sent by a build that puts the recipient in BCC (2026-12-28), with its audit row and `mail.*` log lines | Org (E6) | Tester, mail service owner | Your approval of the recipient | Open, not blocking: not a blocker for S7, the PR, merge, deployment or go-live (decision S7-4); required before claiming the email integration works |
 | V22 | Production People size, and the search's performance on it | Open | The search reads all of People by name; DEV numbers are below | A timing on production | Org (B3, E4) | Tester, DBA | — | Open, not blocking |
 | V23 | Whether production holds the five fixture rows | Open | Unknown; if it does, they are shown where they already appear, but nothing new can be started with them outside `next dev` (S5, D2) | Recorded in B3 | Org (B3) | DBA | — | Open, not blocking |
 | V24 | Three eligible People usernames outside the accepted pattern (two with Hebrew letters, one with a `#`; counted by `npm run db:check`), refused as not eligible | Open | A data question for People's owner (S3, C4); the pattern was not widened | An answer; the pattern unchanged until then | — | People's owner | — | Open, not blocking |
@@ -347,10 +391,20 @@ there.
 | V30 | Offline readiness in the repository: fonts served locally with their licences; telemetry off in the production template; no other build- or run-time internet dependency | **Implemented locally and accepted by you** (final review R2, 2026-11-30; accepted 2026-12-01, committed locally) | — | `app/fonts/` (five Google Fonts web subsets, byte-identical to those `next/font/google` downloaded, and two OFL licences); `NEXT_TELEMETRY_DISABLED=1` in `.env.deployment.example`, read by `next build` from `.env.local` (since M15: pre-filled in `.env.example`, read from `.env`); inspection: the only other outbound requests are the internal mail service and SQL Server; external URLs in the build are documentation strings and source-map paths only | Local | Dev | — | Pre-PR |
 | V31 | A production build with no network access | **Verified locally on macOS** (2026-11-30): a clean copy, a fresh home directory and a scratch `.env.local` from the template with dummy values, built inside a macOS process sandbox that refuses every IP connection; unchanged HEAD as the control failed there ("Failed to fetch Rubik/Geist Mono from Google Fonts"), the corrected tree built with exit 0 and no telemetry notice; started in a sandbox allowing only loopback, it served the page, CSS and the five fonts from `/MFT_Events/_next/static/media/`, the browser requested nothing from any other host, and Rubik's glyph widths for Hebrew, Latin and Latin Extended at weights 300–700, and Geist Mono's, equalled the HEAD build's | macOS, not Windows; the sandbox is not the organization's network; says nothing about Windows binaries, the transfer or PM2 | — | Local | Dev | — | Pre-PR |
 | V32 | The offline Windows deployment: preparation on a connected Windows computer matching the host (A6), the transfer, `npm ls --all` and the build on the host without internet (D1), start under PM2 (D2), fonts and assets served locally (E3) | Open | The host's Windows version and CPU architecture, its Node.js version and the preparation computer are not yet confirmed (ORG-1, ORG-2, ORG-18); PM2's availability on the host is unknown (ORG-4); never run on Windows | A6 recorded (commit, Node version, architecture, `npm ls --all` exit 0 on both sides); D1 build exit 0 inside the network; D2 `app.started`; E3 network panel shows only the board's own address | Org (A6, D1, D2, E3) | Ops | — | Blocker |
-| V33 | M14: People and Events on two SQL Server instances — the People pool reaching SQL Server 2008 R2 (TLS, TDS) and running the user read's `VALUES` constructor and the search there; the Events pool on SQL Server 2022 `EventsBoard`; `db:check` "different servers" and "username collation" OK; a fresh-installation run of 0001–0005 (C-fresh) | Open; on DEV only with both strings equal (2026-12-07): two pools on one database, not two servers | DEV proves the split, not the servers; collations verified by hand as `Hebrew_CI_AS` on both | `db:check` exit 0 with both sections on their own servers; C-fresh's `--status`; E3–E4 sign-in and user reads | Org (B1–B3, C-fresh, E3–E4) | DBA, Ops | Your approval to connect and to migrate | Blocker |
-| V34 | M15: the three-file layout and its guards — the app stops at start (`config.env_layout`) and every `db:*` script refuses before connecting when a `.local` file exists or a mode file sets a database setting; seed and reset refuse without `EVENTS_FIXTURE_DATABASE=yes` in `.env`; Git ignores every real env file | **Verified locally** (2026-12-09): `check:env` 42/42 in scratch directories with dummy values (no case connects); **2026-12-10**, after PR #60's Copilot review, 58/58: seed and reset refuse an inherited connection string that differs from `.env`'s, and every name comparison ignores letter case as Windows does (Windows' own semantics reasoned from Next's loader, not run on Windows; the case-insensitive file system tested on macOS); a real `next start` with a stray `.env.local` exited with `config.env_layout`; `next build`/`next start` read the base path from `.env.production` while `next dev` read it (empty) from `.env.development` | Next.js's own precedence is verified by real starts, not re-implemented; Windows untested | On the host: the moved files, the start-up log, `db:seed` refusing (docs/deployment.md, "Moving from `.env.local`") | Org (D1, D2) | Ops | — | Blocker |
+| V33 | M14: People and Events on two SQL Server instances — the People pool reaching SQL Server 2008 R2 (TLS, TDS) and running the user read's `VALUES` constructor and the search there; the Events pool on SQL Server 2022 `EventsBoard`; `db:check` "different servers" and "username collation" OK; a fresh-installation run of 0001–0006 (C-fresh) | Open; on DEV only with both strings equal (2026-12-07): two pools on one database, not two servers | DEV proves the split, not the servers; collations verified by hand as `Hebrew_CI_AS` on both | `db:check` exit 0 with both sections on their own servers; C-fresh's `--status`; E3–E4 sign-in and user reads | Org (B1–B3, C-fresh, E3–E4) | DBA, Ops | Your approval to connect and to migrate | Blocker |
+| V34 | M15: the three-file layout and its guards — the app stops at start (`config.env_layout`) and every `db:*` script refuses before connecting when a `.local` file exists or a mode file sets a database setting; seed and reset (the reset is gone since 2026-12-27) refuse without `EVENTS_FIXTURE_DATABASE=yes` in `.env`; Git ignores every real env file | **Verified locally** (2026-12-09): `check:env` 42/42 in scratch directories with dummy values (no case connects); **2026-12-10**, after PR #60's Copilot review, 58/58: seed and reset refuse an inherited connection string that differs from `.env`'s, and every name comparison ignores letter case as Windows does (Windows' own semantics reasoned from Next's loader, not run on Windows; the case-insensitive file system tested on macOS); a real `next start` with a stray `.env.local` exited with `config.env_layout`; `next build`/`next start` read the base path from `.env.production` while `next dev` read it (empty) from `.env.development` | Next.js's own precedence is verified by real starts, not re-implemented; Windows untested | On the host: the moved files, the start-up log, `db:seed` refusing (docs/deployment.md, "Moving from `.env.local`") | Org (D1, D2) | Ops | — | Blocker |
 | V35 | M15: authentication modes — `iis` (default) under `next dev` and `next start` with no development exemption; `local` and `personas` only on a genuine development server (**superseded for `local` by M16 S3**: `local` is now accepted under a production build, re-verified 2026-12-13, see [dec_log.md](dec_log.md) "M16"); a production build refusing `personas` even when started with `NODE_ENV=development`; the local-mode tripwires (`Authorization` header, non-loopback `Host`); cross-mode sessions refused | **Verified locally** (2026-12-09): `check:auth` 548/548; `next dev` in each mode with simulated headers and synthetic usernames; production builds in `local` and `personas` (started normally and with `NODE_ENV=development`) and in `iis` under `/MFT_Events`. **2026-12-10:** a real People account (named by you) signed in through `local` mode under `next dev` against the shared external DEV database — eligible, a one-hour session, role `member`, the board and an event page served, an authenticated API request reaching its handler, both tripwires refusing that session; the same account through a simulated IIS header on a `/MFT_Events` production build in `iis` mode; share links `http://localhost:3000/events/<id>` from `.env.development` and `http://company/MFT_Events/events/<id>` from `.env.production` (the latter computed under Next's env loader, as only managers see the link and no role was granted) | Not on an organizational workstation or the organization's DEV; the residual risks of `local` mode are documented and accepted, not removed | On DEV/QA/Prod only `iis` (E3's `auth.mode` line) | Org (E3) | Ops | — | Blocker (E3) |
 | V36 | M15: an organizational workstation in `local` mode against the organization's DEV databases | Open | Whether workstations may reach the organization's DEV databases (network, logins) is the organization's | A sign-in as the developer's own account; the `auth.mode` warning; refusal of a request through any other host name | Org | Dev, DBA | The organization's approval to connect | Not a go-live blocker |
+
+Added for the pending release, 2026-12-27:
+
+| # | Item | Status | Why it is open | Evidence that closes it | Where (step) | Who | Approval or dependency | Class |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| V37 | Migration 0006 with the old build stopped, and no older build started afterwards | Open; applied and verified on the external DEV only (2026-12-27) | Never run on a real SQL Server or on the organization's table names; which migrations its databases record is unknown | `--status` before and after, a backup id, the catalog checks | Org (B3, B4, C1, C2) | DBA, Ops | Your approval for the backup and the run | Blocker |
+| V38 | Deleting, withdrawing and revoking through the organization's front end as `POST`, `PATCH` still passing, and `Content-Type: application/json` arriving on requests with no body | Open; shown locally through a throwaway proxy that refuses `DELETE` | What answered 405 on DEV has not seen the new requests | Each action done by clicking, no 405 or 415 | Org (D3, E4) | Ops, tester | Test events you approve | Blocker |
+| V39 | Copy Link in the organization's browser over HTTP | Open; pasted correctly from a plain-HTTP address in Chrome, Chromium and WebKit locally | A browser version or policy may refuse it; the dialog then opens | The pasted link equals the event's address | Org (E4) | Tester | — | Go-live gate |
+| V40 | Sharing an event that is over or cancelled, and an event in progress: its section, "מתקיים כעת", registering, its dates | Open; verified locally | Not seen in the organization, nor under its server's clock and time zone | E4 recorded | Org (E4) | Testers | Test events you approve | Go-live gate |
+| V41 | The Events login holds no `DELETE` | Open | What it holds is not known; nothing was changed | The DBA's record | Org (B2) | DBA | Your approval for the change; after this release runs | Open, not blocking |
 
 Known limitations from M13 that are facts rather than checks:
 
@@ -507,24 +561,28 @@ the server.
 
 Hosts act too. A host can **create** an event, **edit** it in place, **publish**
 a draft and **delete** it (M4), **decide the requests on it** (M5),
-**cancel** a published event that has not started yet (M7), **remove** a
+**cancel** a published event that is not over yet (M7), **remove** a
 confirmed attendee or **restore** a removed one on an `approval` or `invite`
 event (M8), **invite** existing people to an invite-only event or
-**revoke** their invitations (M9), and **share** a published event that has
-not started (M10).
+**revoke** their invitations (M9), and **share** any event but a draft (M10).
 
-Since C4, a new or moved start must be in the future, a draft whose start has
-passed cannot be published until it is moved, and a published event that has
-started or a cancelled one keeps its dates — the form shows them disabled and
-says why. The rules are in [TASKS.md](../TASKS.md) §4 "Scheduling". The form's
+An event is active until its **end**: while it is going on it stays among the
+upcoming ones, takes registrations, and its page says "מתקיים כעת".
+
+A new or moved start must be in the future (C4), and a draft whose start has
+passed cannot be published until it is moved. A published event keeps its start
+once it starts and its end once it ends, and a cancelled one keeps both — the
+form shows a locked date disabled and says why. The rules are in [TASKS.md](../TASKS.md) §4 "Scheduling". The form's
 dates are Jerusalem's on any computer, and a date nobody changed stays exactly as
 stored.
 
-Since C5, deleting an event is **soft**. The event row
-stays, stamped with `DeletedAt`, and from then on it does not exist for anyone
+**Nothing is physically deleted.** Deleting an event sets it inactive
+(`IsActive`): the row
+stays, and from then on it does not exist for anyone
 — absent from the board, a 404 on its page and on every route, admins
 included. Its registrations, co-hosts and invitations stay in the database,
-unreachable. Nothing restores or purges a deleted event. How it works is in
+unreachable. Nothing restores or purges a deleted event. A revoked invitation's
+row stays the same way. How it works is in
 [a_system.md](a_system.md) "Data layer" and "Managing events"; why, in
 [dec_log.md](dec_log.md).
 
@@ -556,7 +614,7 @@ A host's "Who is going" carries a remove action beside each confirmed attendee
 the host may currently remove, and a separate group of the people who were
 removed, each with a restore action. A removed person cannot register again on
 their own while the event is `approval` or `invite` — only a host can restore
-them, and only while the event is published, has not started and has room —
+them, and only while the event is published, is not over and has room —
 but if the event is switched to `open`, ordinary registration is their way
 back. Like the queue,
 that host view is built only for people who may manage the event; everyone
@@ -573,11 +631,13 @@ back to `invite`. Like the queue, the list is built only for people who may
 manage the event; an invitee sees nothing of it.
 
 From the Share menu in the event's header, a host can **copy the event's
-link** — with the URL shown in a read-only field if the clipboard is refused —
+link**, over plain HTTP too — with the URL shown in a read-only field if the
+browser refuses —
 and **email it** to people picked from everyone who can already see the event.
 The link is the event's own page and grants nothing: an invite-only event
 stays a 404 for anyone not on its list, and nothing is invited, registered or
-written. On a draft, a cancelled event or one that has started, the Share menu
+written. An event that is over or cancelled can be shared too, and the email
+about a cancelled one says so. On a draft the Share menu
 says why sharing is closed instead. How it fits together is in [a_system.md](a_system.md) "Sharing
 events".
 
@@ -668,8 +728,8 @@ From C5's scope — why each was decided is in
 
 - **No restore and no recycle bin.** A deleted event cannot be brought back
   through the product.
-- **No retention period and no purge.** Deleted rows and their children stay
-  until a development reset removes everything.
+- **No retention period and no purge.** Deleted rows and their children stay for
+  good; there is no reset.
 - **No admin view of deleted events.** Deletion hides an event from admins too.
 - **No new event status.** Deleted is not a lifecycle state; it is the event
   ceasing to exist for every reader.
@@ -685,8 +745,9 @@ not implemented in this milestone:
   there is nothing to revoke or regenerate.
 - **No access through sharing.** Copying or emailing a link invites nobody,
   registers nobody and takes no seat.
-- **No sharing a draft, a cancelled event or one that has started.**
-- **No emailing someone who cannot see the event**, and no emailing oneself.
+- **No sharing a draft.**
+- **No emailing someone who cannot see the event.** (Emailing oneself is allowed
+  since M16.)
 - **No send history in the product and no notification record.** The
   product shows nothing about who shared what with whom. Since M12 the audit
   log records each email-share request -- who, which event, which recipient,
@@ -710,7 +771,7 @@ From M9's scope — why each was decided is in [dec_log.md](dec_log.md):
   already a user — the product has no way to create one.
 - **No changing a dormant list.** While the event is not invite-only, its list
   is read-only: nothing can be added or revoked until access is `invite` again.
-- **No inviting to a cancelled event or one that has started.** Revoking stays
+- **No inviting to a cancelled event or one that is over.** Revoking stays
   open there, so an invitation revoked then cannot be given back.
 - **No inviting during event creation.** The list is managed on the detail page
   only.
@@ -740,8 +801,7 @@ From M7's scope — why each was decided is in [dec_log.md](dec_log.md):
 
 - **No restore.** Cancelling is terminal; nothing un-cancels an event, and
   editing a cancelled one leaves it cancelled.
-- **No cancelling a draft or an event that has already started.** Only a
-  published event that has not started may be cancelled.
+- **No cancelling a draft or an event that is over.**
 - **No registration rewrite.** Cancelling changes no registration row.
 - **No cancellation metadata in the product.** Nothing stores why an event
   was cancelled. Since M12 the audit log records who cancelled it and when,
@@ -900,11 +960,9 @@ it. Seat claims for one event serialize on its row. See
 C6 relies on an invariant nothing in the database enforces: no host holds a
 registration on an event they host.
 
-- **The seed.** The fix to `lib/seed.ts` is on C6's branch. Until it reaches
-  `yardenah/events-board`, a `db:reset` from the older integration version
-  would recreate the one legacy host registration it carried.
 - **Older builds.** A pre-C6 build of the application writing to the DEV
-  database could create new host registrations. Either case over-counts that
+  database could create new host registrations (and must not run there at all
+  since migration `0006`). That over-counts the
   host, erring towards "full"; DEV's existing ones were removed once (see
   [dec_log.md](dec_log.md)), and one on a soft-deleted event was kept.
 - **Co-hosts** are verified by pure rule checks and on a past seeded event,
@@ -938,10 +996,11 @@ Azure SQL DEV, which runs `READ_COMMITTED_SNAPSHOT` and optimized locking. It
 relies on `UPDLOCK` and lock ordering, both available on 2008 R2, but has not
 been run against a real 2008 R2 server.
 
-Migration `0003` is applied to the shared DEV database, so any build of the
-application that predates C5 — another worktree's dev server, an unmerged
-branch — still reads soft-deleted events as live and still hard-deletes. Only
-code that includes C5 hides them.
+Migration `0006` is applied to the shared DEV database, so **a build without
+`IsActive` must not run against it** — another worktree's dev server, the
+integration branch until this work is merged. It would count revoked invitations
+as standing, physically delete the row when it revokes one, and fail to delete an
+event. A build from before C5 would try to delete events physically as well.
 
 Concurrent edits to the same event are last-write-wins: `EventRecord` carries no
 version, so M4 did not attempt optimistic concurrency, and M6 kept that. Named,
@@ -958,27 +1017,17 @@ From the form, an event cannot be moved between autumn's two 01:30s: both read
 the same, so the stored one is kept. A time the spring change skips is saved an
 hour later without a message. Both accepted by the owner on 2026-12-16.
 
-An event over several days counts as past from its start: it moves to "עברו",
-is labelled "עבר" and closes registration while it is still running. So does any
-other event in progress. Deferred by the owner to a pull request of its own on
-2026-12-16. What the investigation found, for that task:
-- The board's sections, the "עבר" badge and the headcount read
-  `isPast(event.startsAt)` directly; every action rule in
-  [lib/permissions.ts](../lib/permissions.ts), and publishing, reads the same
-  predicate. The board can move to the end time on its own, leaving `isPast` and
-  the rules as they are.
-- The board's two ordering helpers also order the cancelled section, so they
-  would have to be separated. The empty past section says events move there when
-  they start, and six messages say "האירוע כבר עבר" of an event that has only
-  started.
-- Proposed, **not decided**: an event is past once it has ended, and
-  registration still closes at the start.
-- Open, **not decided**: the badge of an event in progress; where it sorts, and
-  whether a weeks-long one may stay first; a draft whose start has passed but
-  not its end; and the relative day on its page, "אתמול" on the second day.
+Nothing on a page moves by itself when an event starts or ends: its section, its
+"מתקיים כעת" and its buttons change at the next navigation or refresh, and the
+server refuses what has closed meanwhile. An event of several weeks stays at the
+top of the upcoming ones for as long as it runs, since they are sorted by start.
 
-A request left pending on an event that has been cancelled or has already
-started can no longer be decided by anyone, which is the accepted cost of
+The lifecycle and date rules are checked before the write, not under a lock, so a
+request that passes just before an event ends may be stored just after. Only
+seat-taking and invitations ask again under the event's lock.
+
+A request left pending on an event that has been cancelled or is
+over can no longer be decided by anyone, which is the accepted cost of
 closing decisions the same way registration closes. Likewise, a `going`
 registration on such an event cannot be withdrawn by its owner. Since M7 a host
 can cancel an event in the product, so the cancelled case is reached through
@@ -990,16 +1039,16 @@ Restoring gives a removed attendee their place back, not their access. If an
 access change or a revoked invitation has since hidden the event from them, the
 host's list warns about it on their row, `removed` or, once restored, `going`.
 The fix is to invite them — possible only while inviting is open, so not once
-the event has started or been cancelled.
+the event is over or cancelled.
 
 Revoking an invitation leaves a `going` registration standing. The person keeps
 their seat and it counts against capacity, but they can no longer see the
 event, so they cannot withdraw on their own — the registrations route answers
-with a 404. While the event has neither started nor been cancelled, a host can
+with a 404. While the event is neither over nor cancelled, a host can
 still free the seat: by removing them, or by giving their sight of the event
 back — re-inviting them, or moving the event off `invite` — after which they
-can withdraw. Once the event has
-started or been cancelled, withdrawing, removing and inviting are all closed
+can withdraw. Once the event is
+over or cancelled, withdrawing, removing and inviting are all closed
 while revoking stays open, so nothing frees that seat; deleting the event only
 takes it out of reach together with the event — the row itself is kept. The host's list flags the row; nothing resolves it. This is the
 accepted
@@ -1028,16 +1077,22 @@ deploying PR #64 and PR #65 reported from the organization's Outlook
 rows had lost the space before the time, and that the rest of the email
 displayed correctly. With a plain space there, the owner reports those rows
 correct too ([dec_log.md](dec_log.md), 2026-12-17).
+All of that was seen in emails sent with the recipient in `to`. Since 2026-12-28
+the recipient is in `bcc`, with `to` and `cc` empty. The owner confirmed that the
+mail service supports it; no email sent that way by this application has been
+received yet (V21).
 
 Sharing needs configuration in every deployment: `EVENTS_APP_BASE_URL` for the
 link at all, and `MAIL_SERVICE_URL`, `EVENTS_MAIL_SENDER_NAME`,
 `EVENTS_MAIL_SENDER_EMAIL` and `EVENTS_MAIL_SYSTEM_ID` for email. Without the
 first, the Share menu says sharing is unavailable; without the others, every send
 is refused as "not configured". [.env.example](../.env.example) is
-authoritative. Copying to the clipboard also needs the page to be in a secure
-context, which the browser decides — plain `http` on a non-local host, for
-example, is not one. Where the clipboard is unavailable or refused, the copy
-fails and the URL is shown in a read-only field for copying by hand.
+authoritative.
+
+Copying the link over plain HTTP rests on `execCommand("copy")`, which is
+deprecated and which a browser or a policy may refuse. The URL is then shown in a
+read-only field for copying by hand. The organization's own browser has not been
+tried (V39).
 
 A recipient who opens a shared link is not signed in by the link. In a
 production build, with no session they are signed in through IIS on the way
@@ -1046,6 +1101,9 @@ browser's session names, or are asked to pick one — see
 [a_system.md](a_system.md) "Sessions and sign-in".
 
 ## Blockers
+
+**The pending release** is blocked in the organization by V37 and V38, and here
+only by the approvals under "Active milestone".
 
 **None for M13's local work**: all eight slices are committed, and the
 pre-PR DEV integration checks (V18–V20) passed on 2026-11-30 and are
@@ -1076,9 +1134,11 @@ Verification requirements and their sources are in
 
 ---
 
-Last updated: 2026-12-17 — the space before the time in the share email's start
-and end rows, on `yardenah/multi-day-email-spacing-fix`, approved by the owner and
-not merged yet; the organization already has the fix. Before that, multi-day event display
+Last updated: 2026-12-28 — the organizational-compliance work reviewed as a
+whole, email recipients in BCC included (all approved, all uncommitted). Before that, 2026-12-23 — the public
+prefix, merged as PR #67 (`b7e2318`); 2026-12-17 — the space before the time in
+the share email's start and end rows, merged as PR #66 (`beed6a2`).
+Before that, multi-day event display
 and the event form's time zone merged as PR #65 (`3441bc7`). Before that,
 2026-12-15 — event-share email fixes merged as PR #64 (`73db907`). The branding
 refinements merged as PR #63 (`bcd03a6`). Before that, PR 2 merged as PR #62

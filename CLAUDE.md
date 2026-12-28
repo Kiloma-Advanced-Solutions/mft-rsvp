@@ -50,6 +50,10 @@ no component library. If a dependency seems necessary, say why before adding it.
   server. Never take a `userId` from a request body and trust it.
 - Every rule in section 4 of `TASKS.md` is enforced on the server, never in the
   browser. Hiding a button is a UX affordance, not a permission check.
+- **No application record is ever physically deleted**, in any environment or
+  script. Deleting an event and revoking an invitation set `IsActive = 0`, so
+  every read of `Events_Events` or `Events_EventInvites` filters on
+  `IsActive = 1`. `check:tsql` refuses a deletion, and there is no reset.
 - Visibility and permission rules are enforced in the route handler. Capacity is
   the exception: a seat can be taken between a handler's check and its write, so
   the authoritative check runs inside the transaction that holds the event row —
@@ -65,6 +69,12 @@ Follow `app/api/session/route.ts`. Every handler is wrapped in
 wrong is thrown as an `ApiError`; success returns a plain object. Client code
 calls `fetchJson` from `lib/api.ts`, which unwraps the payload and throws the
 server's message on failure.
+
+Reading is `GET`, editing an event is `PATCH`, and every other change is a
+`POST`, to a path that names the action where one is needed (`/delete`,
+`/revoke`). Never HTTP `DELETE`: the organization's front end answers it with
+405. Every `POST` must declare `Content-Type: application/json`, with or
+without a body, or `withErrorHandling` answers 415; `fetchJson` always does.
 
 Route handlers are the default, so the authorisation boundary is a single
 obvious layer and every action gets the request id, logging and audit of
@@ -104,23 +114,34 @@ call a pending request.
 ```bash
 npm run typecheck && npm run lint && npm run build && npm run check:tsql \
   && npm run check:logging && npm run check:redaction && npm run check:auth \
-  && npm run check:env && npm run check:dates
+  && npm run check:env && npm run check:dates && npm run check:soft-delete \
+  && npm run check:http && npm run check:clipboard
 ```
 
-`check:tsql` holds application SQL to the SQL Server 2008 R2 feature floor —
-see [docs/sql-server-2008r2-compatibility.md](docs/sql-server-2008r2-compatibility.md).
-It passes trivially until there is SQL to check.
+`check:tsql` holds application SQL to the SQL Server 2008 R2 feature floor and
+refuses a physical deletion written anywhere in the repository — see
+[docs/sql-server-2008r2-compatibility.md](docs/sql-server-2008r2-compatibility.md)
+for what it cannot see.
 `check:logging` and `check:redaction` hold the logging, audit and redaction
 rules above; neither needs a database. `check:auth` holds the session rules
-(signed tokens, the authentication modes, the IIS identity check,
-development-only personas and local identity, page redirects, `fetchJson`'s
+(signed tokens, the authentication modes, the IIS identity check, the local
+identity, development-only personas, page redirects, `fetchJson`'s
 reload); it needs no database or server either. `check:env` holds the
-three-file environment layout, the database scripts' loading, the seed and
-reset guards and Git's exclusion of real env files; it needs no database.
+three-file environment layout, the database scripts' loading, the seed guards,
+that there is no reset, and Git's exclusion of real env files; it needs no
+database.
 `check:dates` holds every date shown, and every date typed into the event form
 or sent to its API without a zone, to Asia/Jerusalem whatever zone the server or
-the browser runs in, the relative labels across midnight and clock changes, and
+the browser runs in, the relative labels across midnight and clock changes, the
+moment an event starts and ends and which of its dates may then move, and
 an edit to leaving untouched dates exactly as stored; it needs no database.
+`check:soft-delete` holds deleting, revoking and inviting again to rows that
+stay, and every read to `IsActive`. `check:http` holds the routes and their
+methods, the JSON rule, the answers of the delete, withdraw and revoke
+routes, and what an ongoing or ended event allows. `check:clipboard` holds
+Copy Link and its fallback. All three run the real modules against stand-ins
+for the database, the session, the mail service or the browser, so they prove
+the code's logic and nothing about SQL Server, a browser or the organization.
 
 Then click through the app as at least two personas — one organizer and one
 member. Most of the bugs in this project are visible only when you switch.

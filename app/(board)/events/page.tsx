@@ -21,7 +21,7 @@ import {
   sectionIntent,
 } from "@/lib/board";
 import type { BoardSection, BoardState } from "@/lib/board";
-import { isPast } from "@/lib/date";
+import { hasEnded } from "@/lib/date";
 import { getVisibleEventsWithContext } from "@/lib/events";
 import {
   BOARD_LABELS,
@@ -86,24 +86,7 @@ export default async function BoardPage({ searchParams }: PageProps<"/events">) 
       (access === null || event.access === access),
   );
 
-  // A cancelled event gets its own section rather than sitting among the ones
-  // that are still going to happen or did happen. Grouping only: every
-  // cancelled event the viewer may see is still here, and in one section.
-  const active = matching.filter(({ event }) => event.status !== "cancelled");
-  const cancelled = matching.filter(({ event }) => event.status === "cancelled");
-
-  // `isPast` reads the start, which is also what marks a card as past and what
-  // closes registration — one boundary, used consistently.
-  const sections: Record<BoardSection, EventWithContext[]> = {
-    upcoming: upcomingSoonestFirst(active),
-    // The two orders, one after the other: a cancellation that was still to
-    // come is the one someone might have been planning around.
-    cancelled: [
-      ...upcomingSoonestFirst(cancelled),
-      ...startedMostRecentFirst(cancelled),
-    ],
-    past: startedMostRecentFirst(active),
-  };
+  const sections = toSections(matching);
   const counts: Record<BoardSection, number> = {
     upcoming: sections.upcoming.length,
     cancelled: sections.cancelled.length,
@@ -186,17 +169,53 @@ export default async function BoardPage({ searchParams }: PageProps<"/events">) 
   );
 }
 
-/** Events that have not started yet, soonest first. */
-function upcomingSoonestFirst(items: EventWithContext[]): EventWithContext[] {
+/**
+ * The board's three sections.
+ *
+ * The end is the boundary, as it is for the card's "past" badge and for closing
+ * registration, so an event in progress is still among the upcoming ones. All of
+ * them are decided at one clock reading: an event that ends while the page is
+ * being built is in exactly one section.
+ */
+function toSections(
+  items: EventWithContext[],
+): Record<BoardSection, EventWithContext[]> {
+  const now = Date.now();
+  // A cancelled event gets its own section rather than sitting among the ones
+  // that are still going to happen or did happen. Grouping only: every
+  // cancelled event the viewer may see is still here, and in one section.
+  const active = items.filter(({ event }) => event.status !== "cancelled");
+  const cancelled = items.filter(({ event }) => event.status === "cancelled");
+
+  return {
+    upcoming: activeSoonestFirst(active, now),
+    // The two orders, one after the other: a cancellation that was still to
+    // come is the one someone might have been planning around.
+    cancelled: [
+      ...activeSoonestFirst(cancelled, now),
+      ...endedMostRecentFirst(cancelled, now),
+    ],
+    past: endedMostRecentFirst(active, now),
+  };
+}
+
+/** Events that have not ended yet, the earliest start first. */
+function activeSoonestFirst(
+  items: EventWithContext[],
+  now: number,
+): EventWithContext[] {
   return items
-    .filter(({ event }) => !isPast(event.startsAt))
+    .filter(({ event }) => !hasEnded(event.endsAt, now))
     .sort((a, b) => a.event.startsAt.localeCompare(b.event.startsAt));
 }
 
-/** Events that have started, most recent first. */
-function startedMostRecentFirst(items: EventWithContext[]): EventWithContext[] {
+/** Events that have ended, the latest start first. */
+function endedMostRecentFirst(
+  items: EventWithContext[],
+  now: number,
+): EventWithContext[] {
   return items
-    .filter(({ event }) => isPast(event.startsAt))
+    .filter(({ event }) => hasEnded(event.endsAt, now))
     .sort((a, b) => b.event.startsAt.localeCompare(a.event.startsAt));
 }
 

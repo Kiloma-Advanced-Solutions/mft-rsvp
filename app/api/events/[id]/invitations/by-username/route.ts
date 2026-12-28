@@ -25,7 +25,7 @@
  * and only then is the employee's mapping row created, if they have none
  * (M13-D1), and the invitation written under the event-row lock, which asks
  * the rule again. An invitation grants no role, and no registration is made.
- * Revoking is the id route's `DELETE`: an invitee always has a user row.
+ * Revoking is `…/invitations/[userId]/revoke`: an invitee always has a user row.
  *
  * The username is never in a log or an audit row: both name the route by its
  * pattern. The audit row's subject is the invitee's user id.

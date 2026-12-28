@@ -5810,3 +5810,263 @@ M13-D8 for these requests, which stands until then.
 another person signing in from a second tab, a stale edit overwriting a newer
 one, and an uncertain outcome that reads as a failure. The second matters more
 if forms start to outlive the session, so the two should be considered together.
+
+## 2026-12-27 — Nothing is physically deleted: `IsActive` on events and invitations
+
+Context: the organization requires that a record is never physically deleted,
+only marked inactive. Since C5 an event was already kept, on `DeletedAt` alone;
+revoking an invitation still deleted its row. This and the entries below it were
+approved by the owner on 2026-12-24 and in the days after, and implemented by
+2026-12-27.
+
+Decision: migration `0006` adds `IsActive bit NOT NULL`, default 1, to
+`Events_Events` and `Events_EventInvites`. The application decides on it
+everywhere; `DeletedAt` stays as the time of an event's deletion, and a CHECK
+constraint keeps the two consistent. Registrations, co-hosts and users get no
+such column. Events already deleted become inactive; no other row changes.
+
+Rationale: the two tables are the only ones whose rows the product takes away. A
+registration already has a `Status` for every way of leaving, and a second flag
+could contradict it. Deriving "deleted" from `DeletedAt` alone would have worked
+for events, but the rule asks for one recognisable flag, and invitations would have
+needed something else. The constraint is what makes keeping both columns safe: a
+write that sets only one fails, a hand-made one or an older build's included.
+
+Consequences: supersedes the 2026-10-26 entry "Deleting an event is soft…"
+where it makes `DeletedAt` the filter ("every future event read must include
+`DeletedAt IS NULL`" is now `IsActive = 1`, for invitations too), and where it
+says a development reset still deletes everything. The rest of it stands: no
+restore, no admin view, no new status. The schema and the build have to change
+together, in one deployment: an older build would count revoked invitations as
+standing and physically delete one when revoking it. Applied to the external DEV
+database on 2026-12-27 and checked there with real transactions; not applied in
+the organization.
+
+---
+
+## 2026-12-27 — Inviting somebody again reactivates the same row
+
+Context: with revoked invitations kept, a person invited again either gets a
+second row or their old one back.
+
+Decision: the old row, set back to `IsActive = 1`, under the event-row lock. A
+person never invited gets a new one. The primary key stays (event, person).
+
+Rationale: one row per pair is what the key, the read and the seat protocol
+already assume. A row per invitation would need a new key and a filtered unique
+index, to keep a history that the audit log already has: who invited or revoked
+whom, and when.
+
+Consequences: supersedes the 2026-10-05 entries where they describe revoking as
+deleting the row. That revoking takes away sight only, and leaves the
+registration as it is, stands. Invitations revoked before `0006` left no row and
+are not in the table.
+
+---
+
+## 2026-12-27 — The reset is removed and not replaced, and `check:tsql` refuses a deletion
+
+Context: the rule covers development, maintenance and test data too, and
+`db:reset` emptied five tables.
+
+Decision: `db:reset`, `--reset` and `EVENTS_DB_ALLOW_RESET` are gone, with the
+data-layer functions behind them. `db:seed` only inserts, into tables with no row
+in them, logically deleted ones included. Nothing replaces the reset: a clean set
+of fixtures needs an empty database. `check:tsql` gained the DELETION rules
+(`DELETE` in any form, a `MERGE` that deletes, `ON DELETE CASCADE`, `TRUNCATE`,
+`DROP TABLE`), over every source file and not only the data layer.
+
+Rationale: a reset that marks rows inactive would leave the seed's fixed ids
+taken, and one that still deletes would be the exception the rule does not have.
+A check over the whole repository, because a deletion in a one-off script is as
+final as one in a route.
+
+Consequences: supersedes the 2026-09-14 entry "Reset is a CLI command…" for the
+command itself; that there is no HTTP reset stands. Supersedes M15's guards for
+the reset; its guard for the seed stays. Test data on the shared database
+accumulates. The check is a scan with known gaps, listed in
+[docs/sql-server-2008r2-compatibility.md](../docs/sql-server-2008r2-compatibility.md),
+not a security boundary. Only a login without the `DELETE` permission is one, and
+that is recommended to the organization, not done. The application needs no
+`DELETE` any more, which supersedes the permissions list of 2026-12-07 there.
+
+---
+
+## 2026-12-27 — Three actions move from HTTP `DELETE` to `POST`; `PATCH` stays
+
+Context: on the organization's DEV, deleting an event, withdrawing and revoking
+an invitation all answered 405, and all three were the only `DELETE` requests.
+The owner saw editing an event, a `PATCH`, succeed there.
+
+Decision: `POST /api/events/[id]/delete`, `POST /api/events/[id]/registrations/withdraw`
+and `POST /api/events/[id]/invitations/[userId]/revoke` replace them. The old
+methods are removed, not kept beside them. `PATCH` and `GET` are unchanged.
+Authorization, locking, answers and audit operation names are the same.
+
+Rationale: what answers 405 is in front of the application and not ours to
+change; `POST` action routes already are the shape of publish, cancel, approve
+and remove. Turning `PATCH` into a `POST` as well was considered and refused:
+it works, and it says what it does. Keeping `DELETE` as an alias would leave a
+path that works locally and fails in the organization.
+
+Consequences: supersedes the `POST`/`DELETE` pair of M9 and M3's withdraw route.
+A page left open across the deployment still sends `DELETE` until it is
+reloaded. That the 405s are gone is shown locally, through a proxy that refuses
+`DELETE`; in the organization it is not yet verified.
+
+---
+
+## 2026-12-27 — Every `POST` declares `Content-Type: application/json`
+
+Context: more state-changing actions are now `POST`s with no body, which an HTML
+form on another page can also send. `SameSite=Lax` keeps the session cookie off
+cross-site ones but not off those from another origin of the same site, and an
+organization's applications often share one.
+
+Decision: `withErrorHandling` answers 415 `unsupported_media_type` to any `POST`
+that does not declare JSON, before the handler runs. It asks for the header even
+when there is no body. `GET` and `PATCH` are not checked: a browser never sends a
+cross-origin `PATCH` without asking first.
+
+Rationale: a browser cannot send that header across origins without a CORS
+preflight, which nothing here grants, and `fetchJson` has always sent it, so it
+costs one check in one place. A CSRF token would cover more and touch every
+form, session and cookie; it was not wanted now. Checking only requests that
+have a body would have left out exactly the ones that need it.
+
+Consequences: one layer, not a complete CSRF defence
+([a_system.md](a_system.md) "API layer" says what it leaves). It adds a
+dependency on the front end: one that drops the header from an empty request
+would break publishing and cancelling too, not only the three new routes. A
+hand-written `curl` needs the header.
+
+---
+
+## 2026-12-27 — Copy Link falls back to a selected text field over plain HTTP
+
+Context: the organization serves the board over HTTP, where browsers do not
+offer `navigator.clipboard`, so Copy Link always ended in the manual dialog.
+
+Decision: the modern API first; where it is missing or refuses, a temporary field
+and `execCommand("copy")`; the dialog stays as the last step. The older way
+counts as done only if the field really had the focus with the whole link
+selected.
+
+Rationale: `execCommand` is deprecated, but nothing has replaced it on an
+insecure page. Its `true` cannot be trusted alone: behind an open dialog Chrome
+returned it having copied nothing. HTTPS would remove the need, and is the
+organization's to introduce.
+
+Consequences: verified by pasting on a plain-HTTP address in Chrome, Chromium and
+WebKit. No promise for every browser; the organization's browser and its policies
+are still to be tried. The dialog is part of the design and must not be removed.
+
+---
+
+## 2026-12-27 — An event that is over or cancelled can still be shared
+
+Context: sharing closed at the start and on cancellation, because there was
+nothing left to register for.
+
+Decision: `getSharingAvailability()` closes only on a draft. Who may share, who
+may receive and what a link grants are unchanged; a deleted event is a 404. The
+email about a cancelled event says so in its opening line, "האירוע הזה בוטל.",
+so in the HTML, the text and the inbox preview; subject and layout stay. An
+event that is over gets no wording of its own. "Invite them first" is suggested
+only while inviting is possible.
+
+Rationale: the page stays readable to the same people, and pointing somebody to
+it is a reason of its own: who came, what was decided, that it is off. Without
+the sentence a cancelled event's email would read as an invitation, since it
+shows a date and a place. An event that is over says its date, which is enough.
+
+Consequences: supersedes the closures of the 2026-10-20 entry "Email goes only
+to people who can already see the event…"; its rule about recipients stands. On
+an invite-only event that is over, nobody new can be invited, so it can be shared
+only with those who can already see it.
+
+---
+
+## 2026-12-27 — An event is active until it ends
+
+Context: everything closed at the start, so an event of several days counted as
+past from its first minute. The 2026-12-16 entry on multi-day events left that to
+later work; one idea then was to move only the board to the end time.
+
+Decision: the end is the boundary, `endsAt <= now`, in one function,
+`hasEnded()`. Until then an event stays among the upcoming ones, and
+registering, withdrawing, deciding, removing, restoring, inviting and cancelling
+stay open. Editing other details, revoking, sharing and deleting do not close at
+the end. An unpublished draft takes invitations until its end. One clock reading
+sorts the whole board. "Ongoing" is derived: no stored status, section or badge,
+and no automatic refresh. The event's page says "מתקיים כעת" in "מתי ואיפה".
+
+Rationale: people do join a conference on its second day, and a host has to be
+able to cancel the rest of one. Moving only the board would have shown an
+event among the upcoming ones that refuses to register anybody. A stored status
+would need something to change it on time; two timestamps and a clock do not. The
+label is in the one place that said "yesterday" about an event still running.
+
+Consequences: supersedes the start as the closing moment in the 2026-08-30 entry
+on withdrawing, the 2026-09-06 one on decisions, the 2026-09-28 one on
+cancelling, the 2026-09-30 ones on removing and restoring and the 2026-10-05 one
+on inviting, and the multi-day deferral of 2026-12-16. Everything else in them
+stands: a refusal is still a 409. Audit rows of such a refusal now say
+`closed:ended`; older rows keep `closed:started`, which meant what it said then.
+A cancelled event may have been going on for a while, so no text says any
+longer that it "will not take place" (the owner chose the neutral wording).
+
+---
+
+## 2026-12-27 — The start and the end lock separately, and a late draft stays unpublishable
+
+Context: once an ongoing event is active, locking both its dates at the start
+would keep a host from extending or shortening it.
+
+Decision: a published event's start locks when it starts; its end stays movable,
+to a time later than now, until it ends. Then both are locked, as on a cancelled
+event. `getScheduleLocks()` answers which, and replaces
+`getScheduleAvailability()`; `checkEventSchedule()` judges a request by it, from
+the stored event. A draft whose start has passed still cannot be published, even
+with its end ahead.
+
+Rationale: the start has happened and is a record; the end has not. Requiring a
+future end keeps "end it now" from being a hidden way to close an event, which
+is what cancelling is for, and refusing one after the end keeps an event that is
+over from being reopened. Publishing late would announce an event already under
+way, with a start nobody could have met; moving the start is one edit.
+
+Consequences: supersedes the 2026-10-25 entry "An event's dates lock once it has
+started…" for the end date of an event in progress; the rest stands, the
+same-minute rule included. The check is made before the write, not under a
+lock: a request that passes just before the boundary may be stored just after
+it, and of two edits the last wins, as before.
+
+---
+
+## 2026-12-28 — Email recipients go in BCC, with TO and CC empty
+
+Context: the organization requires that recipients of the application's emails are
+placed in BCC. Until now the recipient was the one address in `to`. The
+repository showed that the mail service's request has a `bcc` field, but not that
+a message with an empty `to` is delivered, so the change waited for that answer.
+
+Decision: `sendMail()` sends `to: []`, `cc: []` and `bcc` with the effective
+recipient: the person chosen, or the override address when one is active. Nothing
+else in the request changes, and neither do the callers, who may be emailed, the
+checks before a send, or one request per recipient.
+
+Rationale: it is the organization's rule, not a choice of this project; between
+recipients it hides nothing new, because each already got a message of their own.
+The owner confirmed that the mail service supports a message with BCC only and an
+empty `to` list. No placeholder address goes in `to`: that would be a recipient
+nobody chose. `sendMail()` still takes the recipients as `to`, meaning who should
+receive the message, so the one place that knows about the field is the request.
+
+Consequences: supersedes M16-D2 (2026-12-13 entry "M16: local testing…") where it
+says `cc` and `bcc` are always empty; now `to` and `cc` are. The rest of M16-D2
+stands: the override is applied once, in `sendMail()`, after every check, and with
+it active the person chosen is in no field. `check:logging` holds the new
+fields. Verified against a local mock only, which accepts anything: that the
+organization's service delivers this application's emails this way is still to be
+seen, in deployment acceptance ([docs/deployment.md](../docs/deployment.md) E6).

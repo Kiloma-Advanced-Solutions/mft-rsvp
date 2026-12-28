@@ -209,7 +209,7 @@ export const BOARD_SECTION_LABELS: Record<
     name: "עברו",
     heading: "אירועים שעברו",
     emptyTitle: "אין אירועים שעברו",
-    emptyDescription: "אירועים עוברים לכאן ברגע שהם מתחילים.",
+    emptyDescription: "אירועים עוברים לכאן ברגע שהם מסתיימים.",
     filteredEmptyTitle: "אין אירועים שעברו שתואמים את הסינון",
   },
 };
@@ -292,8 +292,15 @@ export const DETAIL_LABELS = {
   /** The notice across the top of a cancelled event, for every viewer. */
   cancelledNoticeTitle: "האירוע הזה בוטל",
   cancelledNoticeText:
-    "הוא לא יתקיים. הפרטים ורשימת הנרשמים נשארים כאן לעיון.",
+    "הפרטים ורשימת הנרשמים נשארים כאן לעיון.",
 };
+
+/**
+ * That an event was cancelled, as a sentence. True whether it was called off
+ * before it started or while it was taking place, so it never says that the
+ * event did not or will not happen.
+ */
+const CANCELLED_EVENT_SENTENCE = "האירוע הזה בוטל.";
 
 /**
  * What the registration panel says, for one availability. The rule that
@@ -312,7 +319,7 @@ type RegistrationCtaCopy = {
 const CLOSED_NOTES: Record<RegistrationClosedReason, string> = {
   draft: "האירוע עדיין טיוטה, ולכן אי אפשר להירשם אליו.",
   cancelled: "האירוע בוטל, וההרשמה סגורה.",
-  started: "האירוע כבר עבר.",
+  ended: "האירוע כבר עבר.",
   // Only ever an API refusal: the panel says nothing to a host -- see
   // `registrationCtaCopy()`.
   host: "אתם מארחים את האירוע, ולכן אין לכם הרשמה לשנות.",
@@ -333,9 +340,9 @@ const CLOSED_NOTES: Record<RegistrationClosedReason, string> = {
  * gets the ordinary closed note.
  */
 const CANCELLED_EVENT_NOTES: Partial<Record<RegistrationStatus, string>> = {
-  going: "האירוע בוטל ולא יתקיים. ההרשמה שלכם נשמרת ברשומות, אבל אין צורך להגיע.",
-  pending: "האירוע בוטל ולא יתקיים. הבקשה שלכם כבר לא תטופל.",
-  rejected: "האירוע בוטל ולא יתקיים.",
+  going: `${CANCELLED_EVENT_SENTENCE} ההרשמה שלכם נשמרת ברשומות, אבל אין צורך להגיע.`,
+  pending: `${CANCELLED_EVENT_SENTENCE} הבקשה שלכם כבר לא תטופל.`,
+  rejected: CANCELLED_EVENT_SENTENCE,
 };
 
 /**
@@ -356,7 +363,7 @@ export function registrationCtaCopy(
       English called both of these "Withdraw". Hebrew names what is being
       withdrawn, and the two are not the same thing to the person reading it --
       a confirmed place and a request that is still waiting. Both still send the
-      same `DELETE`; only the word changes.
+      same request; only the word changes.
     */
     case "registered":
       return availability.status === "going"
@@ -388,8 +395,8 @@ export function registrationCtaCopy(
  */
 const HOST_STATE_NOTES: Partial<Record<RegistrationClosedReason, string>> = {
   draft: "האירוע עדיין טיוטה.",
-  cancelled: "האירוע בוטל ולא יתקיים.",
-  started: "האירוע כבר עבר.",
+  cancelled: CANCELLED_EVENT_SENTENCE,
+  ended: "האירוע כבר עבר.",
 };
 
 export function hostParticipationNote(
@@ -500,7 +507,7 @@ export function rejectRequestLabel(name: string): string {
 const REQUEST_DECISION_NOTES: Record<RequestDecisionClosedReason, string> = {
   draft: "האירוע עדיין טיוטה, ולכן אין עדיין מה להחליט.",
   cancelled: "האירוע בוטל, ולכן אי אפשר עוד להחליט על בקשות.",
-  started: "האירוע כבר עבר, ולכן אי אפשר עוד להחליט על בקשות.",
+  ended: "האירוע כבר עבר, ולכן אי אפשר עוד להחליט על בקשות.",
   full: "האירוע מלא, ואישור יחרוג מהקיבולת.",
   not_decidable: "לא נשאר מה להחליט על הבקשה הזו.",
 };
@@ -658,7 +665,7 @@ export const MANAGE_ACTION_COPY = {
 const CANCELLATION_CLOSED_NOTES: Record<CancellationClosedReason, string> = {
   draft: "אפשר לבטל רק אירוע שפורסם.",
   cancelled: "האירוע הזה כבר בוטל.",
-  started: "האירוע כבר התחיל, ולכן אי אפשר לבטל אותו.",
+  ended: "האירוע כבר הסתיים, ולכן אי אפשר לבטל אותו.",
 };
 
 /**
@@ -668,7 +675,9 @@ const CANCELLATION_CLOSED_NOTES: Record<CancellationClosedReason, string> = {
  */
 const SCHEDULE_REFUSAL_NOTES: Record<ScheduleRefusal, string> = {
   start_not_future: "מועד ההתחלה חייב להיות בעתיד.",
-  started: "האירוע כבר התחיל, ולכן אי אפשר לשנות את המועדים שלו.",
+  end_not_future: "מועד הסיום חייב להיות בעתיד.",
+  started: "האירוע כבר התחיל, ולכן אי אפשר לשנות את מועד ההתחלה שלו.",
+  ended: "האירוע כבר הסתיים, ולכן אי אפשר לשנות את המועדים שלו.",
   cancelled: "האירוע בוטל, ולכן אי אפשר לשנות את המועדים שלו.",
 };
 
@@ -710,7 +719,7 @@ const ATTENDEE_REMOVAL_CLOSED_NOTES: Record<
 > = {
   draft: "האירוע עדיין טיוטה, ולכן אין עדיין משתתפים להסיר.",
   cancelled: "האירוע בוטל, ולכן אי אפשר עוד להסיר משתתפים.",
-  started: "האירוע כבר עבר, ולכן אי אפשר עוד להסיר משתתפים.",
+  ended: "האירוע כבר עבר, ולכן אי אפשר עוד להסיר משתתפים.",
   open_access: "האירוע פתוח לכולם, ולכן אי אפשר להסיר ממנו משתתפים.",
   not_going: "ההרשמה הזו כבר לא מאושרת, ולכן אין מה להסיר.",
   manager:
@@ -729,7 +738,7 @@ const ATTENDEE_RESTORE_CLOSED_NOTES: Record<
 > = {
   draft: "האירוע עדיין טיוטה, ולכן אין עדיין מה להחזיר.",
   cancelled: "האירוע בוטל, ולכן אי אפשר עוד להחזיר משתתפים.",
-  started: "האירוע כבר עבר, ולכן אי אפשר עוד להחזיר משתתפים.",
+  ended: "האירוע כבר עבר, ולכן אי אפשר עוד להחזיר משתתפים.",
   /**
    * The current access mode wins: they can let themselves back in, but only
    * where ordinary registration would admit them -- a full open event does not.
@@ -757,7 +766,7 @@ const INVITATION_CLOSED_NOTES: Record<InvitationClosedReason, string> = {
   not_invite_access:
     "האירוע לא בהזמנה בלבד כרגע, ולכן רשימת המוזמנים לא פעילה ואי אפשר לשנות אותה.",
   cancelled: "האירוע בוטל, ולכן אי אפשר עוד להזמין אליו.",
-  started: "האירוע כבר עבר, ולכן אי אפשר עוד להזמין אליו.",
+  ended: "האירוע כבר עבר, ולכן אי אפשר עוד להזמין אליו.",
   manager: "מי שמנהל את האירוע כבר רואה אותו, ולא צריך הזמנה.",
   already_invited: "הם כבר ברשימת המוזמנים.",
 };
@@ -769,7 +778,7 @@ export function invitationClosedNote(reason: InvitationClosedReason): string {
 /**
  * Why an invitation cannot be revoked right now. There is no lifecycle reason
  * here on purpose: revoking stays open on a cancelled event and on one that
- * has started.
+ * has ended.
  */
 const INVITATION_REVOCATION_CLOSED_NOTES: Record<
   InvitationRevocationClosedReason,
@@ -796,8 +805,6 @@ export function invitationRevocationClosedNote(
  */
 const SHARING_CLOSED_NOTES: Record<SharingClosedReason, string> = {
   draft: "אפשר לשתף רק אירוע שפורסם.",
-  cancelled: "האירוע בוטל, ולכן אי אפשר לשתף אותו.",
-  started: "האירוע כבר התחיל, ולכן אי אפשר לשתף אותו.",
 };
 
 export function sharingClosedNote(reason: SharingClosedReason): string {
@@ -864,7 +871,9 @@ export function shareEmailsFailedLabel(tried: number): string {
 export const SHARE_EMAIL_ACTION_COPY = {
   /** Agrees with the noun "האדם", not with anybody's gender. */
   recipientCannotView:
-    "האדם הזה לא יכול לראות את האירוע, ולכן אי אפשר לשלוח אליו את הקישור. באירוע בהזמנה בלבד צריך להזמין אותו קודם.",
+    "האדם הזה לא יכול לראות את האירוע, ולכן אי אפשר לשלוח אליו את הקישור.",
+  /** Follows it, only while the person can in fact be invited. */
+  inviteRecipientFirst: "באירוע בהזמנה בלבד צריך להזמין אותו קודם.",
   /** Missing and malformed alike: either way there is no address to send to. */
   invalidRecipientEmail:
     "לאדם הזה אין כתובת מייל תקינה במערכת, ולכן אי אפשר לשלוח אליו את המייל.",
@@ -923,8 +932,16 @@ export function eventShareEmailGreeting(recipientName: string): string {
   return `שלום ${recipientName},`;
 }
 
-export function eventShareEmailIntro(senderName: string): string {
-  return `${senderName} שיתף/ה איתך אירוע מלוח האירועים.`;
+/**
+ * The opening line, which is also the inbox preview. A cancelled event says so
+ * here: nothing else in the message would, and it still shows a date and place.
+ */
+export function eventShareEmailIntro(
+  senderName: string,
+  cancelled: boolean,
+): string {
+  const intro = `${senderName} שיתף/ה איתך אירוע מלוח האירועים.`;
+  return cancelled ? `${intro} ${CANCELLED_EVENT_SENTENCE}` : intro;
 }
 
 /**
@@ -950,7 +967,7 @@ export const ATTENDEE_LABELS = {
    * was revoked, or the event became invite-only without them. It names the
    * cause ("not on the invite list") rather than the act, so it is true either
    * way, and it promises neither a live seat nor that access can be given back,
-   * so it stays true once the event has started or been cancelled. It only
+   * so it stays true once the event has ended or been cancelled. It only
    * surfaces the mismatch, without deciding anything for the host.
    */
   goingCannotView:
@@ -1099,9 +1116,9 @@ export const REVOKE_INVITATION_DIALOG = {
  * plainly as what it does: the registration stays, and a reserved place stays
  * taken. It deliberately says nothing about removing them from the attendee
  * list -- that is a separate action with its own rule, closed on a cancelled
- * event and one that has started, where revoking stays open; the attendee list
+ * event and one that has ended, where revoking stays open; the attendee list
  * offers it exactly where it is allowed. When the list is closed to new
- * invitations (the event has started or was cancelled) it also says the
+ * invitations (the event has ended or was cancelled) it also says the
  * invitation cannot be given back.
  */
 export function revokeInvitationDialogMessage(
@@ -1255,7 +1272,7 @@ export const DELETE_DIALOG = {
 /**
  * What deleting does, for the people using the board: the event is gone for
  * all of them, for good. Deliberately says nothing about rows -- deletion is
- * soft (`DeletedAt`), so nothing is physically erased.
+ * soft (`IsActive`), so nothing is physically erased.
  */
 const DELETE_DIALOG_DETAILS =
   "מחיקת האירוע תסיר אותו מהמערכת עבור כל המשתמשים. לא ניתן לשחזר אירוע שנמחק.";
@@ -1449,6 +1466,8 @@ export const API_ERRORS = {
   notFound: "לא נמצא.",
   internal: "משהו השתבש.",
   invalidJson: "גוף הבקשה חייב להיות JSON תקין.",
+  /** 415: a POST that did not declare `Content-Type: application/json`. */
+  unsupportedMediaType: "סוג התוכן של הבקשה אינו נתמך.",
   missingUserId: "חסר `userId`.",
   /** 401 `session_expired`: the session is missing, expired or not this person's. */
   sessionExpired: "ההתחברות אינה בתוקף עוד. יש לטעון את הדף מחדש.",
@@ -1488,7 +1507,7 @@ export function attendanceLabel(
 
 /**
  * The attendance line of an event nobody can join any more -- cancelled, or
- * already started: a headcount and nothing that invites anyone to register --
+ * already over: a headcount and nothing that invites anyone to register --
  * no places left. Never zero, for the same reason as `attendanceLabel()`.
  */
 export function closedAttendanceLabel(going: number): string {
@@ -1499,7 +1518,7 @@ export function closedAttendanceLabel(going: number): string {
 export const CAPACITY_LABELS = {
   full: "מלא",
   noLimit: "ללא הגבלה",
-  /** The badge on a published event whose start has gone by. */
+  /** The badge on a published event that has ended. */
   past: "עבר",
   /** The fallback text of an online event's joining link. */
   joinLink: "קישור להצטרפות",

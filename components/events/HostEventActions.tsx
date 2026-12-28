@@ -60,7 +60,7 @@ export function HostEventActions({
   share: ShareState;
   /** Publishing only ever applies to a draft. */
   isDraft: boolean;
-  /** `getCancellationAvailability()` said yes: published and not yet started. */
+  /** `getCancellationAvailability()` said yes: published and not yet over. */
   canCancel: boolean;
   /**
    * Everyone taking part, hosts included (`countAttendance()`): lost if this
@@ -130,7 +130,7 @@ export function HostEventActions({
   async function remove() {
     setDeleting(true);
     try {
-      await fetchJson(`/api/events/${eventId}`, { method: "DELETE" });
+      await fetchJson(`/api/events/${eventId}/delete`, { method: "POST" });
       toast.success(MANAGE_ACTION_COPY.deleted);
       leaveForBoard();
     } catch (error) {

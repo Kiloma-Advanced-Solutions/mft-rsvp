@@ -199,8 +199,8 @@ export type Registration = {
 
 /**
  * An event plus the derived facts a screen almost always needs alongside it.
- * Nothing in the skeleton builds one of these yet -- deriving it is part of the
- * task, and where you put that logic is one of the decisions being reviewed.
+ * Built by `lib/events.ts`, after visibility has been applied: the board shows
+ * these, and the detail screen's `EventDetailContext` extends it.
  */
 export type EventWithContext = {
   event: EventRecord;
@@ -229,7 +229,7 @@ export type EventWithContext = {
 export type RegistrationClosedReason =
   | "draft"
   | "cancelled"
-  | "started"
+  | "ended"
   /** The viewer hosts this event, and so takes part without a registration. */
   | "host"
   | "full"
@@ -259,7 +259,7 @@ export type RegistrationAvailability =
 export type RequestDecisionClosedReason =
   | "draft"
   | "cancelled"
-  | "started"
+  | "ended"
   | "full"
   /** The registration is not a request a host can act on any more. */
   | "not_decidable";
@@ -278,40 +278,45 @@ export type RequestDecisionAvailability =
  * Whether an event may be cancelled right now, and if not, why.
  *
  * Cancelling is `published -> cancelled` and nothing else, and only before the
- * event starts. Like `RequestDecisionAvailability` it says nothing about who is
+ * event ends. Like `RequestDecisionAvailability` it says nothing about who is
  * asking -- *whether* the actor may cancel at all is `canManageEvent()`.
  *
  * Produced by `getCancellationAvailability()` in `lib/permissions.ts`, which
  * the detail page and the cancel route both call.
  */
-export type CancellationClosedReason = "draft" | "cancelled" | "started";
+export type CancellationClosedReason = "draft" | "cancelled" | "ended";
 
 export type CancellationAvailability =
   | { state: "open" }
   | { state: "closed"; reason: CancellationClosedReason };
 
 /**
- * Whether an event's start and end may still be changed, and if not, why.
- *
- * About the event alone, like `CancellationAvailability`: *whether* the actor
- * may edit at all is `canManageEvent()`. A published event that has started
- * and a cancelled one keep the schedule they have; a draft and a published
- * event that has not started may still move.
- *
- * Produced by `getScheduleAvailability()` in `lib/permissions.ts`, which the
- * detail page and `checkEventSchedule()` both call.
+ * Why one of an event's dates may no longer be changed: the event started,
+ * which settles its start; it ended; or it was cancelled.
  */
-export type ScheduleLockReason = "started" | "cancelled";
-
-export type ScheduleAvailability =
-  | { state: "open" }
-  | { state: "locked"; reason: ScheduleLockReason };
+export type ScheduleLockReason = "started" | "ended" | "cancelled";
 
 /**
- * Why one date was refused: the event's dates are locked, or a start that
- * changed is not later than now.
+ * The dates of an event that are locked, each with its reason. A date that is
+ * absent may still change.
+ *
+ * About the event alone, like `CancellationAvailability`: *whether* the actor
+ * may edit at all is `canManageEvent()`. Produced by `getScheduleLocks()` in
+ * `lib/permissions.ts`, which the detail page and `checkEventSchedule()` both
+ * call.
  */
-export type ScheduleRefusal = ScheduleLockReason | "start_not_future";
+export type ScheduleLocks = Partial<
+  Record<"startsAt" | "endsAt", ScheduleLockReason>
+>;
+
+/**
+ * Why one date was refused: it is locked, or it changed to a time that is not
+ * later than now -- any new start, or the end of an event in progress.
+ */
+export type ScheduleRefusal =
+  | ScheduleLockReason
+  | "start_not_future"
+  | "end_not_future";
 
 /**
  * The outcome of `checkEventSchedule()`, keyed by the field that was refused
@@ -338,7 +343,7 @@ export type ScheduleCheck =
 export type AttendeeRemovalClosedReason =
   | "draft"
   | "cancelled"
-  | "started"
+  | "ended"
   /** An `open` event admits anyone, so a host has no say over who attends. */
   | "open_access"
   /** Only a confirmed (`going`) place can be taken back. */
@@ -363,7 +368,7 @@ export type AttendeeRemovalAvailability =
 export type AttendeeRestoreClosedReason =
   | "draft"
   | "cancelled"
-  | "started"
+  | "ended"
   /** The removed person may register again themselves. */
   | "open_access"
   /** Only a `removed` row can be restored. */
@@ -392,7 +397,7 @@ export type InvitationListClosedReason =
    */
   | "not_invite_access"
   | "cancelled"
-  | "started";
+  | "ended";
 
 export type InvitationListAvailability =
   | { state: "open" }
@@ -423,7 +428,7 @@ export type InvitationAvailability =
  *
  * Deliberately not closed by the event's lifecycle: inviting widens who can see
  * the event, revoking only narrows it, and a host may still need to take access
- * to a confidential event back after it was cancelled or has started. Like
+ * to a confidential event back after it was cancelled or has ended. Like
  * inviting, it never touches the person's registration.
  *
  * Produced by `getInvitationRevocationAvailability()` in `lib/permissions.ts`.
@@ -444,12 +449,12 @@ export type InvitationRevocationAvailability =
  * may share at all is `canManageEvent()`, and who would receive it is a
  * separate question. Sharing grants nothing -- the link is the event's own
  * canonical URL, so what a recipient sees is still `canViewEvent()` -- which is
- * why only the lifecycle closes it: a draft is invisible to recipients, and a
- * cancelled event or one that has started has nothing left to register for.
+ * why only a draft closes it: it is invisible to recipients. An event that has
+ * ended or was cancelled can still be shared.
  *
  * Produced by `getSharingAvailability()` in `lib/permissions.ts`.
  */
-export type SharingClosedReason = "draft" | "cancelled" | "started";
+export type SharingClosedReason = "draft";
 
 export type SharingAvailability =
   | { state: "open" }

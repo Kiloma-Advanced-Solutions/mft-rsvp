@@ -1,9 +1,9 @@
 /**
  * The development fixtures, and the single definition of them.
  *
- * The records are rows in SQL Server: `npm run db:seed` and `npm run db:reset`
- * put them there, via `lib/data/seed.mts`, which is the only thing that reads
- * the records themselves. There is no second copy of the data, so the board a
+ * The records are rows in SQL Server: `npm run db:seed` puts them there, via
+ * `lib/data/seed.mts`, which is the only thing that reads the records
+ * themselves. There is no second copy of the data, so the board a
  * developer sees and the rows in the database cannot describe different events.
  *
  * The application reads the fixed ids and the persona order from here --
@@ -46,8 +46,8 @@ function daysAgo(days: number): string {
  * They are constants and not `crypto.randomUUID()` calls on purpose: the
  * persona cookie holds a user id, a seeded event's URL is its id, and
  * `DEFAULT_USER_ID` has to keep resolving -- all of which break if the ids move
- * every time the fixtures are rebuilt. Seeding the database, and resetting it
- * with `npm run db:reset`, therefore always produce the same ids.
+ * every time the fixtures are rebuilt. Seeding any empty database therefore
+ * always produces the same ids.
  *
  * The values are ordinary random v4 UUIDs with no structure to read: nothing in
  * the app may infer anything from the shape of an id, so the fixtures do not

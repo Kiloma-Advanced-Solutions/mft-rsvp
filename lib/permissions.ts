@@ -21,11 +21,14 @@
  * Synchronous, and with no store and no session: the caller resolves the viewer
  * through `getCurrentUser()` and passes it in along with any counts, which keeps
  * the trusted-identity boundary in one place. The only impurity is the clock,
- * read through `isPast` to decide whether an event has already started -- except
- * in the schedule rules, which take `now` from their caller.
+ * read through `hasEnded` to decide whether an event is over -- except in the
+ * schedule rules, which take `now` from their caller.
+ *
+ * An event stays active until its end time, so an event in progress is open to
+ * everything a future one is. Only its start is settled once it begins.
  */
 
-import { isPast } from "./date";
+import { hasEnded } from "./date";
 import type {
   AttendeeRemovalAvailability,
   AttendeeRestoreAvailability,
@@ -38,8 +41,9 @@ import type {
   Registration,
   RegistrationAvailability,
   RequestDecisionAvailability,
-  ScheduleAvailability,
   ScheduleCheck,
+  ScheduleLocks,
+  ScheduleRefusal,
   SharingAvailability,
   User,
 } from "./types";
@@ -209,7 +213,7 @@ function isEventFull(
  *
  * The one implementation of the "Registering" and "Withdrawing" rules in
  * `TASKS.md` section 4, so the detail screen and the registration routes cannot
- * reach different answers. It reads the clock through `isPast` — still no store
+ * reach different answers. It reads the clock through `hasEnded` — still no store
  * and no session, so the caller keeps supplying both the viewer and the counts.
  *
  * Order matters and is the specification's own: an event-level closure beats
@@ -223,13 +227,13 @@ export function getRegistrationAvailability(
     viewerRegistration,
   }: { attendanceCount: number; viewerRegistration: Registration | null },
 ): RegistrationAvailability {
-  // A draft, a cancellation or a start time that has passed closes registration
+  // A draft, a cancellation or an end time that has passed closes registration
   // for everybody, hosts included.
   if (event.status === "draft") return { state: "closed", reason: "draft" };
   if (event.status === "cancelled") {
     return { state: "closed", reason: "cancelled" };
   }
-  if (isPast(event.startsAt)) return { state: "closed", reason: "started" };
+  if (hasEnded(event.endsAt)) return { state: "closed", reason: "ended" };
 
   // Hosts take part without a registration -- `countAttendance()` already
   // counts them -- so there is nothing for them to register, request or
@@ -317,7 +321,7 @@ export function getRequestDecisionAvailability(
   if (event.status === "cancelled") {
     return { state: "closed", reason: "cancelled" };
   }
-  if (isPast(event.startsAt)) return { state: "closed", reason: "started" };
+  if (hasEnded(event.endsAt)) return { state: "closed", reason: "ended" };
 
   // `going`, `cancelled`, `waitlisted` and `removed` are not a host's to
   // decide. A withdrawn row in particular is the person's own answer, not a
@@ -345,47 +349,49 @@ export function getRequestDecisionAvailability(
  * is `canManageEvent()`, and every host gets the same answer here.
  *
  * `TASKS.md` section 4 does not cover cancelling; this is M7's rule. Only a
- * published event that has not started may be cancelled, and nothing moves an
- * event back out of `cancelled`. A draft is not exposed to anyone who could be
- * told it was cancelled, a cancelled event stays cancelled, and one that has
- * started has nothing left to call off. It reads the event's current
- * `startsAt`. A host may move that start only while the event has not started
- * (`checkEventSchedule()`), so an event that has started stays uncancellable.
+ * published event that has not ended may be cancelled, one in progress
+ * included, and nothing moves an event back out of `cancelled`. A draft is not
+ * exposed to anyone who could be told it was cancelled, a cancelled event stays
+ * cancelled, and one that has ended has nothing left to call off. Its end can
+ * no longer be moved either (`checkEventSchedule()`), so it stays uncancellable.
  */
 export function getCancellationAvailability(
-  event: Pick<EventRecord, "status" | "startsAt">,
+  event: Pick<EventRecord, "status" | "endsAt">,
 ): CancellationAvailability {
   if (event.status === "draft") return { state: "closed", reason: "draft" };
   if (event.status === "cancelled") {
     return { state: "closed", reason: "cancelled" };
   }
-  if (isPast(event.startsAt)) return { state: "closed", reason: "started" };
+  if (hasEnded(event.endsAt)) return { state: "closed", reason: "ended" };
   return { state: "open" };
 }
 
 /**
- * May this event's start and end still be changed?
+ * Which of this event's dates may no longer be changed, and why?
  *
  * Takes no user, like cancellation: *whether* the actor may edit at all is
- * `canManageEvent()`. A cancelled event keeps its dates whatever they are, and
- * so does a published one that has started -- what happened stays on record. A
- * draft has no audience yet, so it stays movable at any date, including a past
- * one that needs correcting.
+ * `canManageEvent()`. A cancelled event keeps its dates whatever they are. A
+ * published one keeps its start from the moment it starts -- when it began
+ * stays on record -- and its end from the moment it ends, so an event that is
+ * over cannot be reopened. In between, the end may still move. A draft has no
+ * audience yet, so it stays movable at any date, including a past one that
+ * needs correcting.
  *
  * `now` is passed in rather than read here so one request decides against one
- * clock reading, and "started" is the same comparison `isPast` makes.
+ * clock reading.
  */
-export function getScheduleAvailability(
-  event: Pick<EventRecord, "status" | "startsAt">,
+export function getScheduleLocks(
+  event: Pick<EventRecord, "status" | "startsAt" | "endsAt">,
   now: number,
-): ScheduleAvailability {
+): ScheduleLocks {
   if (event.status === "cancelled") {
-    return { state: "locked", reason: "cancelled" };
+    return { startsAt: "cancelled", endsAt: "cancelled" };
   }
-  if (event.status === "published" && Date.parse(event.startsAt) < now) {
-    return { state: "locked", reason: "started" };
+  if (event.status === "published") {
+    if (hasEnded(event.endsAt, now)) return { startsAt: "ended", endsAt: "ended" };
+    if (Date.parse(event.startsAt) <= now) return { startsAt: "started" };
   }
-  return { state: "open" };
+  return {};
 }
 
 /** A new or changed start has to be strictly later than now. */
@@ -402,10 +408,14 @@ export function isStartInFuture(startsAt: string, now: number): boolean {
  * same minute back, so "changed" here is an exact comparison.
  *
  * Only a date that changes is judged. An unchanged past start does not stop a
- * draft's title being fixed, and an unchanged end is never refused. Kept apart
- * from `parseEventForm` on purpose: a `PATCH` fills omitted fields from the
- * stored event, so "start must be in the future" there would refuse every edit
- * of an event that has started.
+ * draft's title being fixed, and an unchanged end is never refused. While a
+ * published event is in progress a new end has to be later than now, so moving
+ * it cannot end the event in the past; before that, end-after-start already
+ * makes sure of it, and a draft may hold any dates until it is published.
+ *
+ * Kept apart from `parseEventForm` on purpose: a `PATCH` fills omitted fields
+ * from the stored event, so "start must be in the future" there would refuse
+ * every edit of an event that has started.
  */
 export function checkEventSchedule(
   stored: Pick<EventRecord, "status" | "startsAt" | "endsAt"> | null,
@@ -417,23 +427,20 @@ export function checkEventSchedule(
   const endChanged =
     stored !== null && Date.parse(next.endsAt) !== Date.parse(stored.endsAt);
 
-  if (stored !== null) {
-    const availability = getScheduleAvailability(stored, now);
-    if (availability.state === "locked") {
-      if (!startChanged && !endChanged) return { ok: true };
-      return {
-        ok: false,
-        errors: {
-          ...(startChanged && { startsAt: availability.reason }),
-          ...(endChanged && { endsAt: availability.reason }),
-        },
-      };
-    }
+  const locks = stored === null ? {} : getScheduleLocks(stored, now);
+  const errors: Partial<Record<"startsAt" | "endsAt", ScheduleRefusal>> = {};
+
+  if (startChanged) {
+    if (locks.startsAt) errors.startsAt = locks.startsAt;
+    else if (!isStartInFuture(next.startsAt, now)) errors.startsAt = "start_not_future";
+  }
+  if (endChanged) {
+    if (locks.endsAt) errors.endsAt = locks.endsAt;
+    // A locked start with an open end is an event in progress.
+    else if (locks.startsAt && hasEnded(next.endsAt, now)) errors.endsAt = "end_not_future";
   }
 
-  if (startChanged && !isStartInFuture(next.startsAt, now)) {
-    return { ok: false, errors: { startsAt: "start_not_future" } };
-  }
+  if (errors.startsAt || errors.endsAt) return { ok: false, errors };
   return { ok: true };
 }
 
@@ -459,7 +466,7 @@ export function getAttendeeRemovalAvailability(
   if (event.status === "cancelled") {
     return { state: "closed", reason: "cancelled" };
   }
-  if (isPast(event.startsAt)) return { state: "closed", reason: "started" };
+  if (hasEnded(event.endsAt)) return { state: "closed", reason: "ended" };
 
   if (event.access === "open") return { state: "closed", reason: "open_access" };
 
@@ -497,7 +504,7 @@ export function getAttendeeRestoreAvailability(
   if (event.status === "cancelled") {
     return { state: "closed", reason: "cancelled" };
   }
-  if (isPast(event.startsAt)) return { state: "closed", reason: "started" };
+  if (hasEnded(event.endsAt)) return { state: "closed", reason: "ended" };
 
   if (event.access === "open") return { state: "closed", reason: "open_access" };
 
@@ -523,11 +530,11 @@ export function getAttendeeRestoreAvailability(
  * decides nothing, so it is kept untouched but closed to changes. A draft is
  * open: nobody but its hosts can see it yet, so inviting widens nothing until
  * it is published, and it is where a host builds the list. A cancelled event
- * and one that has started close it, because inviting someone to either only
+ * and one that has ended close it, because inviting someone to either only
  * shows them something they can no longer join.
  */
 export function getInvitationListAvailability(
-  event: Pick<EventRecord, "access" | "status" | "startsAt">,
+  event: Pick<EventRecord, "access" | "status" | "endsAt">,
 ): InvitationListAvailability {
   if (event.access !== "invite") {
     return { state: "closed", reason: "not_invite_access" };
@@ -535,7 +542,7 @@ export function getInvitationListAvailability(
   if (event.status === "cancelled") {
     return { state: "closed", reason: "cancelled" };
   }
-  if (isPast(event.startsAt)) return { state: "closed", reason: "started" };
+  if (hasEnded(event.endsAt)) return { state: "closed", reason: "ended" };
   return { state: "open" };
 }
 
@@ -575,7 +582,7 @@ export function getInvitationAvailability(
  *
  * Only while the event is invite-only: a dormant list is read-only, kept
  * exactly as it was in case the event goes back to `invite`. Deliberately *not*
- * closed by a cancellation or a start time that has passed. Inviting widens who
+ * closed by a cancellation or an end time that has passed. Inviting widens who
  * can see the event and closes with registration; revoking only narrows it, and
  * a host may still need to take access to a confidential event back afterwards.
  *
@@ -606,27 +613,17 @@ export function getInvitationRevocationAvailability(
  * takes no user: *whether* the actor may share is `canManageEvent()`, and every
  * host gets the same answer here.
  *
- * Only the lifecycle closes it, because sharing grants nothing. The link is
- * the event's canonical URL, so whoever opens it is still answered by
+ * Only a draft closes it, because sharing grants nothing. The link is the
+ * event's canonical URL, so whoever opens it is still answered by
  * `canViewEvent()`, and an invite-only event stays a 404 for anyone not on its
- * list. What is left to decide is whether there is anything worth sending: a
- * draft is invisible to every recipient, and a cancelled event or one that has
- * started is closed to registration. It reads the current `startsAt`, which a
- * host can no longer move once the event has started (`checkEventSchedule()`),
- * so an event that has started stays unshareable.
- *
- * The same answer as `getCancellationAvailability()` today, and deliberately a
- * separate function: they are different questions that happen to agree, and
- * one of them changing should not quietly change the other.
+ * list. A draft is invisible to every recipient. An event that has ended or was
+ * cancelled is still there to look at, so it can be shared -- which reopens
+ * nothing: registration, inviting and cancelling each ask their own rule.
  */
 export function getSharingAvailability(
-  event: Pick<EventRecord, "status" | "startsAt">,
+  event: Pick<EventRecord, "status">,
 ): SharingAvailability {
   if (event.status === "draft") return { state: "closed", reason: "draft" };
-  if (event.status === "cancelled") {
-    return { state: "closed", reason: "cancelled" };
-  }
-  if (isPast(event.startsAt)) return { state: "closed", reason: "started" };
   return { state: "open" };
 }
 

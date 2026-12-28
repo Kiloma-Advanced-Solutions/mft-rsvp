@@ -64,7 +64,8 @@ are the truth.
 | --- | --- |
 | What do "host", "invite", "pending", "full" mean? | [d_glossary.md](d_glossary.md) |
 | What are the exact domain types? | [lib/types.ts](../lib/types.ts) — **authoritative** |
-| Who may see an event? Who may manage it? What happens when someone registers? What may a host decide about a request? May an event be cancelled? May a host remove or restore an attendee? May a host invite someone or revoke an invitation? May an event be shared? | [TASKS.md](../TASKS.md) §4 — **authoritative** for the rules · [lib/permissions.ts](../lib/permissions.ts) — the implementation of visibility, manageability, registration availability and request decisions, and the home of cancellation availability, attendee removal and restore availability, invitation and revocation availability, and sharing availability, which §4 does not cover |
+| Who may see an event? Who may manage it? What happens when someone registers? What may a host decide about a request? May an event be cancelled? May a host remove or restore an attendee? May a host invite someone or revoke an invitation? May an event be shared? | [TASKS.md](../TASKS.md) §4 — **authoritative** for the rules · [lib/permissions.ts](../lib/permissions.ts) — the implementation, and the home of the finer points §4 leaves out (attendee removal and restore, who may be invited) |
+| When is an event upcoming, ongoing or over, and what closes then? | [TASKS.md](../TASKS.md) §4 — **authoritative** · `hasEnded()` in [lib/date.ts](../lib/date.ts) |
 | What are the milestone requirements and the backlog? | [TASKS.md](../TASKS.md) §5 — **authoritative** |
 | Which mistakes are reviewers looking for? | [TASKS.md](../TASKS.md) §6 |
 
@@ -79,7 +80,8 @@ are the truth.
 | Where does data come from? | [a_system.md](a_system.md) "Data layer" · [lib/db.ts](../lib/db.ts) — the persistence boundary over SQL Server, server only · statements in [lib/data/](../lib/data/) · fixtures defined in [lib/seed.ts](../lib/seed.ts) |
 | Writing SQL or a migration? | [docs/sql-server-2008r2-compatibility.md](../docs/sql-server-2008r2-compatibility.md) — **authoritative** · runner rules in the header of [lib/data/migrate.mts](../lib/data/migrate.mts) · schema in [migrations/](../migrations/) · operating contract in [u_environment.md](u_environment.md) |
 | Changing anything that can make a registration `going`? | [a_system.md](a_system.md) "Seat-taking and concurrency" · [lib/data/seats.ts](../lib/data/seats.ts) — **authoritative** |
-| What are the API conventions? | [lib/api.ts](../lib/api.ts) + [app/api/session/route.ts](../app/api/session/route.ts) as the worked example |
+| What are the API conventions, and why no HTTP `DELETE`? | [CLAUDE.md](../CLAUDE.md) "API routes" · [lib/api.ts](../lib/api.ts) + [app/api/session/route.ts](../app/api/session/route.ts) as the worked example · [a_system.md](a_system.md) "API layer" |
+| How is anything deleted? | [a_system.md](a_system.md) "Data layer" — logically, never physically |
 | How are dates formatted and grouped? | [lib/date.ts](../lib/date.ts) |
 | What words does the product use? | [lib/labels.ts](../lib/labels.ts) |
 | How is an event's share link built? | [lib/shareLinks.ts](../lib/shareLinks.ts) — **authoritative** · [a_system.md](a_system.md) "Sharing events" |
@@ -98,9 +100,9 @@ are the truth.
 
 | Question | Where |
 | --- | --- |
-| How do I run the dev server, reset data, or switch persona? | [u_environment.md](u_environment.md) |
+| How do I run the dev server or switch persona? | [u_environment.md](u_environment.md) |
 | Which DEV audit rows may verification create without asking? | [u_environment.md](u_environment.md) "Verifying against DEV" |
-| Database setup, migrate, seed or reset? | [u_environment.md](u_environment.md) → [README.md](../README.md) "The database" — **authoritative** for the workflow · variables in [.env.example](../.env.example) |
+| Database setup, migrate or seed (there is no reset)? | [u_environment.md](u_environment.md) → [README.md](../README.md) "The database" — **authoritative** for the workflow · variables in [.env.example](../.env.example) |
 | Which variables do sharing and email need? | [u_environment.md](u_environment.md) "Sharing and email" → [.env.example](../.env.example) — **authoritative** |
 | Which commands verify my work? | the scripts in [package.json](../package.json), run in the order [CLAUDE.md](../CLAUDE.md) requires |
 | Which personas do I switch between to test visibility? | [TASKS.md](../TASKS.md) §3 · seeded in [lib/seed.ts](../lib/seed.ts) |

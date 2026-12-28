@@ -48,13 +48,14 @@ What M6 uses, and why each is safe at the floor.
 | `datetime2(3)` | Introduced in SQL Server **2008**. Three fractional digits is exactly JavaScript millisecond precision, so `toISOString()` round-trips unchanged. |
 | `nvarchar`, `nvarchar(max)` | `nvarchar(max)` since 2005. Used for host-editable free text, because the application enforces no maximum length and a bounded column would invent one. |
 | PRIMARY KEY, composite PRIMARY KEY, FOREIGN KEY, UNIQUE, CHECK | All long available. `CHECK ... IN (...)` is the only way to express an enum — SQL Server has no enum type in any version. |
-| `ON DELETE CASCADE` / `NO ACTION` | Since 2000. (`SET NULL` / `SET DEFAULT` since 2005, unused here.) |
+| `ON DELETE NO ACTION` | Since 2000, and the only form used here: `CASCADE` is legal at the floor and refused, see [DELETION](#deletion--a-physical-deletion-of-application-records). |
+| `bit`, a named `DEFAULT` constraint, `ALTER TABLE … ADD` a `NOT NULL` column with one | Long available. Used by migration 0006 for `IsActive`. |
 | Filtered index (`CREATE UNIQUE INDEX … WHERE col IS NOT NULL`) | Introduced in SQL Server **2008**. Used by migration 0005 for `Events_Users.UserName`, unique wherever it is set while any number of rows leave it `NULL` — a plain unique index admits one `NULL`. Creating the index, and every insert or update on its table, needs `ANSI_NULLS`, `ANSI_PADDING`, `ANSI_WARNINGS`, `ARITHABORT`, `CONCAT_NULL_YIELDS_NULL` and `QUOTED_IDENTIFIER` on and `NUMERIC_ROUNDABORT` off; the `mssql`/Tedious sessions have exactly those settings (checked on Azure SQL DEV), and a session without them fails the write rather than skipping the index. |
 | Transactions, `TRY … CATCH` | `TRY … CATCH` since 2005. DDL is transactional, which the migration runner relies on. |
 | `RAISERROR` | The 2008 R2 way to raise an error. `THROW` is 2012 — see below. |
 | `OBJECT_ID` | The existence-check idiom: `IF OBJECT_ID(N'dbo.X', N'U') IS NOT NULL`. |
 | `WITH (UPDLOCK, ROWLOCK)` | Long available. Update locks are held until the transaction completes, which is the per-event mutex the capacity-sensitive writes need. |
-| `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `ORDER BY` | `ORDER BY` is the **only** ordering guarantee. A clustered index is not one. |
+| `SELECT`, `INSERT`, `UPDATE`, `ORDER BY` | `ORDER BY` is the **only** ordering guarantee. A clustered index is not one. `DELETE` is legal at the floor too and refused here, see [DELETION](#deletion--a-physical-deletion-of-application-records). |
 | `@@ROWCOUNT` | Reflects only the *immediately preceding* statement — capture it into a variable before running anything else. |
 | `ROW_NUMBER()`, `RANK()`, `DENSE_RANK()`, `NTILE()` | Since 2005. The 2012 window functions are not available. |
 | Table value constructor in `FROM` (`(VALUES (0, @name0), (1, @name1)) AS v (K, UserName)`) | Introduced in SQL Server **2008** (row constructors as a derived table, not only after `INSERT`). Used since M14 by the keyed username lookups in `lib/data/people.ts` and `lib/data/users.ts`, which send a batch of usernames to the other server and get each row back with the key it matched, so the database -- not JavaScript -- does the collation-aware comparison. At most 500 rows (one bound parameter each) per statement; the 1,000-row limit applies only to `INSERT … VALUES`. The user read's People half applies `CROSS APPLY (SELECT COUNT(*) …)` and `OUTER APPLY (SELECT TOP 1 … ORDER BY PersonID)` to it, so each key returns one summary row (PR #59 review); `APPLY` is SQL Server **2005**, and the pre-M14 user read used `OUTER APPLY` already. Executed on Azure SQL DEV; **not yet executed on SQL Server 2008 R2** (People's server in the organization). |
@@ -114,7 +115,7 @@ reach for.
 
 | Rule id | Construct | Since | Write instead |
 | --- | --- | --- | --- |
-| `drop-if-exists` | `DROP TABLE\|INDEX\|VIEW\|… IF EXISTS` | 2016 | `IF OBJECT_ID(N'dbo.X', N'U') IS NOT NULL DROP TABLE dbo.X;` |
+| `drop-if-exists` | `DROP TABLE\|INDEX\|VIEW\|… IF EXISTS` | 2016 | the plain `DROP` behind an existence check (`OBJECT_ID`, `sys.indexes`). A table is not dropped at all — see `drop-table`. |
 | `create-or-alter` | `CREATE OR ALTER` | 2016 | `IF OBJECT_ID(…) IS NULL CREATE … ELSE ALTER …` |
 | `throw` | `THROW` | 2012 | `RAISERROR(N'message', 16, 1)` |
 | `try-convert-cast-parse` | `TRY_CONVERT`, `TRY_CAST`, `TRY_PARSE` | 2012 | validate in the application, or `ISDATE`/`ISNUMERIC` |
@@ -157,8 +158,7 @@ check.**
 | `newsequentialid` | `NEWSEQUENTIALID()` | Leaks the host MAC address, and ids are generated in the application. |
 | `alter-database` | `ALTER DATABASE` | A shared organizational database — its settings are not ours to change. |
 | `snapshot-isolation` | `ALLOW_SNAPSHOT_ISOLATION`, `READ_COMMITTED_SNAPSHOT`, `ISOLATION LEVEL SNAPSHOT` | Requires a database-level change we do not own. Use `WITH (UPDLOCK, ROWLOCK)` under the default `READ COMMITTED`. |
-| `truncate` | `TRUNCATE TABLE` | Fails on a table a foreign key references (`Events_Users` and `Events_Events` are both targets) and has no `CASCADE` in T-SQL. Use `DELETE` against explicitly named tables. |
-| `drop-database-or-schema` | `DROP DATABASE`, `DROP SCHEMA` | Only application-owned `Events_*` objects may ever be dropped. |
+| `drop-database-or-schema` | `DROP DATABASE`, `DROP SCHEMA` | A shared organizational database: neither it nor its schemas are ours to drop. |
 
 ### OWNERSHIP — DDL aimed at an object this application must not touch
 
@@ -176,8 +176,8 @@ what stops it.
 | `non-table-object-ddl` | `CREATE`/`ALTER`/`DROP` of a `VIEW`, `PROCEDURE`/`PROC`, `FUNCTION`, `TRIGGER`, `SCHEMA`, `SEQUENCE`, `SYNONYM`, `TYPE`, `LOGIN`, `USER` or `ROLE` — **at any name** | Rule 11 of the shared-database rules below, made mechanical. These objects are not ours to create *anywhere*, so unlike every other rule here it reads no target and applies no prefix test: `CREATE VIEW dbo.Events_Summary` is refused exactly as `CREATE VIEW dbo.PayrollSummary` is. Before it existed, `DDL_TARGET` covered only `TABLE` and `INDEX`, so a plain `DROP VIEW dbo.SomeoneElsesView` passed the whole guard — a few forms were caught incidentally by `create-or-alter`, `drop-if-exists`, `drop-database-or-schema` and `create-sequence`, which made the gap look smaller than it was. `EXEC sp_rename`, `GRANT`/`REVOKE`/`DENY` and dynamic SQL are deliberately **not** covered; naming them starts the slide into the T-SQL parser this is not. Nor are object forms whose keyword is **not adjacent to the verb** — `CREATE PARTITION FUNCTION`, `CREATE PARTITION SCHEME`, `CREATE XML SCHEMA COLLECTION`, `CREATE FULLTEXT CATALOG` — so read the list of keywords above as exactly what it catches, not as every object SQL Server has. The rule is also the noisiest here: a line of English *beginning* `Create user …` or `Drop schema …` matches, which the self-test pins on purpose. |
 | `events-table-prefix` | `CREATE`/`ALTER`/`DROP TABLE`, and `CREATE`/`DROP INDEX … ON …`, whose target table is not named `Events_…` | Rule 1 of the shared-database rules below, made mechanical. Every table this application creates, alters, drops or indexes is its own, and its name has to say so. Temp tables (`#Scratch`) are refused too — nothing here creates one, and the preflight script's "no temporary tables" promise is easier to keep with no exception than with one. |
 | `events-dml-target-prefix` | `INSERT INTO …`, `UPDATE …`, `DELETE FROM …` whose target table is not named `Events_…` — including a target written as a template interpolation (`${…}`), whose name the scanner cannot read (M13 S3) | The same boundary applied to writes. Reading an unrelated organizational table would be somebody else's business; writing to one is ours. Reads are deliberately not covered — `SELECT` may look anywhere, including at catalog views, which is how M13 reads the organization's People directory through its configured, interpolated name. A write through that name is refused. |
-| `events-migration-history-immutable` | `DELETE FROM`, `UPDATE` or `TRUNCATE TABLE` against `Events_SchemaMigrations` | That table is app-owned, so `events-dml-target-prefix` admits it. It may still only ever be **appended** to: wiping it would make the schema state unknowable, and shared-database rule 6 keeps it out of every data reset. `INSERT` stays allowed — recording a migration is the one write it exists for. The overlap with `truncate` is intentional: if that rule were ever relaxed, this invariant should still hold. |
-| `events-audit-append-only` | `DELETE FROM`, `UPDATE` or `TRUNCATE TABLE` against `Events_AuditLog` | The audit log (migration 0004) is app-owned, so `events-dml-target-prefix` admits it. The application only ever **appends** to it: an audit row is not edited, removed or purged, and the table is not one of those a data reset clears. `INSERT` and reads stay allowed. This keeps the application honest; it is not a tamper-proof store, since anyone with write access to the database can still change it. |
+| `events-migration-history-immutable` | `DELETE FROM`, `UPDATE` or `TRUNCATE TABLE` against `Events_SchemaMigrations` | That table is app-owned, so `events-dml-target-prefix` admits it. It may still only ever be **appended** to: wiping it would make the schema state unknowable. `INSERT` stays allowed — recording a migration is the one write it exists for. The overlap with `truncate` is intentional: if that rule were ever relaxed, this invariant should still hold. |
+| `events-audit-append-only` | `DELETE FROM`, `UPDATE` or `TRUNCATE TABLE` against `Events_AuditLog` | The audit log (migration 0004) is app-owned, so `events-dml-target-prefix` admits it. The application only ever **appends** to it: an audit row is not edited, removed or purged. `INSERT` and reads stay allowed. This keeps the application honest; it is not a tamper-proof store, since anyone with write access to the database can still change it. |
 
 The last four read the *target* of a statement rather than the statement
 itself, so they need a predicate as well as a pattern — the only rules that do.
@@ -191,7 +191,7 @@ positive:
 - any `SELECT`, because reading is neither DDL nor a write;
 - `DROP TABLE IF EXISTS dbo.Events_Users`, where the `IF EXISTS` is stepped over
   so that `drop-if-exists` reports the one real mistake rather than two;
-- **`ON DELETE NO ACTION`**, which appears on all eight foreign keys in
+- **`ON DELETE NO ACTION`**, which is on all eight foreign keys in
   `migrations/0001`. This is why `FROM` is required after `DELETE`: a looser
   pattern would read every foreign key as a delete of a table called `NO`;
 - **`WHEN MATCHED THEN UPDATE SET`**, which names no target. This is why `UPDATE`
@@ -199,10 +199,47 @@ positive:
 
 **Not covered:** the deprecated `DROP INDEX table.index` form, which buries the
 table in the middle of a dotted name; the `FROM`-less write forms
-(`INSERT dbo.T …`, `DELETE dbo.T`), which are legal T-SQL nothing here writes;
+(`INSERT dbo.T …`, `DELETE dbo.T`), which are legal T-SQL nothing here writes
+(`physical-delete` refuses the second);
 and `UPDATE <alias> … FROM <table> AS <alias>`, where the alias would be read as
 the target. Write statements the way this repository already does and none of
 them arises.
+
+### DELETION — a physical deletion of application records
+
+Application records are never physically deleted: not by the application, not by
+a script, not in development. Events and invitations carry `IsActive`, a
+registration changes `Status`, and audit and migration history are append-only.
+**These also fail the check, and they apply to every source file in the
+repository**, not only to the scan roots below.
+
+| Rule id | Construct |
+| --- | --- |
+| `physical-delete` | A `DELETE` statement in any form: with or without `FROM`, with `TOP`, through an alias or a CTE, against an interpolated name, or inside a string that is executed. |
+| `merge-delete` | A `MERGE` branch that ends in `THEN DELETE`. |
+| `delete-cascade` | `ON DELETE CASCADE`, which deletes rows no statement names. `NO ACTION` is what every foreign key here says. |
+| `truncate` | `TRUNCATE TABLE`. |
+| `drop-table` | `DROP TABLE`, which deletes every record in the table. |
+
+An HTTP `DELETE` handler or method, any other HTTP method, a logical `UPDATE`
+and a comment are not findings.
+
+**How it reads.** `.sql` files whole, and in JavaScript and TypeScript every
+string the syntax tree holds: plain and template literals, and literals joined
+with `+`. Only installed and generated directories, dot-directories, the checker
+itself and its fixtures are left out. Strings in other checks that read as
+deletions on purpose are listed one by one in `INTENTIONAL_SAMPLES`, and an
+entry that no longer matches fails the scan.
+
+**What it cannot see:** SQL run outside this repository; a statement assembled
+from variables, a `join` or data read at run time; a stored procedure or trigger
+that deletes; a deletion written in another language or a shell script; and
+`ALTER TABLE … DROP COLUMN` or `SWITCH PARTITION`, which are not on the list. A
+bare `DELETE ${name}` with no `FROM` and nothing after it is taken for an HTTP
+request line, and `DELETE name` in lower case with no `FROM` counts only when the
+name is written as a table (`dbo.`, `Events_`, brackets). It is a guard against
+writing a deletion here, not a control on the database. That control is the
+login's permissions.
 
 ## How `npm run check:tsql` works
 
@@ -211,12 +248,13 @@ npm run check:tsql                              # scan the repository
 node scripts/check-tsql-compat.mts --selftest   # prove the checker itself works
 ```
 
-Node built-ins only — no dependency, and it runs with bare `node` because
-`.mts` is always an ES module. It is covered by `npm run typecheck` and
+No dependency of its own: Node built-ins, and for the DELETION pass the
+`typescript` package that `npm run typecheck` already needs. It runs with bare
+`node` because `.mts` is always an ES module. It is covered by `npm run typecheck` and
 `npm run lint` like any other file in the project.
 
-**Scan roots** (an allow-list, so the checker and its fixtures are structurally
-out of scope):
+**Scan roots** for every class but DELETION (an allow-list, so the checker and
+its fixtures are structurally out of scope):
 
 - `migrations/**/*.sql` — the whole file is T-SQL
 - `lib/data/**/*.{ts,mts}` — T-SQL extracted from template literals
@@ -246,8 +284,8 @@ directory makes the guard fail on its own fixtures.
 3. Patterns are word-boundary and call-shape anchored, so `TRIM(` does not match
    `LTRIM(`/`RTRIM(`, `CONCAT(` does not match `CONCAT_WS(`, `datetime` does not
    match `datetime2`, `FORMAT(` does not match `FORMATMESSAGE(`, and modern
-   `DROP … IF EXISTS` does not match the safe `IF OBJECT_ID(…) … DROP TABLE`
-   idiom.
+   `DROP … IF EXISTS` does not match a plain `DROP` behind `IF OBJECT_ID(…)`
+   (dropping a table is refused separately, by `drop-table`).
 
 **Self-test.** `--selftest` asserts that `scripts/tsql-fixtures/allowed.sql`
 produces no findings, that **every** rule fires at least once in
@@ -362,9 +400,9 @@ made safe against each other by the same expected-status predicate:
 somebody else decided first, which the route reports as a conflict. Publishing
 and cancelling are single statements on the event row. Withdrawing, rejecting
 and removing (since C5) are a short transaction that takes the event-row lock
-first — the same `UPDLOCK, ROWLOCK` read, filtered on `DeletedAt IS NULL` —
-and then makes that update, so they are ordered against a soft delete; see
-"Soft deletion (C5)" below. (Requesting a place on an `approval` event is a
+first — the same `UPDLOCK, ROWLOCK` read, filtered on `IsActive = 1` —
+and then makes that update, so they are ordered against a logical delete; see
+"Logical deletion" below. (Requesting a place on an `approval` event is a
 seat claim, not one of these.)
 
 **Lock order is the event side first, always.** Every transaction that touches
@@ -375,40 +413,47 @@ writer holding a registration row and one holding the event row could each
 wait for what the other holds. No transaction in this application acquires two
 event rows.
 
-`db:reset` obeys the same rule at table granularity: it clears every event, so
-there is no single row to take, and it opens its transaction with
+`db:seed` obeys the same rule at table granularity: it decides on the whole
+table being empty, so it opens its transaction with
 `SELECT COUNT(*) FROM dbo.Events_Events WITH (TABLOCKX, HOLDLOCK)` before
-deleting anything. `HOLDLOCK` is what makes that a lock *ordering* rather than a
-gesture — without it the lock would be released at the end of the statement and
-a seat claim could still slip in between. Both hints predate the floor. Reset
-remains a destructive development command: the lock removes the known cycle
-between a reset and a seat claim, which is not the same as proving no deadlock
-is possible, and neither is it a reason to run one while an application is
-serving traffic.
+inserting anything. `HOLDLOCK` is what makes that a lock *ordering* rather than a
+gesture — without it the lock would be released at the end of the statement.
+Both hints predate the floor.
 
-### Soft deletion (C5)
+### Logical deletion (C5, and `IsActive` since migration 0006)
 
-Deleting an event stamps a nullable column instead of removing rows. What it
-uses, and how much of it is proven where:
+Deleting an event sets `IsActive = 0` and stamps `DeletedAt`, and revoking an
+invitation sets `IsActive = 0`, instead of removing rows. C5 (migration 0003)
+built the first on `DeletedAt` alone; 0006 moved the decision to `IsActive` and
+gave invitations the same. What it uses, and how much of it is proven where:
 
 **At the 2008 R2 floor — syntax and features.** All of it predates 2008 R2 and
 passes `check:tsql`:
 
 - `ALTER TABLE dbo.Events_Events ADD DeletedAt datetime2(3) NULL` (migration
   `0003`) — `datetime2` since 2008, adding a nullable column with no default;
-- the soft delete itself, `UPDATE … SET DeletedAt = @now, UpdatedAt = @now
-  WHERE Id = @id AND DeletedAt IS NULL`, with `@now` bound by the application —
-  no server clock;
-- `DeletedAt IS NULL` in every event read, including the `WITH (UPDLOCK,
-  ROWLOCK)` reads that lock the event row;
+- `ADD IsActive bit NOT NULL CONSTRAINT DF_… DEFAULT (1)` on `Events_Events` and
+  `Events_EventInvites`, and `CK_Events_Events_IsActive_DeletedAt` over the two
+  event columns (migration `0006`). The column, the `UPDATE` that fills it and the
+  constraint are separate batches, because a batch is compiled before any of it
+  runs;
+- the logical delete itself, `UPDATE … SET IsActive = 0, DeletedAt = @now,
+  UpdatedAt = @now WHERE Id = @id AND IsActive = 1`, with `@now` bound by the
+  application — no server clock;
+- revoking, `UPDATE … SET IsActive = 0 … AND IsActive = 1`, and inviting again,
+  the reverse on the same row, both under the event-row lock;
+- `IsActive = 1` in every read of events and of invitations, including the
+  `WITH (UPDLOCK, ROWLOCK)` reads that lock the event row;
 - the registration update's active-parent condition, `AND EXISTS (SELECT 1
   FROM dbo.Events_Events AS e WHERE e.Id = dbo.Events_Registrations.EventId AND
-  e.DeletedAt IS NULL)`, alongside the existing expected-status predicate and
+  e.IsActive = 1)`, alongside the existing expected-status predicate and
   `IF @@ROWCOUNT > 0 SELECT …`;
 - the transaction that takes the event-row lock before updating a registration.
 
 **Verified on Azure SQL DEV only.** That database reports
-`READ_COMMITTED_SNAPSHOT` on and optimized locking on. There, C5 observed:
+`READ_COMMITTED_SNAPSHOT` on and optimized locking on. There, C5 observed, with
+the predicate still on `DeletedAt` (0006 changed the column, not the locks or
+their order):
 
 - a registration `UPDATE` whose only protection was the `EXISTS` **did** write
   after a delete that committed while the update waited on its own target row —
@@ -444,19 +489,19 @@ one. Every slice that touches it must obey:
    data.
 4. **No database-wide destructive operation.** Never reset or drop the database
    or a schema.
-5. **No dynamically discovered destructive logic.** A runtime `LIKE 'Events_%'`
-   sweep is *more* dangerous than an explicit list, because a future unrelated
-   organizational table sharing the prefix would be silently wiped. Destructive
-   operations name their tables as string constants.
-6. **`Events_SchemaMigrations` is never part of an application-data reset** —
-   reset is a data operation; wiping migration history would make the schema
-   state unknowable. Enforced by `events-migration-history-immutable`, and by
-   the reset's target list being five hard-coded names that do not include it.
-7. `DELETE`, never `TRUNCATE` (see `truncate` above).
-8. Reset requires **two independent guards**: `NODE_ENV !== "production"` *and*
-   an explicit opt-in environment variable, absent by default.
-9. Destructive operations run inside a transaction with `TRY … CATCH` /
-   `ROLLBACK`.
+5. **No dynamically discovered targets.** A runtime `LIKE 'Events_%'` sweep
+   could reach a future unrelated organizational table sharing the prefix, so a
+   statement names its table as a constant.
+6. **`Events_SchemaMigrations` is only ever appended to** — changing it would
+   make the schema state unknowable. Enforced by
+   `events-migration-history-immutable`.
+7. **No physical deletion of application records**, in any environment (see
+   DELETION above).
+8. **There is no reset.** `db:seed` fills an empty schema and refuses any other,
+   and it needs `EVENTS_FIXTURE_DATABASE=yes` declared in `.env` and
+   `NODE_ENV` not `production`.
+9. A write of more than one statement runs inside a transaction that rolls back
+   on failure.
 10. Every DDL change proves the boundary: snapshot `sys.tables` before and
     after and confirm the difference contains only our objects. **This is a
     migration-authoring step performed by whoever writes the migration, not
