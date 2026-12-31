@@ -985,7 +985,9 @@ meets has both the name and the state; the segment track and the chip row
 inside it are only layout. Each radio points at the field's hint or error
 through `messageId`. The event form is the radio modes' only user.
 `group="fields"` is the same fieldset without the radios' role, for a value
-made of several controls: the date and time picker.
+made of several controls: the date and time picker. Its message line keeps its
+place while it is blank, because a date is judged as focus leaves it, in the
+middle of a press on something else.
 
 **The sliding choice.** In both modes the segmented control's navy pill is
 [components/ui/SegmentIndicator.tsx](../components/ui/SegmentIndicator.tsx),

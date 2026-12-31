@@ -32,7 +32,11 @@ import styles from "./Field.module.css";
  *
  * A value made of several controls -- a date and its time -- cannot sit in a
  * `<label>` either. `group="fields"` is the same fieldset without the radios'
- * role: the legend names the group, and the controls carry `aria-invalid`.
+ * role: the legend names the group, and the controls carry `aria-invalid`. Its
+ * message line is always there, blank when there is nothing to say: such a value
+ * is judged as focus leaves it, which is while the mouse is being pressed on
+ * something else, and a line that came or went then would move that thing out
+ * from under the press and lose the click.
  */
 type FieldProps = {
   label: ReactNode;
@@ -91,9 +95,9 @@ export function Field({
           {error}
         </span>
       ) : (
-        hint && (
+        (hint || group === "fields") && (
           <span className={styles.hint} id={messageId}>
-            {hint}
+            {hint || "\u00a0"}
           </span>
         )
       )}

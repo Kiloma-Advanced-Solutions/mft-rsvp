@@ -6210,3 +6210,24 @@ the past on an ongoing event is refused beside the field without a request. It u
 the browser's clock, as the start's check always did. The edit page passes the
 event's status for it. With a start at 23:59 the same day has no later minute, so
 the end's calendar begins on the next day.
+
+---
+
+## 2026-12-31 — A date's message line keeps its place
+
+Context: found with a real mouse in the final review of the UI/UX initiative. A
+typed time is judged as the box loses focus, which is on mouse-down. Correcting an
+end and pressing Save at once removed the message, the page below moved up by its
+27px, and the release landed off the button: no click, no request. The settle
+model above had introduced it; before, messages changed only on a save.
+
+Decision: `Field` with `group="fields"` always renders its message line, blank when
+there is nothing to say. The "when" card is one line taller.
+
+Rationale: waiting for the mouse to be released would keep the height, but the
+judgement would then run after the submit it raced with, on older state. Keeping
+the room is the registration band's own answer to the same problem.
+
+Consequences: nothing under the dates moves when a message comes or goes, at 320 to
+1280 px. A message long enough to wrap would still move it; none does today. No
+automated check covers this, since the checks do not lay out a page.
