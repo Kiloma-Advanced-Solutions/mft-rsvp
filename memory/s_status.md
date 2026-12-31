@@ -7,19 +7,20 @@ progresses — it is current state, not a changelog.
 
 **UI/UX refinements** (designs approved 2026-12-30) — on
 `yardenah/ui-ux-refinements`, created from `yardenah/events-board` at `0cc6400`
-(PR #68's merge, verified as the latest on the remote). Three slices, going out
+(PR #68's merge, verified as the latest on the remote). Four slices, going out
 as **one consolidated PR** once all are implemented and reviewed.
 
 | Slice | What | State |
 | --- | --- | --- |
-| S1 | The illustration behind every page | implemented and verified locally, awaiting the owner's review |
+| S1 | The illustration behind every page | **approved**, committed locally as `cefdb2c` (2026-12-31), not pushed |
+| S1.1 | The board's header and filters centred, "Option C" | **approved** (2026-12-31), committed locally, not pushed |
 | S2 | The registration panel, "Option A" | design approved, **not implemented** |
 | S3 | A date and time picker of our own | design approved, **not implemented** |
 
 Desktop comes first: people use the application from desktop computers. Phone
 width must not regress, but gets no design work of its own.
 
-- **S1**, uncommitted: why and how in [dec_log.md](dec_log.md), 2026-12-30.
+- **S1**: why and how in [dec_log.md](dec_log.md), 2026-12-30.
   - **Verified:** the full chain in [CLAUDE.md](../CLAUDE.md); a production build
     under `/MFT_EventsBoard` as well, whose `/server-error` and `/unauthorized`
     were served without the prefix, as a front end that strips it would ask. In a
@@ -30,6 +31,23 @@ width must not regress, but gets no design work of its own.
     Both themes were looked at on representative pages.
   - **Not verified:** the organization's browser, a real phone, forced colours
     and print, and sign-in under the prefix.
+- **S1.1**: why and how in [dec_log.md](dec_log.md), 2026-12-31. The
+  illustration stays exactly where it was, by the owner's decision, although its
+  dotted line now runs behind the centred greeting.
+  - **Verified:** the full chain in [CLAUDE.md](../CLAUDE.md). In a browser, the
+    application's own pages over an in-memory copy of the fixtures, never a
+    database, measured against the same pages at `cefdb2c`: the board as an
+    organizer and a member, in five filter states, at nineteen widths from 761 to
+    1920 px, all centred, with no sideways scrolling and the illustration and the
+    new-event button unmoved. From 1000 px the cards start where they did. Phone
+    width, and every element of the details, create, edit, not-found and error
+    pages, measured the same. Looked at in both themes, with long names, hover
+    and keyboard focus.
+  - **Differs below 1000 px:** the chips wrap to a second line at 981 px and
+    under, so from 922 to 981 px the unfiltered board's cards start 40px lower
+    than before. In exchange they no longer move when a filter is chosen.
+  - **Not verified:** the board with the DEV database, the organization's
+    browser and a real phone.
 - **S2, as approved:** the status-led panel of the reviewed mockup, with its two
   new phrases, "ההרשמה פתוחה" and "ההרשמה סגורה", and no other new copy. The
   panel keeps its height between registering and withdrawing. The states and

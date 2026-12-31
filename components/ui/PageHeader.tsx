@@ -27,6 +27,7 @@ export function PageHeader({
   meta,
   actions,
   centerTitle = false,
+  centerGroup = false,
   breadcrumbs,
   className,
 }: {
@@ -43,6 +44,14 @@ export function PageHeader({
    * title.
    */
   centerTitle?: boolean;
+  /**
+   * Centres the whole title group on the header -- the eyebrow, the title, the
+   * description and the meta -- and leaves the actions beside it, at the end.
+   * For a header whose eyebrow reads as part of the title, like the board's
+   * greeting. An alternative to `centerTitle`: pass one or the other. At phone
+   * width the header keeps its default layout.
+   */
+  centerGroup?: boolean;
   /** Where the page sits, as links back up the trail. */
   breadcrumbs?: Breadcrumb[];
   className?: string;
@@ -51,7 +60,13 @@ export function PageHeader({
     <div className={cx(styles.header, className)}>
       {breadcrumbs && <Breadcrumbs steps={breadcrumbs} />}
 
-      <div className={cx(styles.row, centerTitle && styles.centered)}>
+      <div
+        className={cx(
+          styles.row,
+          centerTitle && styles.centered,
+          centerGroup && styles.centeredGroup,
+        )}
+      >
         <div className={styles.titleGroup}>
           {eyebrow && <p className={styles.eyebrow}>{eyebrow}</p>}
           {/*

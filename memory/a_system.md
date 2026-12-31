@@ -1345,6 +1345,15 @@ the day in Jerusalem (`partOfDay` in [lib/date.ts](../lib/date.ts)), computed on
 server at each render, with no timer and no lookup; the backdrop's invitation
 tokens add its height (`--backdrop-greeting-offset`).
 
+From 761px the greeting, the title and the count are centred on the content
+column, by `PageHeader`'s opt-in `centerGroup`, which only the board passes; the
+new-event button stays at the end. The two filters are centred on the same line
+by [BoardFilters.module.css](../components/events/BoardFilters.module.css): each
+row is a grid whose outer columns are equal, with the label at the inner edge of
+the first and the clear link at the inner edge of the last. Those columns are
+never narrower than `--space-16`, which holds the clear link, so it comes and
+goes without moving the chips. At phone width both keep their start alignment.
+
 Only the selected section's cards are rendered. The section navigation,
 [components/events/BoardSectionNav.tsx](../components/events/BoardSectionNav.tsx),
 always shows all three with their counts, a zero included. The counts are

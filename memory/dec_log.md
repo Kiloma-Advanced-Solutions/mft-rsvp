@@ -6101,3 +6101,29 @@ the rest stands. `components/layout/` now imports from `components/events/`, for
 this one component, which reads no event. The form's error sits far below the
 drawing today, so its layer is a precaution. The placements still follow the
 board's header, so a change there needs every page looked at.
+
+---
+
+## 2026-12-31 — The board's header and filters are centred on one line
+
+Context: the owner asked for the board's greeting, title, count and filters to be
+centred in the content area. Three layouts were reviewed in an interactive mockup
+outside the repository.
+
+Decision: "Option C". The filter controls themselves are centred, under the
+title, and each label sits just before its own control. `PageHeader` gains an
+opt-in `centerGroup`, passed by the board alone; the filters' layout is in
+`BoardFilters.module.css`. Both use a three-column grid with equal outer columns.
+The illustration does not move: its dotted line runs behind the greeting, which
+the owner accepted. Phone width is unchanged.
+
+Rationale: centring label and control as one group (A) put each row off the
+title's centre by a different amount, and the clear link moved the chips. Labels
+above the controls (B) pushed the cards 57px down. `centerTitle` could not
+serve: the detail, create and edit pages need its eyebrow at the start and its
+actions on the first line. Actions in a grid column, not positioned absolutely,
+cannot cover a long greeting.
+
+Consequences: the outer filter columns keep `--space-16` free for the clear link
+even while it is hidden, so the chips wrap to a second line at 981px and below.
+A longer clear label needs that minimum raised.

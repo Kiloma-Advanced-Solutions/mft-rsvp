@@ -108,6 +108,7 @@ export default async function BoardPage({ searchParams }: PageProps<"/events">) 
         eyebrow={<BoardGreeting name={viewer.name} />}
         title={BOARD_LABELS.title}
         description={eventCountLabel(matching.length, visible.length)}
+        centerGroup
         actions={
           /*
             Only whoever may actually create one. The link is an affordance:
