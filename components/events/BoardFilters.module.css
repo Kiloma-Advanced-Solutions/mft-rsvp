@@ -5,7 +5,7 @@
   margin-bottom: var(--space-8);
 }
 
-/* A label at the start, then the control; wraps when the row runs out. */
+/* A label, then its control. At phone width the control wraps under it. */
 .row {
   display: flex;
   flex-wrap: wrap;
@@ -14,9 +14,7 @@
   min-width: 0;
 }
 
-/* Wide enough for the longer label, so both controls start on one line. */
 .label {
-  min-width: 6em;
   font-size: var(--text-label);
   color: var(--color-text-muted);
 }
@@ -41,6 +39,37 @@
 
 .clear:hover {
   color: var(--color-link-hover);
+}
+
+/*
+  The controls centred on the content column, each label just before its own.
+  Three columns: the outer two are always equal, so the middle one -- the
+  control -- sits on the centre. The label is at the inner edge of the first,
+  and the clear link at the inner edge of the last.
+
+  The outer columns never get narrower than the clear link, shown or not, so it
+  comes and goes without moving the chips. Where the chips then do not fit on
+  one line, they wrap inside the middle column. A longer clear label needs a
+  larger minimum.
+*/
+@media (min-width: 761px) {
+  .row {
+    display: grid;
+    grid-template-columns:
+      minmax(var(--space-16), 1fr) auto minmax(var(--space-16), 1fr);
+  }
+
+  .label {
+    justify-self: end;
+  }
+
+  .chips {
+    justify-content: center;
+  }
+
+  .clear {
+    justify-self: start;
+  }
 }
 
 /*

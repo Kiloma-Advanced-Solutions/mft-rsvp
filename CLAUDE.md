@@ -132,7 +132,9 @@ that there is no reset, and Git's exclusion of real env files; it needs no
 database.
 `check:dates` holds every date shown, and every date typed into the event form
 or sent to its API without a zone, to Asia/Jerusalem whatever zone the server or
-the browser runs in, the relative labels across midnight and clock changes, the
+the browser runs in, the date picker's calendar and typed times, that it offers
+exactly the dates a save accepts and what the form says of them, the relative
+labels across midnight and clock changes, the
 moment an event starts and ends and which of its dates may then move, and
 an edit to leaving untouched dates exactly as stored; it needs no database.
 `check:soft-delete` holds deleting, revoking and inviting again to rows that

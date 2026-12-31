@@ -99,6 +99,22 @@ export const REGISTRATION_TONES: Record<RegistrationStatus, BadgeTone> = {
   removed: "danger",
 };
 
+/**
+ * The viewer's own status as their own screens show it, or `null` for none.
+ *
+ * `removed` and `rejected` are a host's past decision, not where the viewer
+ * stands now, and next to a closed panel they read as its reason -- an event
+ * that is full would look as though it refused them. So the viewer is not shown
+ * them, in any event state; the panel's action and note say what they can do.
+ * Presentation only: the status is stored and enforced as before, and host
+ * views still show it.
+ */
+export function viewerFacingStatus(
+  status: RegistrationStatus | null,
+): RegistrationStatus | null {
+  return status === "removed" || status === "rejected" ? null : status;
+}
+
 /* -------------------------------------------------------------- categories */
 
 export const CATEGORY_LABELS: Record<EventCategory, string> = {
@@ -253,7 +269,7 @@ function eventCount(n: number): string {
 }
 
 /**
- * The words drawn into the board's decorative illustration, `EventBackdrop`.
+ * The words drawn into the application's decorative illustration, `EventBackdrop`.
  * It is hidden from assistive technology, but people still see them.
  *
  * `day` is a bare numeral on purpose: the drawing shows a date leaf, never a
@@ -282,6 +298,9 @@ export const DETAIL_LABELS = {
   attendees: "מי מגיע",
   /** The title of the registration panel. */
   registration: "הרשמה",
+  /** The panel's status when the viewer has none of their own to show. */
+  registrationOpen: "ההרשמה פתוחה",
+  registrationClosed: "ההרשמה סגורה",
   /** The same panel's title for a host, who has nothing to register. */
   participation: "משתתפים",
   edit: "עריכה",
@@ -388,6 +407,21 @@ export function registrationCtaCopy(
             : undefined) ?? CLOSED_NOTES[availability.reason],
       };
   }
+}
+
+/**
+ * The registration panel's status line: where the viewer stands, or, when they
+ * have no status of their own to show, whether registration is open.
+ */
+export function registrationHeadline(
+  availability: RegistrationAvailability,
+  viewerStatus: RegistrationStatus | null,
+): string {
+  const status = viewerFacingStatus(viewerStatus);
+  if (status) return REGISTRATION_LABELS[status];
+  return availability.state === "closed"
+    ? DETAIL_LABELS.registrationClosed
+    : DETAIL_LABELS.registrationOpen;
 }
 
 /**
@@ -621,6 +655,8 @@ export const EVENT_FORM_ERRORS = {
   startsAtInvalid: "בחרו מתי האירוע מתחיל.",
   endsAtInvalid: "בחרו מתי האירוע מסתיים.",
   endsAtBeforeStart: "הסיום חייב להיות אחרי ההתחלה.",
+  /** Only the form says this: a request carries a whole date or none. */
+  timeInvalid: "הקלידו שעה בין 00:00 ל־23:59, למשל 14:30.",
   categoryInvalid: "בחרו קטגוריה.",
   accessInvalid: "בחרו איך נכנסים לאירוע.",
   capacityInvalid: "הקיבולת חייבת להיות מספר שלם של מקומות, או ללא הגבלה.",
@@ -1376,6 +1412,28 @@ export const SIGNED_IN_AS_LABEL = "מחובר/ת בתור";
 export function nowViewingAsLabel(name: string): string {
   return `צופים עכשיו בתור ${name}`;
 }
+
+/** The date and time picker. The words around it are the form's. */
+export const DATE_TIME_LABELS = {
+  date: "תאריך",
+  chooseDate: "בחירת תאריך",
+  time: "שעה",
+  timePlaceholder: "--:--",
+  previousYear: "שנה קודמת",
+  previousMonth: "חודש קודם",
+  nextMonth: "חודש הבא",
+  nextYear: "שנה הבאה",
+  /** From Sunday, which starts the week. */
+  weekdays: [
+    { short: "א׳", long: "יום ראשון" },
+    { short: "ב׳", long: "יום שני" },
+    { short: "ג׳", long: "יום שלישי" },
+    { short: "ד׳", long: "יום רביעי" },
+    { short: "ה׳", long: "יום חמישי" },
+    { short: "ו׳", long: "יום שישי" },
+    { short: "ש׳", long: "יום שבת" },
+  ],
+};
 
 /**
  * The words the UI kit says on its own behalf.

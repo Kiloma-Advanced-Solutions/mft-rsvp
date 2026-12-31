@@ -19,8 +19,11 @@
  * And the event form, through `lib/eventInput.ts` and the schedule rule in
  * `lib/permissions.ts`: stored dates into the inputs, typed ones into
  * timestamps, both clock changes, what an edit sends and what the `PATCH` would
- * then store, and the date formats the API accepts. The form component itself
- * and the database are outside it.
+ * then store, and the date formats the API accepts. The date picker's calendar
+ * and typed times, through `lib/calendar.ts`: months, leap years, weeks from
+ * Sunday, and which texts are a time. What the form offers and says about its
+ * dates while they are chosen, through `lib/eventDates.ts`. The components themselves and the
+ * database are outside it.
  *
  * And the share email's date rows, in its content and its plain text; the HTML
  * template prints the same rows.
@@ -33,6 +36,18 @@ import * as nodeModule from "node:module";
 import { mock } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import {
+  addDays,
+  addMonths,
+  formatDay,
+  formatFullDay,
+  formatMonth,
+  formatWeekday,
+  monthWeeks,
+  parseTypedTime,
+  toDateTimeEntry,
+  toDateTimeValue,
+} from "../lib/calendar.ts";
 import {
   daysUntil,
   eventTimingLabel,
@@ -52,7 +67,7 @@ import {
   toDayKey,
 } from "../lib/date.ts";
 import type { EventFormValues } from "../lib/eventInput.ts";
-import { DETAIL_LABELS } from "../lib/labels.ts";
+import { DETAIL_LABELS, EVENT_FORM_ERRORS, scheduleRefusalNote } from "../lib/labels.ts";
 
 // `lib/eventInput.ts` imports `./date`, and the email's modules `@/lib/date`,
 // the way Next resolves them; bare Node needs the path and the extension.
@@ -88,6 +103,7 @@ const {
   getScheduleLocks,
   getSharingAvailability,
 } = await import("../lib/permissions.ts");
+const { dateLimits, reviewDates, settleDateErrors } = await import("../lib/eventDates.ts");
 const { toEventShareEmailContent } = await import("../lib/emails/eventShareEmailContent.ts");
 const { buildEventShareEmailText } = await import("../lib/emails/buildEventShareEmailText.ts");
 
@@ -522,6 +538,194 @@ for (const [sent, expected] of API_DATES) {
   );
 }
 equal("API, a local time in the stored minute keeps the stored date", patch(precise, { startsAt: "2027-01-20T15:00" }), `${precise.startsAt} ${precise.endsAt}`);
+
+/* --------------------------------------------- 8. the picker's calendar */
+
+/** `[from, days or months, count, the day reached]`. */
+const MOVES: Array<[string, "days" | "months", number, string]> = [
+  ["2026-12-31", "days", 1, "2027-01-01"],
+  ["2027-01-01", "days", -1, "2026-12-31"],
+  ["2028-02-28", "days", 1, "2028-02-29"],
+  ["2027-02-28", "days", 1, "2027-03-01"],
+  // Across both of Jerusalem's clock changes, and London's.
+  ["2027-03-25", "days", 7, "2027-04-01"],
+  ["2027-10-30", "days", 2, "2027-11-01"],
+  ["2026-12-15", "months", 1, "2027-01-15"],
+  ["2027-01-15", "months", -1, "2026-12-15"],
+  ["2027-01-31", "months", 1, "2027-02-28"],
+  ["2028-01-31", "months", 1, "2028-02-29"],
+  ["2027-05-31", "months", -1, "2027-04-30"],
+  ["2028-02-29", "months", 12, "2029-02-28"],
+  // The ends of the years a form value can hold.
+  ["9999-12-31", "days", 1, "9999-12-31"],
+  ["9999-12-31", "months", 1, "9999-12-31"],
+  ["0001-01-01", "days", -1, "0001-01-01"],
+];
+for (const [from, unit, count, expected] of MOVES) {
+  const move = unit === "days" ? addDays : addMonths;
+  equal(`calendar, ${from} and ${count} ${unit}`, move(from, count), expected);
+}
+
+/** `[a day, places before the first, days, weeks]`. */
+const MONTHS: Array<[string, number, number, number]> = [
+  ["2026-12-31", 2, 31, 5],
+  ["2027-01-01", 5, 31, 6],
+  ["2027-02-10", 1, 28, 5],
+  ["2028-02-10", 2, 29, 5],
+  ["2100-02-10", 1, 28, 5],
+  // Starts on a Sunday and fills four weeks exactly.
+  ["2026-02-10", 0, 28, 4],
+];
+for (const [day, before, days, weeks] of MONTHS) {
+  const month = monthWeeks(day);
+  const shown = month.flat().filter((place) => place !== null);
+  equal(`calendar, ${day}: places before the first`, month[0].indexOf(`${day.slice(0, 8)}01`), before);
+  equal(`calendar, ${day}: days`, `${shown.length} ${new Set(shown).size}`, `${days} ${days}`);
+  equal(`calendar, ${day}: weeks of seven`, month.map((week) => week.length).join(), Array(weeks).fill(7).join());
+}
+
+equal("calendar, the chosen day", formatDay("2026-12-31"), "31/12/2026");
+equal("calendar, the chosen day, two digits", formatDay("2027-01-03"), "03/01/2027");
+equal("calendar, its weekday", formatWeekday("2026-12-31"), "יום ה׳");
+equal("calendar, the month", formatMonth("2026-12-31"), "דצמבר 2026");
+equal("calendar, the day in full", formatFullDay("2026-12-31"), "יום חמישי, 31 בדצמבר 2026");
+
+/** `[what is typed, the time, or null where it is refused]`. */
+const TYPED: Array<[string, string | null]> = [
+  ["14:30", "14:30"],
+  ["09:07", "09:07"],
+  ["14:43", "14:43"],
+  ["9:07", "09:07"],
+  ["907", "09:07"],
+  ["1443", "14:43"],
+  ["14.30", "14:30"],
+  [" 14:30 ", "14:30"],
+  ["00:00", "00:00"],
+  ["23:59", "23:59"],
+  ["24:00", null],
+  ["12:60", null],
+  ["9", null],
+  ["12", null],
+  ["9:7", null],
+  ["12:", null],
+  ["-1:30", null],
+  ["soon", null],
+  ["", null],
+];
+for (const [typed, expected] of TYPED) {
+  equal(`typed time, ${JSON.stringify(typed)}`, parseTypedTime(typed), expected);
+}
+
+/* ------------------------------- 9. the form's dates while they are chosen */
+
+const entries = (startsAt: string, endsAt: string) => ({
+  startsAt: toDateTimeEntry(startsAt),
+  endsAt: toDateTimeEntry(endsAt),
+});
+const as = (status: Status, dates: Dates) => ({ status, ...dates });
+const SAY = { ...EVENT_FORM_ERRORS, past: scheduleRefusalNote("start_not_future"), endPast: scheduleRefusalNote("end_not_future") };
+/** The two messages, by the names above, or "-". */
+const said = (errors: { startsAt?: string; endsAt?: string }) =>
+  [errors.startsAt, errors.endsAt]
+    .map((text) => Object.entries(SAY).find(([, words]) => words === text)?.[0] ?? text ?? "-")
+    .join(" ");
+
+for (const value of ["", "2027-01-20T14:43", "2027-10-31T01:30"]) {
+  equal(`picker, ${value || "nothing"} there and back`, toDateTimeValue(toDateTimeEntry(value)), value);
+}
+
+/** `[name, stored, start in the form, end in the form, start limit, end limit]`, now being 12:00 on 16/12. */
+const PAST_DRAFT = { startsAt: "2026-12-14T08:00:00.000Z", endsAt: "2026-12-14T09:00:00.000Z" };
+const LIMITS: Array<[string, ReturnType<typeof as> | null, string, string, string]> = [
+  ["new, nothing chosen", null, "", "", "2026-12-16T12:00"],
+  ["new, a start", null, "2027-01-05T10:00", "", "2027-01-05T10:00"],
+  ["new, a start with no time yet", null, "2027-01-05", "", "2027-01-05T00:00"],
+  ["new, today with no time yet", null, "2026-12-16", "", "2026-12-16T12:00"],
+  ["upcoming", as("published", precise), preciseShown.startsAt, preciseShown.endsAt, "2027-01-20T15:00"],
+  ["upcoming, the start moved", as("published", precise), "2027-01-31T23:00", preciseShown.endsAt, "2027-01-31T23:00"],
+  ["ongoing: now, not its past start", as("published", started), "2026-12-16T11:00", "2026-12-17T15:00", "2026-12-16T12:00"],
+  ["a past draft: its own start", as("draft", PAST_DRAFT), "2026-12-14T10:00", "2026-12-14T11:00", "2026-12-14T10:00"],
+  ["a past draft, the start moved", as("draft", PAST_DRAFT), "2027-01-05T10:00", "2026-12-14T11:00", "2027-01-05T10:00"],
+];
+for (const [name, stored, startsAt, endsAt, expected] of LIMITS) {
+  const limits = dateLimits(entries(startsAt, endsAt), stored, NOW);
+  equal(`limit, ${name}: the start`, limits.startsAt, new Date(NOW).toISOString());
+  equal(`limit, ${name}: the end`, toDateTimeLocalValue(limits.endsAt), expected);
+}
+
+// What is on offer is what a save would take: every quarter hour of the days
+// around each limit, and around both of the clock changes.
+const SWEEPS: Array<[string, ReturnType<typeof as> | null, string, string]> = [
+  ["new", null, "2026-12-16T13:07", "2026-12-16"],
+  ["upcoming", as("published", precise), preciseShown.startsAt, "2027-01-20"],
+  ["ongoing", as("published", started), "2026-12-16T11:00", "2026-12-16"],
+  ["a past draft", as("draft", PAST_DRAFT), "2026-12-14T10:00", "2026-12-14"],
+  ["across a year", null, "2026-12-31T23:30", "2027-01-01"],
+  ["the skipped hour", null, "2027-03-26T03:15", "2027-03-26"],
+  ["the repeated hour", null, "2027-10-31T01:30", "2027-10-31"],
+  ["the second of the repeated hours", as("published", second), "2027-10-31T01:30", "2027-10-31"],
+];
+for (const [name, stored, startsAt, around] of SWEEPS) {
+  const storedEnd = stored ? toDateTimeLocalValue(stored.endsAt) : "";
+  let differ = "";
+  for (let quarter = -96; quarter < 192; quarter += 1) {
+    const day = addDays(around, Math.floor(quarter / 96));
+    const minutes = ((quarter + 96) % 96) * 15;
+    const typed = `${day}T${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+    const later = (limit: string) => Date.parse(fromDateTimeLocalValue(typed)) > Date.parse(limit);
+    const end = entries(startsAt, typed);
+    // A date put back to the stored one is unchanged, and is never refused.
+    if (typed !== storedEnd && later(dateLimits(end, stored, NOW).endsAt) !== !reviewDates(end, stored, NOW).endsAt) differ += ` end ${typed}`;
+    const start = entries(typed, "2028-01-01T10:00");
+    const locked = stored && getScheduleLocks(stored, NOW).startsAt;
+    if (!locked && typed !== startsAt && later(dateLimits(start, stored, NOW).startsAt) !== !reviewDates(start, stored, NOW).startsAt) differ += ` start ${typed}`;
+  }
+  equal(`offered is what is accepted, ${name}`, differ, "");
+}
+
+/** `[name, stored, start, end, what is said]`. */
+const REVIEWS: Array<[string, ReturnType<typeof as> | null, string, string, string]> = [
+  ["both missing", null, "", "", "startsAtInvalid endsAtInvalid"],
+  ["a day with no time", null, "2027-01-05", "2027-01-05T10:00", "startsAtInvalid -"],
+  ["a time that is not one", null, "2027-01-05T25:99", "2027-01-06T10:00", "timeInvalid -"],
+  ["a time that is not one, on a day after the end", null, "2027-01-10T25:99", "2027-01-05T10:00", "timeInvalid endsAtBeforeStart"],
+  ["a day with no time, after the end", null, "2027-01-10", "2027-01-05T10:00", "startsAtInvalid endsAtBeforeStart"],
+  ["half a time", null, "2027-01-05T10:00", "2027-01-06T9", "- timeInvalid"],
+  ["the end first", null, "2027-01-10T10:00", "2027-01-06T10:00", "- endsAtBeforeStart"],
+  ["the same minute", null, "2027-01-05T10:07", "2027-01-05T10:07", "- endsAtBeforeStart"],
+  ["a minute later", null, "2027-01-05T10:07", "2027-01-05T10:08", "- -"],
+  ["a start today, passed", null, "2026-12-16T11:59", "2026-12-17T10:00", "past -"],
+  ["ongoing, untouched", as("published", started), "2026-12-16T11:00", "2026-12-17T15:00", "- -"],
+  ["ongoing, an end that has passed", as("published", started), "2026-12-16T11:00", "2026-12-16T11:30", "- endPast"],
+  ["ended, untouched", as("published", ended), "2026-12-16T10:00", "2026-12-16T11:00", "- -"],
+  ["cancelled, untouched", as("cancelled", ended), "2026-12-16T10:00", "2026-12-16T11:00", "- -"],
+  ["a past draft, untouched", as("draft", PAST_DRAFT), "2026-12-14T10:00", "2026-12-14T11:00", "- -"],
+  ["stored within one minute, untouched", as("published", { startsAt: "2027-01-20T13:00:10.000Z", endsAt: "2027-01-20T13:00:40.000Z" }), "2027-01-20T15:00", "2027-01-20T15:00", "- -"],
+];
+for (const [name, stored, startsAt, endsAt, expected] of REVIEWS) {
+  equal(`said, ${name}`, said(reviewDates(entries(startsAt, endsAt), stored, NOW)), expected);
+}
+
+// One change after another, on a form that also has an error elsewhere.
+let shown: ReturnType<typeof settleDateErrors> = { title: "t" };
+const step = (name: string, changed: "startsAt" | "endsAt", startsAt: string, endsAt: string, expected: string) => {
+  shown = settleDateErrors(shown, changed, entries(startsAt, endsAt), null, NOW);
+  equal(`settled, ${name}`, `${said(shown)} ${shown.title}`, `${expected} t`);
+};
+step("a start alone does not ask for the end", "startsAt", "2027-01-05T10:00", "", "- -");
+step("a day alone does not ask for its time", "endsAt", "2027-01-05T10:00", "2027-01-06", "- -");
+step("a good end", "endsAt", "2027-01-05T10:00", "2027-01-06T10:00", "- -");
+step("a start moved past the end", "startsAt", "2027-01-10T10:00", "2027-01-06T10:00", "- endsAtBeforeStart");
+step("an end still too early", "endsAt", "2027-01-10T10:00", "2027-01-07T10:00", "- endsAtBeforeStart");
+step("the end corrected", "endsAt", "2027-01-10T10:00", "2027-01-11T10:00", "- -");
+step("a start moved past it again", "startsAt", "2027-01-12T10:00", "2027-01-11T10:00", "- endsAtBeforeStart");
+step("the start moved back", "startsAt", "2027-01-10T10:00", "2027-01-11T10:00", "- -");
+step("a time that is not one", "startsAt", "2027-01-10T25:99", "2027-01-11T10:00", "timeInvalid -");
+step("then emptied, still to be corrected", "startsAt", "2027-01-10", "2027-01-11T10:00", "startsAtInvalid -");
+step("then a time", "startsAt", "2027-01-10T14:43", "2027-01-11T10:00", "- -");
+shown = { title: "t", startsAt: scheduleRefusalNote("started") };
+shown = settleDateErrors(shown, "endsAt", entries("2027-01-10T10:00", "2027-01-11T10:00"), null, NOW);
+equal("settled, a new end leaves what the server said of the start", shown.startsAt, scheduleRefusalNote("started"));
 
 /* ------------------------------------------------------------------ report */
 

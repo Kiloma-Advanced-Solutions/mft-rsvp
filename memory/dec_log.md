@@ -6070,3 +6070,164 @@ it active the person chosen is in no field. `check:logging` holds the new
 fields. Verified against a local mock only, which accepts anything: that the
 organization's service delivers this application's emails this way is still to be
 seen, in deployment acceptance ([docs/deployment.md](../docs/deployment.md) E6).
+
+---
+
+## 2026-12-30 — The illustration is behind every page, drawn by the two page frames
+
+Context: the entry of 2026-11-08 kept the illustration on the board, because on
+other screens it met the host's header actions and, at phone width, the
+breadcrumbs. The owner then reviewed it on every page, in an interactive mockup
+outside the repository, and approved it for all of them, with desktop as the
+target that matters.
+
+Decision: `AppShell` and `StandalonePage` each render `EventBackdrop` once, and
+the board page no longer does. The drawing and its placement are unchanged. The
+host's buttons may cover part of it: they are opaque and stay readable. At phone
+width the small mark is hidden on a page with breadcrumbs, found by
+`.backdrop:has(~ * [data-breadcrumbs])`. The cancelled notice and the form's
+error, translucent in dark, have the page's colour laid under their tint.
+
+Rationale: in the frames, a new page gets the illustration without asking and
+cannot draw a second one. A layout does not know which page it holds, so the
+phone rule is CSS: a prop is not possible from there, and reading the path in the
+browser would add client code and a list of routes to keep. A browser without
+`:has()` only shows the mark behind the breadcrumbs. The solid layer is
+`--color-bg`, so both notices look as they did; an opaque tone token would have
+changed every badge that shares it.
+
+Consequences: supersedes the 2026-11-08 entry on where the illustration appears;
+the rest stands. `components/layout/` now imports from `components/events/`, for
+this one component, which reads no event. The form's error sits far below the
+drawing today, so its layer is a precaution. The placements still follow the
+board's header, so a change there needs every page looked at.
+
+---
+
+## 2026-12-31 — The board's header and filters are centred on one line
+
+Context: the owner asked for the board's greeting, title, count and filters to be
+centred in the content area. Three layouts were reviewed in an interactive mockup
+outside the repository.
+
+Decision: "Option C". The filter controls themselves are centred, under the
+title, and each label sits just before its own control. `PageHeader` gains an
+opt-in `centerGroup`, passed by the board alone; the filters' layout is in
+`BoardFilters.module.css`. Both use a three-column grid with equal outer columns.
+The illustration does not move: its dotted line runs behind the greeting, which
+the owner accepted. Phone width is unchanged.
+
+Rationale: centring label and control as one group (A) put each row off the
+title's centre by a different amount, and the clear link moved the chips. Labels
+above the controls (B) pushed the cards 57px down. `centerTitle` could not
+serve: the detail, create and edit pages need its eyebrow at the start and its
+actions on the first line. Actions in a grid column, not positioned absolutely,
+cannot cover a long greeting.
+
+Consequences: the outer filter columns keep `--space-16` free for the clear link
+even while it is hidden, so the chips wrap to a second line at 981px and below.
+A longer clear label needs that minimum raised.
+
+---
+
+## 2026-12-31 — The registration panel is led by its status
+
+Context: the registration panel looked like one more section of the event page,
+and grew by 48px when someone registered, moving its own button. Three designs
+were reviewed in an interactive mockup outside the repository.
+
+Decision: "Option A". A band tinted by where the viewer stands, with an icon, the
+status in words and the note; below it the attendance and the action. The rules
+stay where they were: the panel still receives the availability and only words
+it. `viewerFacingStatus()` moves the rule that a viewer is not shown `removed` or
+`rejected` out of `ViewerRegistrationBadge` into `lib/labels.ts`, because the
+headline now needs it as well.
+
+Rationale: the height is steady because the band has a minimum that already holds
+a two-line note, not because it is fixed, so nothing is ever cut. States with no
+action are shorter on purpose: an empty place for a button would suggest one. The
+title and the status are one heading, so a list of headings still says what
+"מגיע/ה" is about. The title is not faded as in the mockup, for contrast.
+
+Consequences: the band's minimum is written for two lines at the current type
+sizes; a larger type size, or a longer note for going or pending, needs it raised.
+
+---
+
+## 2026-12-31 — The event form has its own date and time picker
+
+Context: the form used `<input type="datetime-local">`, whose calendar, language,
+date order and 12- or 24-hour clock are the browser's. The owner approved a
+picker of our own from an interactive mockup outside the repository, with dates
+written 31/12/2026, and required that no stored date change by itself.
+
+Decision: `DateTimePicker` in `components/ui/`. It keeps the native input's
+contract with the form: a hidden input submits the same
+`YYYY-MM-DDTHH:mm`, read from the form's DOM at submit. Parsing, `keepStoredDates()`, the locks, the payload and the API are untouched.
+Calendar arithmetic is in `lib/calendar.ts`, apart from `lib/date.ts`: a day there
+is a text, never an instant, so it has no time zone to get wrong.
+`Field` gains `group="fields"`, for a value made of several controls.
+
+Rationale: a date library would be a dependency for about a hundred lines. State
+lifted into the form would have rewritten the code that protects stored
+timestamps; the entry below lifts only the two entries, not the values submitted.
+The time is a text box because any minute is allowed; the list only
+suggests. What is typed is tidied ("930" to 09:30) but never corrected or rounded:
+text that is not a time submits as empty, which the existing validation refuses.
+
+Consequences: the start's minimum is now a day, where the native one was a
+minute, so an hour already past today is refused on submit rather than greyed out.
+Left is the next day, as drawn right to left. In a narrow field the weekday's name
+is hidden so that the date is always whole.
+
+---
+
+## 2026-12-31 — The form owns its two dates, and offers only what a save accepts
+
+Context: reviewing S3, the owner could choose a past end. The end had never had a
+minimum, not even as a native input; only the start did. An invalid time also got
+two messages, the picker's and the form's, and a corrected date kept its message
+until the next save.
+
+Decision: the start and end entries are lifted from the pickers into `EventForm`,
+and the pickers become controlled. The end's limit is derived from the start on
+each render, so nothing has to be kept in step. `lib/eventDates.ts` derives limits
+and messages from the existing rules; `parseSchedule()` was cut out of
+`parseEventForm()`, unchanged, so the dates can be judged alone. The hidden inputs,
+`keepStoredDates()`, the locks, the payload and the server are untouched.
+
+Rationale: a copy of the start inside the end's picker, or an effect to
+synchronise them, would be a second source of truth. A picker told only "later
+than this moment" stays generic, and comparing instants rather than clock texts
+is right on the nights the clocks change. "Never before today" was not used for
+every end: a draft whose start has passed may have a past end, and that rule did
+not change. A start moved past its end leaves the end as it was, with a message,
+because the form cannot know which of the two is wrong. Messages change when a
+date settles, not on each keystroke, or "1" on the way to "14:43" would be an error.
+
+Consequences: the browser now runs the whole of `checkEventSchedule()`, so an end in
+the past on an ongoing event is refused beside the field without a request. It uses
+the browser's clock, as the start's check always did. The edit page passes the
+event's status for it. With a start at 23:59 the same day has no later minute, so
+the end's calendar begins on the next day.
+
+---
+
+## 2026-12-31 — A date's message line keeps its place
+
+Context: found with a real mouse in the final review of the UI/UX initiative. A
+typed time is judged as the box loses focus, which is on mouse-down. Correcting an
+end and pressing Save at once removed the message, the page below moved up by its
+27px, and the release landed off the button: no click, no request. The settle
+model above had introduced it; before, messages changed only on a save.
+
+Decision: `Field` with `group="fields"` always renders its message line, blank when
+there is nothing to say. The "when" card is one line taller.
+
+Rationale: waiting for the mouse to be released would keep the height, but the
+judgement would then run after the submit it raced with, on older state. Keeping
+the room is the registration band's own answer to the same problem.
+
+Consequences: nothing under the dates moves when a message comes or goes, at 320 to
+1280 px. A message long enough to wrap would still move it; none does today. No
+automated check covers this, since the checks do not lay out a page.

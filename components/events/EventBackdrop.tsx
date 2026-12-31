@@ -4,7 +4,7 @@ import { BACKDROP_LABELS } from "@/lib/labels";
 import styles from "./EventBackdrop.module.css";
 
 /*
-  The board's decorative illustration: an invitation still life -- an
+  The application's decorative illustration: an invitation still life -- an
   envelope, an invitation with its RSVP row, a date leaf -- low in the corner
   beside the page action, and a line drawing of the plan along the top: a
   tilted calendar cropped by the page's top edge, the guests, and a dotted path
@@ -13,8 +13,10 @@ import styles from "./EventBackdrop.module.css";
   Purely decorative, and static. Nothing in it is computed or read from an
   event, a registration or the viewer -- the numeral on the date leaf is not a
   date -- so it can reveal nothing, and it is the same markup for everyone.
+  The two page frames, `AppShell` and `StandalonePage`, render it once each;
+  a page never does.
 
-  It is placed with `position: absolute` against the shell's main area, which
+  It is placed with `position: absolute` against the frame's main area, which
   is positioned for it, and sits behind the page at `z-index: -1` without
   making anything a stacking context: the page's menus keep drawing over the
   bar across the top at phone width. Inert to the pointer, and hidden from

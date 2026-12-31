@@ -1,5 +1,5 @@
 /*
-  Covers the shell's main area exactly (the shell positions it) and clips the
+  Covers the frame's main area exactly (the frame positions it) and clips the
   art to it, so the plan is cropped at the area's top edge and nothing can
   widen the page. Behind every in-flow element of the page, and inert.
 */
@@ -121,6 +121,11 @@
 
   .mark {
     display: block;
+  }
+
+  /* Breadcrumbs run along the same corner, so a page with a trail has no mark. */
+  .backdrop:has(~ * [data-breadcrumbs]) .mark {
+    display: none;
   }
 }
 

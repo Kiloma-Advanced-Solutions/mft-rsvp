@@ -27,6 +27,7 @@ export function PageHeader({
   meta,
   actions,
   centerTitle = false,
+  centerGroup = false,
   breadcrumbs,
   className,
 }: {
@@ -43,6 +44,14 @@ export function PageHeader({
    * title.
    */
   centerTitle?: boolean;
+  /**
+   * Centres the whole title group on the header -- the eyebrow, the title, the
+   * description and the meta -- and leaves the actions beside it, at the end.
+   * For a header whose eyebrow reads as part of the title, like the board's
+   * greeting. An alternative to `centerTitle`: pass one or the other. At phone
+   * width the header keeps its default layout.
+   */
+  centerGroup?: boolean;
   /** Where the page sits, as links back up the trail. */
   breadcrumbs?: Breadcrumb[];
   className?: string;
@@ -51,7 +60,13 @@ export function PageHeader({
     <div className={cx(styles.header, className)}>
       {breadcrumbs && <Breadcrumbs steps={breadcrumbs} />}
 
-      <div className={cx(styles.row, centerTitle && styles.centered)}>
+      <div
+        className={cx(
+          styles.row,
+          centerTitle && styles.centered,
+          centerGroup && styles.centeredGroup,
+        )}
+      >
         <div className={styles.titleGroup}>
           {eyebrow && <p className={styles.eyebrow}>{eyebrow}</p>}
           {/*
@@ -88,7 +103,8 @@ export function PageHeader({
  * truncate, with the full label in `title` -- so in edit mode the event's
  * title shortens while "the board" and "edit" stay whole. With one or two
  * steps, the current page is the one that gives way. The separator is
- * decorative.
+ * decorative. `data-breadcrumbs` is how a stylesheet outside this component
+ * can tell that the page has a trail; `EventBackdrop` makes room for it.
  */
 function Breadcrumbs({ steps }: { steps: Breadcrumb[] }) {
   const last = steps.length - 1;
@@ -96,7 +112,11 @@ function Breadcrumbs({ steps }: { steps: Breadcrumb[] }) {
     last <= 1 ? index === last : index > 0 && index < last;
 
   return (
-    <nav aria-label={UI_LABELS.breadcrumbs} className={styles.breadcrumbs}>
+    <nav
+      aria-label={UI_LABELS.breadcrumbs}
+      className={styles.breadcrumbs}
+      data-breadcrumbs
+    >
       <ol className={styles.trail}>
         {steps.map((step, index) => (
           <li

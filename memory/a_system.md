@@ -957,8 +957,8 @@ logic that lives in the route is turning that answer into a status code. See
   `ShareEventActions` (`ShareMenu` and its email dialog), and the
   `EventMeta` family (`DateBlock`, `AccessBadge`, `EventStatusBadge`,
   `RegistrationBadge`, `ViewerRegistrationBadge`, `EventMetaLine`,
-  `EventMetaDetails`, `CapacityMeter`), and `EventBackdrop`, the board's
-  decorative illustration.
+  `EventMetaDetails`, `CapacityMeter`), and `EventBackdrop`, the
+  application's decorative illustration, rendered by the two page frames.
 - `layout/` — the app frame: `AppShell` (the navigation rail, or the top bar on a
   narrow screen), `RailLink`, `PersonaSwitcher` (development only) and
   `CurrentUser` (its read-only replacement elsewhere, announced once at every
@@ -984,6 +984,10 @@ A set of radios is not one control, so it sits in a `Field` with `group`, a
 meets has both the name and the state; the segment track and the chip row
 inside it are only layout. Each radio points at the field's hint or error
 through `messageId`. The event form is the radio modes' only user.
+`group="fields"` is the same fieldset without the radios' role, for a value
+made of several controls: the date and time picker. Its message line keeps its
+place while it is blank, because a date is judged as focus leaves it, in the
+middle of a press on something else.
 
 **The sliding choice.** In both modes the segmented control's navy pill is
 [components/ui/SegmentIndicator.tsx](../components/ui/SegmentIndicator.tsx),
@@ -1345,6 +1349,15 @@ the day in Jerusalem (`partOfDay` in [lib/date.ts](../lib/date.ts)), computed on
 server at each render, with no timer and no lookup; the backdrop's invitation
 tokens add its height (`--backdrop-greeting-offset`).
 
+From 761px the greeting, the title and the count are centred on the content
+column, by `PageHeader`'s opt-in `centerGroup`, which only the board passes; the
+new-event button stays at the end. The two filters are centred on the same line
+by [BoardFilters.module.css](../components/events/BoardFilters.module.css): each
+row is a grid whose outer columns are equal, with the label at the inner edge of
+the first and the clear link at the inner edge of the last. Those columns are
+never narrower than `--space-16`, which holds the clear link, so it comes and
+goes without moving the chips. At phone width both keep their start alignment.
+
 Only the selected section's cards are rendered. The section navigation,
 [components/events/BoardSectionNav.tsx](../components/events/BoardSectionNav.tsx),
 always shows all three with their counts, a zero included. The counts are
@@ -1411,16 +1424,21 @@ navigation commits — with the results, never ahead of them — and a click
 `QueuedNavigation` holds moves it only once replayed. The cards and the
 section's content are not animated.
 
-**The illustration.** Behind the board, and only the board, is a decorative
-drawing of an invitation and of planning an event:
+**The illustration.** Behind every page is a decorative drawing of an
+invitation and of planning an event:
 [components/events/EventBackdrop.tsx](../components/events/EventBackdrop.tsx),
 a Server Component of static inline SVG that reads no data, so it can reveal
-nothing. It covers the shell's `<main>`, which is positioned for it but is
-not a stacking context, at `z-index: -1`, and it lines its art up with the
+nothing. The two page frames, `AppShell` and `StandalonePage`, render it once
+each, and no page does. It covers the frame's `<main>`, which is positioned for
+it but is not a stacking context, at `z-index: -1`, and it lines its art up with the
 content column through the shell's `--shell-padding-*` tokens. It is hidden from
 assistive technology, ignores the pointer, and is hidden in forced colours and
 in print. At phone width it becomes one small mark in the corner above the
-page action.
+page action, and is left out on a page with breadcrumbs, which run through that
+corner: `PageHeader` marks its trail `data-breadcrumbs`, and the stylesheet
+looks for it. A translucent tint laid straight on the page needs the page's
+colour under it, as the cancelled notice and the form's error have, or the
+drawing shows through in dark.
 
 Why the board works this way: [dec_log.md](dec_log.md).
 
@@ -1438,6 +1456,19 @@ viewer's state and consumes the `viewerCanManage` the loader already derived;
 is presentation only and stays a Server Component, and the host-only section is
 gated on manageability and absent from the markup for everyone else — hiding it
 in CSS would still ship it.
+
+**The panel is led by its status.** A band across its top, tinted by where the
+viewer stands, says it in words with the note under it; the attendance and the
+action follow. The words are `registrationHeadline()` in
+[lib/labels.ts](../lib/labels.ts): the viewer's own status, or "ההרשמה פתוחה" /
+"ההרשמה סגורה" from the availability when they have none to show. The tint and
+the icon come from the availability alone, so a closed panel is always neutral.
+The band has a minimum height, `--registration-status-min-height`, that holds a
+note of two lines: registering and withdrawing therefore change neither the
+panel's height nor the button's place. It is a minimum, so a longer note makes
+the band taller and is never cut. The panel is an ordinary `Card` with the `md`
+elevation, and gives the card's own edge a stronger colour through
+`--color-card-edge`.
 
 **"מתקיים כעת".** The "מתי ואיפה" card has a short line that says how far off
 the event is. While a published event is ongoing it says "מתקיים כעת" instead,
@@ -1468,10 +1499,10 @@ registration order.
 `isHost()`, not whichever closure `getRegistrationAvailability()` happened to
 report — the registration panel becomes a participation panel titled
 "משתתפים": the attendance (the meter, or a headcount once the event is past or
-cancelled), no status badge, no action, and no note — except on a draft,
+cancelled), no status, no action, and no note — except on a draft,
 cancelled or past event, which keeps a short line saying so, worded without
 registration (`hostParticipationNote()` in [lib/labels.ts](../lib/labels.ts)).
-Everyone else keeps the registration panel unchanged.
+Everyone else gets the registration panel.
 
 **Layout (M11 PR 3).** Breadcrumbs — the board, then the event, then "edit" in
 edit mode — replace the back link. The title and summary are centred on the
@@ -1490,9 +1521,10 @@ viewer's own registration badge — editing the event is not about where the
 viewer stands — and has no description and no host actions. The form takes
 the place of both columns; see "Managing events" below.
 
-**The viewer's own status.** The badge saying where the viewer stands — on
-their board card, in the detail header and in the registration panel — is
-`ViewerRegistrationBadge`, which shows nothing for `removed` and `rejected`
+**The viewer's own status.** Where the viewer stands is a badge on their board
+card and in the detail header, `ViewerRegistrationBadge`, and the headline of the
+registration panel. Both ask `viewerFacingStatus()` in
+[lib/labels.ts](../lib/labels.ts), which leaves out `removed` and `rejected`
 in any event state. Those are a host's past decision, and next to a closed
 panel they would read as its reason; the panel's action and note say what the
 viewer can do. Presentation only: the stored status, availability and every
@@ -1719,8 +1751,8 @@ sends a date in the same minute, since the form cannot express seconds, so
 "unchanged" there is exact and nothing can move a locked date by seconds. The
 detail page asks `getScheduleLocks()` and passes the answer to the form,
 which disables each locked date with its reason as the hint. The form also refuses a
-changed start that is not in the future against the browser's clock, sets the
-start picker's minimum — now, in Jerusalem — when it is focused, and shows the server's field errors
+changed start that is not in the future against the browser's clock, offers in
+each picker only what these rules would accept, and shows the server's field errors
 — carried on `RequestError` — beside their fields.
 
 **What that does and does not protect.** The rule is judged against the stored
@@ -1733,7 +1765,7 @@ two hosts saving at once the last write wins, field by field as sent and
 filled in. This is the accepted behaviour of every edit, not special to dates.
 
 **Dates in the form are Jerusalem's, and an unchanged one is never sent.** A
-date and time without a zone — what a `datetime-local` input holds — means
+date and time without a zone — what a `datetime-local` value holds — means
 Jerusalem time in both directions, whatever zone the server and the browser are
 in: `toDateTimeLocalValue()` fills the inputs and `fromDateTimeLocalValue()`
 reads them, both in [lib/date.ts](../lib/date.ts). The form sends UTC, and
@@ -1743,6 +1775,35 @@ that instant. A bare date is midnight UTC, as JavaScript has it, and any other
 text JavaScript happens to parse is no part of the contract. A time the spring
 change skips moves forward an hour; one that happens twice in autumn is the
 earlier.
+
+**The picker holds the same value a native input did.** Each date is a
+`DateTimePicker` ([components/ui/DateTimePicker.tsx](../components/ui/DateTimePicker.tsx)):
+a button that opens a calendar, a text box for the time with quarter hours
+suggested, and a hidden input under the field's name with `YYYY-MM-DDTHH:mm`, or
+nothing while either half is missing or is not a time. It shows 31/12/2026 and
+submits none of that. The hidden value is the initial one character for character
+until something is chosen or typed, which `keepStoredDates()` depends on. Its
+calendar arithmetic is on day texts, in [lib/calendar.ts](../lib/calendar.ts).
+
+**The form owns both dates; the pickers do not know each other.** `EventForm`
+holds each date's day and typed time in one `dates` state, because the start
+decides which ends are on offer. A picker shows its `value` and reports back:
+`onChange` for a keystroke, `onSettle` for a finished change. What it may offer
+comes in as `after`, a moment a choice has to be later than, asked as a popup
+opens. The picker states no rule about events, and never changes a value because
+of `after`.
+
+[lib/eventDates.ts](../lib/eventDates.ts) answers both questions by calling the
+rules a save goes through -- `parseSchedule()`, `keepStoredDates()` and
+`checkEventSchedule()` -- with the browser's clock. `dateLimits()` gives the
+moments: later than now for a start; later than the start, and than now, for an
+end. The exception is a draft whose stored start has passed, which may keep a past
+end. A start with a day and no time yet counts from that day's first minute. `reviewDates()` gives at most one message to a date: a typed time that is not
+one replaces "choose when". `settleDateErrors()` puts them on screen when a date
+settles, never while a time is being typed: a new end judges the end, a new start
+both, and every other field's error stays. A date still being filled in is called
+missing only once a save has said so. `check:dates` holds what is offered to what a
+save accepts, every quarter hour around each limit and both clock changes.
 
 The inputs show whole minutes, so they cannot carry seconds or say which of the
 two repeated hours is meant. `keepStoredDates()` in
@@ -2296,7 +2357,9 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | UI kit barrel | [components/ui/index.ts](../components/ui/index.ts) |
 | Sliding a height when content swaps (the event form, the ticked people) | [components/ui/useHeightTransition.ts](../components/ui/useHeightTransition.ts) |
 | A choice in a form — segments, chips, a labelled group | [components/ui/SegmentedControl.tsx](../components/ui/SegmentedControl.tsx) · [components/ui/Chip.tsx](../components/ui/Chip.tsx) · `Field` with `group` in [components/ui/Field.tsx](../components/ui/Field.tsx) |
-| The viewer's own registration badge, and which statuses it leaves out | `ViewerRegistrationBadge` in [components/events/EventMeta.tsx](../components/events/EventMeta.tsx) |
+| What the form offers and says about its two dates while they are chosen | [lib/eventDates.ts](../lib/eventDates.ts) |
+| Picking a date and a time, and the calendar arithmetic under it | [components/ui/DateTimePicker.tsx](../components/ui/DateTimePicker.tsx) · [lib/calendar.ts](../lib/calendar.ts) |
+| The viewer's own registration badge, and which statuses it leaves out | `viewerFacingStatus()` in [lib/labels.ts](../lib/labels.ts); the badge is `ViewerRegistrationBadge` in [components/events/EventMeta.tsx](../components/events/EventMeta.tsx) |
 | The approval queue, and its decision buttons | [components/events/ApprovalQueue.tsx](../components/events/ApprovalQueue.tsx) · [components/events/RequestDecisionActions.tsx](../components/events/RequestDecisionActions.tsx) |
 | "Who is going", its host version, and the remove and restore buttons | [components/events/AttendeeList.tsx](../components/events/AttendeeList.tsx) · [components/events/AttendeeActions.tsx](../components/events/AttendeeActions.tsx) |
 | The host's invitation list, its picker and revoke buttons | [components/events/InvitationList.tsx](../components/events/InvitationList.tsx) · [components/events/InvitationActions.tsx](../components/events/InvitationActions.tsx) |

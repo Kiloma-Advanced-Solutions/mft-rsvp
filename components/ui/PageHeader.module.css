@@ -183,6 +183,37 @@
   justify-content: flex-end;
 }
 
+/*
+  The whole title group centred, with the actions still beside it. Three
+  columns: the outer two share the free space equally, so the middle one sits
+  on the header's own centre whether or not there are actions. The actions take
+  the last column, so text too long to stay centred beside them moves over or
+  wraps; it never runs under them.
+
+  Not at phone width, where the row keeps its default layout.
+*/
+@media (min-width: 761px) {
+  .centeredGroup {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+  }
+
+  .centeredGroup .titleGroup {
+    grid-column: 2;
+    align-items: center;
+    text-align: center;
+  }
+
+  .centeredGroup .description {
+    margin-inline: auto;
+  }
+
+  .centeredGroup .actions {
+    grid-column: 3;
+    justify-self: end;
+  }
+}
+
 .meta {
   display: flex;
   flex-wrap: wrap;

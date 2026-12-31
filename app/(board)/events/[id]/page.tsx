@@ -200,6 +200,7 @@ export default async function EventDetailPage({
           mode={{
             kind: "edit",
             eventId: event.id,
+            status: event.status,
             startsAt: event.startsAt,
             endsAt: event.endsAt,
           }}

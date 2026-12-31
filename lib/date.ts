@@ -380,8 +380,8 @@ function jerusalemOffset(time: number): number {
 }
 
 /**
- * An instant as `<input type="datetime-local">` expects it: Jerusalem's date
- * and time, to the minute, whatever zone this runs in.
+ * An instant as a `datetime-local` value, which the form works in: Jerusalem's
+ * date and time, to the minute, whatever zone this runs in.
  */
 export function toDateTimeLocalValue(iso: string): string {
   const { year, month, day, hour, minute } = jerusalemWallClock(Date.parse(iso));

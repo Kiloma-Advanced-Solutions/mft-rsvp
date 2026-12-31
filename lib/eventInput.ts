@@ -60,7 +60,7 @@ export type EventFormValues = {
   title: string;
   summary: string;
   description: string;
-  /** `<input type="datetime-local">` value, e.g. "2026-09-14T14:00". */
+  /** A `datetime-local` value, e.g. "2026-09-14T14:00". */
   startsAt: string;
   endsAt: string;
   category: string;
@@ -122,23 +122,8 @@ export function parseEventForm(values: EventFormValues): ParseResult {
     errors.description = EVENT_FORM_ERRORS.descriptionRequired;
   }
 
-  const startsAt = parseTimestamp(values.startsAt);
-  if (startsAt === null) errors.startsAt = EVENT_FORM_ERRORS.startsAtInvalid;
-
-  const endsAt = parseTimestamp(values.endsAt);
-  if (endsAt === null) {
-    errors.endsAt = EVENT_FORM_ERRORS.endsAtInvalid;
-  } else if (
-    startsAt !== null &&
-    // Compared as instants, not as strings. `toISOString()` is only
-    // fixed-width for years 0000-9999 -- outside that range it emits an
-    // expanded `+YYYYYY` year, and lexicographic order stops matching
-    // chronological order. `EventRecord.endsAt` is documented as always after
-    // `startsAt`, so the check has to hold for anything that parses.
-    Date.parse(endsAt) <= Date.parse(startsAt)
-  ) {
-    errors.endsAt = EVENT_FORM_ERRORS.endsAtBeforeStart;
-  }
+  const { startsAt, endsAt, errors: dateErrors } = parseSchedule(values);
+  Object.assign(errors, dateErrors);
 
   const category = CATEGORY_ORDER.find((option) => option === values.category);
   if (!category) errors.category = EVENT_FORM_ERRORS.categoryInvalid;
@@ -180,6 +165,41 @@ export function parseEventForm(values: EventFormValues): ParseResult {
       access,
     },
   };
+}
+
+/**
+ * The two dates of a submission as timestamps, each `null` when it is not one,
+ * and their order. Apart from the rest so that the form can ask about the dates
+ * alone, while they are being chosen.
+ */
+export function parseSchedule(
+  values: Pick<EventFormValues, "startsAt" | "endsAt">,
+): {
+  startsAt: string | null;
+  endsAt: string | null;
+  errors: Pick<EventFieldErrors, "startsAt" | "endsAt">;
+} {
+  const errors: Pick<EventFieldErrors, "startsAt" | "endsAt"> = {};
+
+  const startsAt = parseTimestamp(values.startsAt);
+  if (startsAt === null) errors.startsAt = EVENT_FORM_ERRORS.startsAtInvalid;
+
+  const endsAt = parseTimestamp(values.endsAt);
+  if (endsAt === null) {
+    errors.endsAt = EVENT_FORM_ERRORS.endsAtInvalid;
+  } else if (
+    startsAt !== null &&
+    // Compared as instants, not as strings. `toISOString()` is only
+    // fixed-width for years 0000-9999 -- outside that range it emits an
+    // expanded `+YYYYYY` year, and lexicographic order stops matching
+    // chronological order. `EventRecord.endsAt` is documented as always after
+    // `startsAt`, so the check has to hold for anything that parses.
+    Date.parse(endsAt) <= Date.parse(startsAt)
+  ) {
+    errors.endsAt = EVENT_FORM_ERRORS.endsAtBeforeStart;
+  }
+
+  return { startsAt, endsAt, errors };
 }
 
 /**
@@ -254,18 +274,20 @@ export function toFormValues(event: EventContentFields): EventFormValues {
  * its own. A locked date is always kept: its input is disabled, so it arrives
  * blank.
  */
-export function keepStoredDates(
-  values: EventFormValues,
+export function keepStoredDates<
+  Values extends Pick<EventFormValues, "startsAt" | "endsAt">,
+>(
+  values: Values,
   {
     initial,
     stored,
     locks,
   }: {
-    initial: EventFormValues;
+    initial: Pick<EventFormValues, "startsAt" | "endsAt">;
     stored: Pick<EventContentFields, "startsAt" | "endsAt">;
     locks: ScheduleLocks;
   },
-): { values: EventFormValues; kept: Array<"startsAt" | "endsAt"> } {
+): { values: Values; kept: Array<"startsAt" | "endsAt"> } {
   const kept = (["startsAt", "endsAt"] as const).filter(
     (name) => locks[name] !== undefined || values[name] === initial[name],
   );

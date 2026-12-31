@@ -5,7 +5,113 @@ progresses — it is current state, not a changelog.
 
 ## Active milestone
 
-**Organizational compliance** (approved 2026-12-24) — on
+**UI/UX refinements** (designs approved 2026-12-30) — on
+`yardenah/ui-ux-refinements`, created from `yardenah/events-board` at `0cc6400`
+(PR #68's merge, verified as the latest on the remote). Four slices, going out
+as **one consolidated PR**; all are implemented, reviewed and approved.
+
+| Slice | What | State |
+| --- | --- | --- |
+| S1 | The illustration behind every page | **approved**, committed as `cefdb2c` (2026-12-31) |
+| S1.1 | The board's header and filters centred, "Option C" | **approved**, committed as `ca1a4be` (2026-12-31) |
+| S2 | The registration panel, "Option A" | **approved**, committed as `49253a3` (2026-12-31) |
+| S3 | A date and time picker of our own | **approved** (2026-12-31), with its date limits, shared date state and validation refinements; committed as `6136c3b` |
+
+Desktop comes first: people use the application from desktop computers. Phone
+width must not regress, but gets no design work of its own.
+
+- **S1**: why and how in [dec_log.md](dec_log.md), 2026-12-30.
+  - **Verified:** the full chain in [CLAUDE.md](../CLAUDE.md); a production build
+    under `/MFT_EventsBoard` as well, whose `/server-error` and `/unauthorized`
+    were served without the prefix, as a front end that strips it would ask. In a
+    browser, the application's own pages over an in-memory copy of the fixtures,
+    never a database: board, details, draft, cancelled, create, edit, not-found
+    and the standalone pages, as an organizer and a member, at ten widths from
+    375 to 1920 px. Every page had one illustration and no sideways scrolling.
+    Both themes were looked at on representative pages.
+  - **Not verified:** the organization's browser, a real phone, forced colours
+    and print, and sign-in under the prefix.
+- **S1.1**: why and how in [dec_log.md](dec_log.md), 2026-12-31. The
+  illustration stays exactly where it was, by the owner's decision, although its
+  dotted line now runs behind the centred greeting.
+  - **Verified:** the full chain in [CLAUDE.md](../CLAUDE.md). In a browser, the
+    application's own pages over an in-memory copy of the fixtures, never a
+    database, measured against the same pages at `cefdb2c`: the board as an
+    organizer and a member, in five filter states, at nineteen widths from 761 to
+    1920 px, all centred, with no sideways scrolling and the illustration and the
+    new-event button unmoved. From 1000 px the cards start where they did. Phone
+    width, and every element of the details, create, edit, not-found and error
+    pages, measured the same. Looked at in both themes, with long names, hover
+    and keyboard focus.
+  - **Differs below 1000 px:** the chips wrap to a second line at 981 px and
+    under, so from 922 to 981 px the unfiltered board's cards start 40px lower
+    than before. In exchange they no longer move when a filter is chosen.
+  - **Not verified:** the organization's browser and a real phone.
+- **S2**: why and how in [dec_log.md](dec_log.md), 2026-12-31. The
+  status-led panel of the reviewed mockup, with its two new phrases, "ההרשמה
+  פתוחה" and "ההרשמה סגורה", and no other new copy. Presentation only: the
+  states, permissions, routes and `RegistrationActions` do not change.
+  - **Verified:** the full chain in [CLAUDE.md](../CLAUDE.md). In a browser, the
+    application's own pages and API routes over an in-memory store, never a
+    database: 22 combinations of event and registration as a member, and hosts'
+    and an administrator's views, at eight widths from 375 to 1920 px. The panel
+    is 263px high through open, busy, registered, withdrawn and pending, and the
+    button does not move; before, registering made it 48px taller. Nothing is cut
+    off, the band's text is above 6:1 in both themes, and the rest of the page
+    measured the same as at `ca1a4be`, only lower on one column, where the panel
+    is above it. A failed registration and keyboard use were tried.
+  - **Not verified:** the organization's browser, a real phone, and a screen reader.
+  - **Seen, not S2's:** after the window is resized, a draft's page can scroll 6px
+    sideways between 761 and 1280 px. A hidden tooltip of the host's buttons is the
+    likely cause; `ca1a4be` does the same.
+- **S3**: why and how in [dec_log.md](dec_log.md), 2026-12-31. The two native
+  date inputs of the event form became `DateTimePicker`, with no new dependency.
+  Values, parsing, payloads, time zone, validation, locks and untouched stored
+  timestamps are as they were; **31/12/2026 is display only**, in the picker alone.
+  - **Refined after the owner's review (2026-12-31):** the end calendar offered past
+    days, because the end had never had a minimum, before S3 either. Each picker
+    now offers only what a save would accept, the end following the chosen start;
+    a date gets one message rather than two; and a corrected date's message goes at
+    once. No selected value is changed or cleared.
+  - **Verified:** the full chain in [CLAUDE.md](../CLAUDE.md), with `check:dates`
+    extended to the calendar and typed times, and a production build under
+    `/MFT_EventsBoard`. In a browser, the application's own form and API routes
+    over an in-memory store, never a database, reading the requests sent: create,
+    and editing an upcoming, ongoing, ended, cancelled and draft event. A title-only
+    save, and one after browsing both calendars, sent no date and left stored
+    seconds and the second 01:30 of the autumn change exact; moving one date sent
+    only that one. After the refinement these were repeated, with a start moved past
+    its end and back, each message corrected in place, and unavailable days and times
+    refused to the mouse and the keyboard. Keyboard only, refused times, both themes, and twelve widths
+    from 320 to 1440 px, with no popup cut off and no sideways scrolling.
+  - **Not verified:** the organization's browser, a real phone, and a screen reader.
+- **How the owner reviews a slice by hand:** the application itself in `personas`
+  mode over an in-memory store, from a copy outside the repository, with the
+  database module replaced, no environment file and no network. It is temporary:
+  nothing in the repository depends on it, and it proves nothing about SQL Server.
+- **Final review of the whole initiative (2026-12-31)**, `0cc6400` to `6136c3b`:
+  one defect of its own found, a save click lost when a corrected date's message
+  disappeared under it, and fixed in `Field` ([dec_log.md](dec_log.md), "A date's
+  message line keeps its place"). **The owner approved the fix, its trade-off and
+  the finished review (2026-12-31)**; committed as `fix: prevent layout shifts from
+  interrupting form submission`. Only the two date fields use the reserved line.
+  - **Verified against the DEV database:** the board, filters and details with the
+    existing events, read only, in both themes; four dedicated events made, edited,
+    registered for, approved, cancelled and ended through the application, then
+    logically deleted. Title-only saves, and ones after browsing or putting a date
+    back, sent no date and left stored milliseconds and the second 01:30 of the
+    autumn change exact in SQL Server. Rows that existed before are unchanged.
+    No email could be sent: the mail service is not configured there.
+  - Members and hosts were the seeded personas, on a temporary second server with
+    the same code; the application itself ran in its own `local` mode, whose
+    configured identity is a member and so cannot open the create or edit form.
+  - **Not verified:** the organization's browser and IIS, a real phone, a screen
+    reader.
+- **Next:** the pull request into `yardenah/events-board`, authorized by the owner on
+  2026-12-31; its review and merge are still to come.
+
+**Organizational compliance** (approved 2026-12-24) — **merged as PR #68
+(`0cc6400`, 2026-12-28)**, from
 `yardenah/organizational-compliance-fixes`, created from `b7e2318`. One body of
 work in six slices, going out as **one consolidated deployment**.
 
@@ -22,7 +128,7 @@ work in six slices, going out as **one consolidated deployment**.
 Why: [dec_log.md](dec_log.md), 2026-12-27 (nine entries) and 2026-12-28. How to deploy it:
 [docs/deployment.md](../docs/deployment.md) "The pending release".
 
-- **Nothing is committed, pushed or deployed.** Migration `0006` is applied to the
+- **Merged; no deployment is recorded here.** Migration `0006` is applied to the
   external DEV database only (2026-12-27).
 - **Verified, slice by slice, as each was finished:** the check chain of the time;
   deletion, revoking and inviting again against the real external DEV database;
@@ -42,8 +148,7 @@ Why: [dec_log.md](dec_log.md), 2026-12-27 (nine entries) and 2026-12-28. How to 
   still says withdrawing takes no lock, untrue since C5.
 - **Not verified:** anything in the organization (V37–V41 below, and V21 for a
   delivered email).
-- **Next, each on its own approval:** commit, push and a pull request; its
-  review and merge; then one deployment package.
+- **Next, on its own approval:** one deployment package.
 - **For that package:** what differs in the organization, and the files its last
   package did not carry over, are in the runbook, "Where the organization
   differs from this repository".
@@ -1134,8 +1239,10 @@ Verification requirements and their sources are in
 
 ---
 
-Last updated: 2026-12-28 — the organizational-compliance work reviewed as a
-whole, email recipients in BCC included (all approved, all uncommitted). Before that, 2026-12-23 — the public
+Last updated: 2026-12-30 — the UI/UX refinements: designs approved, S1
+implemented and uncommitted. Before that, 2026-12-28 — the
+organizational-compliance work, email recipients in BCC included, merged as
+PR #68 (`0cc6400`). Before that, 2026-12-23 — the public
 prefix, merged as PR #67 (`b7e2318`); 2026-12-17 — the space before the time in
 the share email's start and end rows, merged as PR #66 (`beed6a2`).
 Before that, multi-day event display

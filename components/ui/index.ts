@@ -15,6 +15,7 @@ export { Button, buttonClass } from "./Button";
 export type { ButtonVariant } from "./Button";
 export { Card } from "./Card";
 export { Chip } from "./Chip";
+export { DateTimePicker } from "./DateTimePicker";
 export { EmptyState } from "./EmptyState";
 export { FocusRestoringNav } from "./FocusRestoringNav";
 export { Icon } from "./Icon";

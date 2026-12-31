@@ -1,4 +1,9 @@
+/*
+  Positioned for `EventBackdrop`, on the same terms as the shell's `.main`: no
+  z-index, no isolation and no background, which would cover it.
+*/
 .page {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;

@@ -89,7 +89,8 @@
 
 /*
   A refusal the server sent for the whole form, in the tone of the cancelled
-  notice: a tinted block with its dot level with the first line.
+  notice: a tinted block with its dot level with the first line, over the
+  page's own colour so nothing behind it shows through.
 */
 .formError {
   display: flex;
@@ -97,7 +98,9 @@
   gap: var(--space-3);
   padding: var(--space-4) var(--space-5);
   border-radius: var(--radius-card);
-  background: var(--tone-blocked-bg);
+  background:
+    linear-gradient(var(--tone-blocked-bg), var(--tone-blocked-bg)),
+    var(--color-bg);
   color: var(--tone-blocked-fg);
   font-size: var(--text-label);
   line-height: var(--leading-normal);
