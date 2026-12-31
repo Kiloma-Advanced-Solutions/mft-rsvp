@@ -6127,3 +6127,27 @@ cannot cover a long greeting.
 Consequences: the outer filter columns keep `--space-16` free for the clear link
 even while it is hidden, so the chips wrap to a second line at 981px and below.
 A longer clear label needs that minimum raised.
+
+---
+
+## 2026-12-31 — The registration panel is led by its status
+
+Context: the registration panel looked like one more section of the event page,
+and grew by 48px when someone registered, moving its own button. Three designs
+were reviewed in an interactive mockup outside the repository.
+
+Decision: "Option A". A band tinted by where the viewer stands, with an icon, the
+status in words and the note; below it the attendance and the action. The rules
+stay where they were: the panel still receives the availability and only words
+it. `viewerFacingStatus()` moves the rule that a viewer is not shown `removed` or
+`rejected` out of `ViewerRegistrationBadge` into `lib/labels.ts`, because the
+headline now needs it as well.
+
+Rationale: the height is steady because the band has a minimum that already holds
+a two-line note, not because it is fixed, so nothing is ever cut. States with no
+action are shorter on purpose: an empty place for a button would suggest one. The
+title and the status are one heading, so a list of headings still says what
+"מגיע/ה" is about. The title is not faded as in the mockup, for contrast.
+
+Consequences: the band's minimum is written for two lines at the current type
+sizes; a larger type size, or a longer note for going or pending, needs it raised.

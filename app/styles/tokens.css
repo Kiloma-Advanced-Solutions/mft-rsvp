@@ -337,6 +337,12 @@
   /* The detail page's side column, and the narrowest a person gets in a list. */
   --layout-aside-width: 340px;
   --layout-person-min: 220px;
+  /*
+    The registration panel's status band: room for its title, its status and a
+    note of two lines, so registering or withdrawing, which adds or drops a
+    short note, does not change its height. A longer note makes it taller.
+  */
+  --registration-status-min-height: 6.75rem;
   /* The navigation rail on wide screens, and the bar that replaces it on narrow ones. */
   --rail-width: 80px;
   --shell-bar-height: 56px;

@@ -1,35 +1,96 @@
+/*
+  Set apart from the page's section cards, which only inform: a deeper shadow
+  (the card's own `md` elevation) and a visible edge in both themes. The edge is
+  the card's, given a stronger colour. The band's corners follow the card's.
+*/
 .panel {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-5);
+  --color-card-edge: var(--color-field-border);
+  overflow: hidden;
 }
 
-/* The title and the viewer's own badge, which wraps under it when narrow. */
-.head {
+/* ---- status ------------------------------------------------------------- */
+
+.status {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-3);
+  min-height: var(--registration-status-min-height);
+  padding: var(--space-3) var(--space-6);
+  background: var(--status-bg);
+  color: var(--status-fg);
+}
+
+.open {
+  --status-bg: var(--tone-active-bg);
+  --status-fg: var(--tone-active-fg);
+}
+
+.going {
+  --status-bg: var(--tone-approved-bg);
+  --status-fg: var(--tone-approved-fg);
+}
+
+.pending {
+  --status-bg: var(--tone-review-bg);
+  --status-fg: var(--tone-review-fg);
+}
+
+.closed {
+  --status-bg: var(--tone-neutral-bg);
+  --status-fg: var(--tone-neutral-fg);
+}
+
+.statusIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--control-height-lg);
+  height: var(--control-height-lg);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+}
+
+.statusText {
+  min-width: 0;
+}
+
+.title,
+.headline {
+  display: block;
 }
 
 .title {
+  font-size: var(--text-caption);
+  font-weight: var(--weight-normal);
+  line-height: var(--leading-normal);
+  letter-spacing: normal;
+}
+
+.headline {
   font-size: var(--text-section-title);
   font-weight: var(--weight-bold);
   line-height: var(--leading-tight);
 }
 
-/* A started event's headcount, in place of the meter. Same weight as the
+.note {
+  margin-top: var(--space-1);
+  font-size: var(--text-label);
+  line-height: var(--leading-snug);
+}
+
+/* ---- headcount and action ----------------------------------------------- */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-5) var(--space-6) var(--space-card-padding);
+}
+
+/* A closed event's headcount, in place of the meter. Same weight as the
    meter's own count, so the panel keeps its rhythm. */
 .count {
   font-size: var(--text-body);
   font-weight: var(--weight-medium);
   color: var(--color-text);
-}
-
-.note {
-  font-size: var(--text-label);
-  color: var(--color-text-muted);
-  line-height: var(--leading-normal);
 }

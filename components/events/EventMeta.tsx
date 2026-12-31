@@ -27,6 +27,7 @@ import {
   goingCountLabel,
   locationLabel,
   placesLeftLabel,
+  viewerFacingStatus,
 } from "@/lib/labels";
 import type {
   EventAccess,
@@ -181,14 +182,9 @@ export function RegistrationBadge({
 
 /**
  * Where the viewer stands with this event, on their own screens: the board
- * card, the detail header and the registration panel.
- *
- * `removed` and `rejected` are a host's past decision, not where the viewer
- * stands now, and next to a closed panel they read as its reason -- an event
- * that is full would look as though it refused them. So the viewer is not shown
- * them, in any event state; the panel's action and note say what they can do.
- * Presentation only: the status is stored and enforced as before, and host
- * views still show it through `RegistrationBadge`.
+ * card and the detail header. `viewerFacingStatus()` decides which statuses
+ * they are shown, here and in the registration panel; host views show every
+ * one, through `RegistrationBadge`.
  */
 export function ViewerRegistrationBadge({
   status,
@@ -197,8 +193,8 @@ export function ViewerRegistrationBadge({
   status: RegistrationStatus;
   size?: "sm" | "lg";
 }) {
-  if (status === "removed" || status === "rejected") return null;
-  return <RegistrationBadge status={status} size={size} />;
+  const shown = viewerFacingStatus(status);
+  return shown && <RegistrationBadge status={shown} size={size} />;
 }
 
 /**

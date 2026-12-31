@@ -99,6 +99,22 @@ export const REGISTRATION_TONES: Record<RegistrationStatus, BadgeTone> = {
   removed: "danger",
 };
 
+/**
+ * The viewer's own status as their own screens show it, or `null` for none.
+ *
+ * `removed` and `rejected` are a host's past decision, not where the viewer
+ * stands now, and next to a closed panel they read as its reason -- an event
+ * that is full would look as though it refused them. So the viewer is not shown
+ * them, in any event state; the panel's action and note say what they can do.
+ * Presentation only: the status is stored and enforced as before, and host
+ * views still show it.
+ */
+export function viewerFacingStatus(
+  status: RegistrationStatus | null,
+): RegistrationStatus | null {
+  return status === "removed" || status === "rejected" ? null : status;
+}
+
 /* -------------------------------------------------------------- categories */
 
 export const CATEGORY_LABELS: Record<EventCategory, string> = {
@@ -282,6 +298,9 @@ export const DETAIL_LABELS = {
   attendees: "מי מגיע",
   /** The title of the registration panel. */
   registration: "הרשמה",
+  /** The panel's status when the viewer has none of their own to show. */
+  registrationOpen: "ההרשמה פתוחה",
+  registrationClosed: "ההרשמה סגורה",
   /** The same panel's title for a host, who has nothing to register. */
   participation: "משתתפים",
   edit: "עריכה",
@@ -388,6 +407,21 @@ export function registrationCtaCopy(
             : undefined) ?? CLOSED_NOTES[availability.reason],
       };
   }
+}
+
+/**
+ * The registration panel's status line: where the viewer stands, or, when they
+ * have no status of their own to show, whether registration is open.
+ */
+export function registrationHeadline(
+  availability: RegistrationAvailability,
+  viewerStatus: RegistrationStatus | null,
+): string {
+  const status = viewerFacingStatus(viewerStatus);
+  if (status) return REGISTRATION_LABELS[status];
+  return availability.state === "closed"
+    ? DETAIL_LABELS.registrationClosed
+    : DETAIL_LABELS.registrationOpen;
 }
 
 /**

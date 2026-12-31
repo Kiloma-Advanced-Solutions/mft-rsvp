@@ -1453,6 +1453,19 @@ is presentation only and stays a Server Component, and the host-only section is
 gated on manageability and absent from the markup for everyone else — hiding it
 in CSS would still ship it.
 
+**The panel is led by its status.** A band across its top, tinted by where the
+viewer stands, says it in words with the note under it; the attendance and the
+action follow. The words are `registrationHeadline()` in
+[lib/labels.ts](../lib/labels.ts): the viewer's own status, or "ההרשמה פתוחה" /
+"ההרשמה סגורה" from the availability when they have none to show. The tint and
+the icon come from the availability alone, so a closed panel is always neutral.
+The band has a minimum height, `--registration-status-min-height`, that holds a
+note of two lines: registering and withdrawing therefore change neither the
+panel's height nor the button's place. It is a minimum, so a longer note makes
+the band taller and is never cut. The panel is an ordinary `Card` with the `md`
+elevation, and gives the card's own edge a stronger colour through
+`--color-card-edge`.
+
 **"מתקיים כעת".** The "מתי ואיפה" card has a short line that says how far off
 the event is. While a published event is ongoing it says "מתקיים כעת" instead,
 for events of one day or several. `eventTimingLabel()` in
@@ -1482,10 +1495,10 @@ registration order.
 `isHost()`, not whichever closure `getRegistrationAvailability()` happened to
 report — the registration panel becomes a participation panel titled
 "משתתפים": the attendance (the meter, or a headcount once the event is past or
-cancelled), no status badge, no action, and no note — except on a draft,
+cancelled), no status, no action, and no note — except on a draft,
 cancelled or past event, which keeps a short line saying so, worded without
 registration (`hostParticipationNote()` in [lib/labels.ts](../lib/labels.ts)).
-Everyone else keeps the registration panel unchanged.
+Everyone else gets the registration panel.
 
 **Layout (M11 PR 3).** Breadcrumbs — the board, then the event, then "edit" in
 edit mode — replace the back link. The title and summary are centred on the
@@ -1504,9 +1517,10 @@ viewer's own registration badge — editing the event is not about where the
 viewer stands — and has no description and no host actions. The form takes
 the place of both columns; see "Managing events" below.
 
-**The viewer's own status.** The badge saying where the viewer stands — on
-their board card, in the detail header and in the registration panel — is
-`ViewerRegistrationBadge`, which shows nothing for `removed` and `rejected`
+**The viewer's own status.** Where the viewer stands is a badge on their board
+card and in the detail header, `ViewerRegistrationBadge`, and the headline of the
+registration panel. Both ask `viewerFacingStatus()` in
+[lib/labels.ts](../lib/labels.ts), which leaves out `removed` and `rejected`
 in any event state. Those are a host's past decision, and next to a closed
 panel they would read as its reason; the panel's action and note say what the
 viewer can do. Presentation only: the stored status, availability and every
@@ -2310,7 +2324,7 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | UI kit barrel | [components/ui/index.ts](../components/ui/index.ts) |
 | Sliding a height when content swaps (the event form, the ticked people) | [components/ui/useHeightTransition.ts](../components/ui/useHeightTransition.ts) |
 | A choice in a form — segments, chips, a labelled group | [components/ui/SegmentedControl.tsx](../components/ui/SegmentedControl.tsx) · [components/ui/Chip.tsx](../components/ui/Chip.tsx) · `Field` with `group` in [components/ui/Field.tsx](../components/ui/Field.tsx) |
-| The viewer's own registration badge, and which statuses it leaves out | `ViewerRegistrationBadge` in [components/events/EventMeta.tsx](../components/events/EventMeta.tsx) |
+| The viewer's own registration badge, and which statuses it leaves out | `viewerFacingStatus()` in [lib/labels.ts](../lib/labels.ts); the badge is `ViewerRegistrationBadge` in [components/events/EventMeta.tsx](../components/events/EventMeta.tsx) |
 | The approval queue, and its decision buttons | [components/events/ApprovalQueue.tsx](../components/events/ApprovalQueue.tsx) · [components/events/RequestDecisionActions.tsx](../components/events/RequestDecisionActions.tsx) |
 | "Who is going", its host version, and the remove and restore buttons | [components/events/AttendeeList.tsx](../components/events/AttendeeList.tsx) · [components/events/AttendeeActions.tsx](../components/events/AttendeeActions.tsx) |
 | The host's invitation list, its picker and revoke buttons | [components/events/InvitationList.tsx](../components/events/InvitationList.tsx) · [components/events/InvitationActions.tsx](../components/events/InvitationActions.tsx) |
