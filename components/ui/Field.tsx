@@ -29,6 +29,10 @@ import styles from "./Field.module.css";
  * would have no name of its own. The hint and the error are then outside any
  * label, so give the field a `messageId` and point the choices'
  * `aria-describedby` at it.
+ *
+ * A value made of several controls -- a date and its time -- cannot sit in a
+ * `<label>` either. `group="fields"` is the same fieldset without the radios'
+ * role: the legend names the group, and the controls carry `aria-invalid`.
  */
 type FieldProps = {
   label: ReactNode;
@@ -38,8 +42,11 @@ type FieldProps = {
   required?: boolean;
   /** Renders an "Optional" marker instead of the required asterisk. */
   optional?: boolean;
-  /** A set of radios rather than one control: a fieldset with a legend. */
-  group?: boolean;
+  /**
+   * More than one control: a fieldset with a legend. `true` for a set of
+   * radios, `"fields"` for controls that make up one value.
+   */
+  group?: boolean | "fields";
   /** The id of whichever of the hint and the error is showing. */
   messageId?: string;
   className?: string;
@@ -62,8 +69,8 @@ export function Field({
   return (
     <Root
       className={cx(styles.field, group && styles.group, className)}
-      role={group ? "radiogroup" : undefined}
-      aria-invalid={group && error ? true : undefined}
+      role={group === true ? "radiogroup" : undefined}
+      aria-invalid={group === true && error ? true : undefined}
     >
       <LabelRow className={styles.labelRow}>
         <span className={styles.label}>

@@ -1,0 +1,255 @@
+/*
+  The day, which takes the room there is, and the time beside it. Both popups
+  are placed against this box, so each lines up with its own control.
+*/
+.root {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--time-field-width);
+  gap: var(--space-2);
+}
+
+/* ---- the two controls ---------------------------------------------------- */
+
+/* The kit's text control, worn by a button. */
+.dayButton {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  text-align: start;
+  container-type: inline-size;
+}
+
+.dayText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Where both do not fit, the day's name goes, never the end of the date. */
+@container (max-width: 160px) {
+  .dayName {
+    display: none;
+  }
+}
+
+.placeholder {
+  color: var(--color-text-subtle);
+}
+
+.icon {
+  color: var(--color-text-muted);
+}
+
+/* Doubled, here and below, to outrank the control's own rules in Field. */
+.root .invalid {
+  border-color: var(--color-danger-border);
+}
+
+/* The control keeps its focus look while the calendar has the focus. */
+.root .active {
+  border-color: var(--color-focus);
+  box-shadow: 0 0 0 3px var(--color-focus-ring);
+}
+
+.time {
+  position: relative;
+}
+
+/* Digits read left to right, and sit where the Hebrew line starts. */
+.time .timeInput {
+  direction: ltr;
+  text-align: end;
+  padding-inline-start: calc(var(--space-3) + var(--icon-size-md));
+  font-variant-numeric: tabular-nums;
+}
+
+.time .icon {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: var(--space-3);
+  margin-block: auto;
+  pointer-events: none;
+}
+
+/* ---- popups -------------------------------------------------------------- */
+
+/* The surface of the kit's menu. */
+.popup {
+  position: absolute;
+  top: calc(var(--control-height-lg) + var(--space-2));
+  z-index: 30;
+  background: var(--color-surface);
+  border-radius: var(--radius-card);
+  box-shadow:
+    var(--shadow-raised),
+    inset 0 0 0 1px var(--color-card-edge);
+  scroll-margin: var(--space-4);
+}
+
+.calendar {
+  inset-inline-start: 0;
+  width: var(--calendar-width);
+  padding: var(--space-4);
+}
+
+.calendarHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-2);
+}
+
+.month {
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+}
+
+.monthButtons {
+  display: flex;
+}
+
+.monthButton {
+  display: grid;
+  place-items: center;
+  width: var(--control-height-chip);
+  height: var(--control-height-chip);
+  border-radius: var(--radius-full);
+  color: var(--color-text-muted);
+}
+
+.monthButton:hover {
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+
+.monthButton:focus-visible {
+  border-radius: var(--radius-full);
+}
+
+/* ---- the month ----------------------------------------------------------- */
+
+.weeks {
+  display: grid;
+  row-gap: calc(var(--space-1) / 2);
+}
+
+/* Seven equal columns. The first is Sunday, on the right in Hebrew. */
+.week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  justify-items: center;
+}
+
+.weekday {
+  display: grid;
+  place-items: center;
+  height: var(--control-height-pill);
+  font-size: var(--text-caption);
+  color: var(--color-text-muted);
+}
+
+.day {
+  width: var(--control-height-md);
+  height: var(--control-height-md);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.day:focus-visible {
+  border-radius: var(--radius-pill);
+}
+
+.day:hover {
+  background: var(--color-primary-soft);
+}
+
+/* Today is outlined and the chosen day filled, so one day can be both. */
+.today {
+  font-weight: var(--weight-bold);
+  color: var(--color-primary-text);
+  box-shadow: inset 0 0 0 1.5px var(--color-focus);
+}
+
+.selected,
+.selected:hover {
+  background: var(--color-primary);
+  color: var(--color-primary-contrast);
+  font-weight: var(--weight-medium);
+}
+
+.day[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+.day[aria-disabled="true"]:not(.selected) {
+  background: none;
+  color: var(--color-text-disabled);
+}
+
+/* ---- the quarter hours --------------------------------------------------- */
+
+.times {
+  inset-inline-end: 0;
+  width: var(--time-field-width);
+  max-height: var(--time-list-max-height);
+  padding: var(--space-2);
+  overflow-y: auto;
+}
+
+.option {
+  display: grid;
+  place-items: center;
+  height: var(--control-height-md);
+  border-radius: var(--radius-menu-item);
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.option:hover {
+  background: var(--color-bg);
+}
+
+.option[aria-selected="true"] {
+  background: var(--color-primary-soft);
+  color: var(--color-primary-text);
+  font-weight: var(--weight-medium);
+}
+
+.option[aria-disabled="true"] {
+  background: none;
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+
+/* Where the arrow keys are, marked as the kit's menu marks its focused item. */
+.optionActive {
+  background: var(--color-bg);
+  box-shadow: inset 0 0 0 2px var(--color-focus);
+}
+
+/* On a phone the calendar takes the field's width, with days to fit a finger. */
+@media (max-width: 760px) {
+  .calendar {
+    width: 100%;
+    padding: var(--space-3);
+  }
+
+  .monthButton {
+    width: var(--control-height-icon);
+    height: var(--control-height-icon);
+  }
+
+  .day {
+    width: 100%;
+    max-width: var(--control-height-lg);
+    height: var(--control-height-lg);
+  }
+
+  .option {
+    height: var(--control-height-lg);
+  }
+}

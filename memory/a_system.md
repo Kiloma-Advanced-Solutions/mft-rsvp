@@ -984,6 +984,8 @@ A set of radios is not one control, so it sits in a `Field` with `group`, a
 meets has both the name and the state; the segment track and the chip row
 inside it are only layout. Each radio points at the field's hint or error
 through `messageId`. The event form is the radio modes' only user.
+`group="fields"` is the same fieldset without the radios' role, for a value
+made of several controls: the date and time picker.
 
 **The sliding choice.** In both modes the segmented control's navy pill is
 [components/ui/SegmentIndicator.tsx](../components/ui/SegmentIndicator.tsx),
@@ -1747,8 +1749,8 @@ sends a date in the same minute, since the form cannot express seconds, so
 "unchanged" there is exact and nothing can move a locked date by seconds. The
 detail page asks `getScheduleLocks()` and passes the answer to the form,
 which disables each locked date with its reason as the hint. The form also refuses a
-changed start that is not in the future against the browser's clock, sets the
-start picker's minimum — now, in Jerusalem — when it is focused, and shows the server's field errors
+changed start that is not in the future against the browser's clock, offers in
+each picker only what these rules would accept, and shows the server's field errors
 — carried on `RequestError` — beside their fields.
 
 **What that does and does not protect.** The rule is judged against the stored
@@ -1761,7 +1763,7 @@ two hosts saving at once the last write wins, field by field as sent and
 filled in. This is the accepted behaviour of every edit, not special to dates.
 
 **Dates in the form are Jerusalem's, and an unchanged one is never sent.** A
-date and time without a zone — what a `datetime-local` input holds — means
+date and time without a zone — what a `datetime-local` value holds — means
 Jerusalem time in both directions, whatever zone the server and the browser are
 in: `toDateTimeLocalValue()` fills the inputs and `fromDateTimeLocalValue()`
 reads them, both in [lib/date.ts](../lib/date.ts). The form sends UTC, and
@@ -1771,6 +1773,35 @@ that instant. A bare date is midnight UTC, as JavaScript has it, and any other
 text JavaScript happens to parse is no part of the contract. A time the spring
 change skips moves forward an hour; one that happens twice in autumn is the
 earlier.
+
+**The picker holds the same value a native input did.** Each date is a
+`DateTimePicker` ([components/ui/DateTimePicker.tsx](../components/ui/DateTimePicker.tsx)):
+a button that opens a calendar, a text box for the time with quarter hours
+suggested, and a hidden input under the field's name with `YYYY-MM-DDTHH:mm`, or
+nothing while either half is missing or is not a time. It shows 31/12/2026 and
+submits none of that. The hidden value is the initial one character for character
+until something is chosen or typed, which `keepStoredDates()` depends on. Its
+calendar arithmetic is on day texts, in [lib/calendar.ts](../lib/calendar.ts).
+
+**The form owns both dates; the pickers do not know each other.** `EventForm`
+holds each date's day and typed time in one `dates` state, because the start
+decides which ends are on offer. A picker shows its `value` and reports back:
+`onChange` for a keystroke, `onSettle` for a finished change. What it may offer
+comes in as `after`, a moment a choice has to be later than, asked as a popup
+opens. The picker states no rule about events, and never changes a value because
+of `after`.
+
+[lib/eventDates.ts](../lib/eventDates.ts) answers both questions by calling the
+rules a save goes through -- `parseSchedule()`, `keepStoredDates()` and
+`checkEventSchedule()` -- with the browser's clock. `dateLimits()` gives the
+moments: later than now for a start; later than the start, and than now, for an
+end. The exception is a draft whose stored start has passed, which may keep a past
+end. A start with a day and no time yet counts from that day's first minute. `reviewDates()` gives at most one message to a date: a typed time that is not
+one replaces "choose when". `settleDateErrors()` puts them on screen when a date
+settles, never while a time is being typed: a new end judges the end, a new start
+both, and every other field's error stays. A date still being filled in is called
+missing only once a save has said so. `check:dates` holds what is offered to what a
+save accepts, every quarter hour around each limit and both clock changes.
 
 The inputs show whole minutes, so they cannot carry seconds or say which of the
 two repeated hours is meant. `keepStoredDates()` in
@@ -2324,6 +2355,8 @@ Why the protocol replaced the race M3 accepted: [dec_log.md](dec_log.md).
 | UI kit barrel | [components/ui/index.ts](../components/ui/index.ts) |
 | Sliding a height when content swaps (the event form, the ticked people) | [components/ui/useHeightTransition.ts](../components/ui/useHeightTransition.ts) |
 | A choice in a form — segments, chips, a labelled group | [components/ui/SegmentedControl.tsx](../components/ui/SegmentedControl.tsx) · [components/ui/Chip.tsx](../components/ui/Chip.tsx) · `Field` with `group` in [components/ui/Field.tsx](../components/ui/Field.tsx) |
+| What the form offers and says about its two dates while they are chosen | [lib/eventDates.ts](../lib/eventDates.ts) |
+| Picking a date and a time, and the calendar arithmetic under it | [components/ui/DateTimePicker.tsx](../components/ui/DateTimePicker.tsx) · [lib/calendar.ts](../lib/calendar.ts) |
 | The viewer's own registration badge, and which statuses it leaves out | `viewerFacingStatus()` in [lib/labels.ts](../lib/labels.ts); the badge is `ViewerRegistrationBadge` in [components/events/EventMeta.tsx](../components/events/EventMeta.tsx) |
 | The approval queue, and its decision buttons | [components/events/ApprovalQueue.tsx](../components/events/ApprovalQueue.tsx) · [components/events/RequestDecisionActions.tsx](../components/events/RequestDecisionActions.tsx) |
 | "Who is going", its host version, and the remove and restore buttons | [components/events/AttendeeList.tsx](../components/events/AttendeeList.tsx) · [components/events/AttendeeActions.tsx](../components/events/AttendeeActions.tsx) |

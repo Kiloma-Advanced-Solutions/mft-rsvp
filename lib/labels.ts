@@ -655,6 +655,8 @@ export const EVENT_FORM_ERRORS = {
   startsAtInvalid: "בחרו מתי האירוע מתחיל.",
   endsAtInvalid: "בחרו מתי האירוע מסתיים.",
   endsAtBeforeStart: "הסיום חייב להיות אחרי ההתחלה.",
+  /** Only the form says this: a request carries a whole date or none. */
+  timeInvalid: "הקלידו שעה בין 00:00 ל־23:59, למשל 14:30.",
   categoryInvalid: "בחרו קטגוריה.",
   accessInvalid: "בחרו איך נכנסים לאירוע.",
   capacityInvalid: "הקיבולת חייבת להיות מספר שלם של מקומות, או ללא הגבלה.",
@@ -1410,6 +1412,28 @@ export const SIGNED_IN_AS_LABEL = "מחובר/ת בתור";
 export function nowViewingAsLabel(name: string): string {
   return `צופים עכשיו בתור ${name}`;
 }
+
+/** The date and time picker. The words around it are the form's. */
+export const DATE_TIME_LABELS = {
+  date: "תאריך",
+  chooseDate: "בחירת תאריך",
+  time: "שעה",
+  timePlaceholder: "--:--",
+  previousYear: "שנה קודמת",
+  previousMonth: "חודש קודם",
+  nextMonth: "חודש הבא",
+  nextYear: "שנה הבאה",
+  /** From Sunday, which starts the week. */
+  weekdays: [
+    { short: "א׳", long: "יום ראשון" },
+    { short: "ב׳", long: "יום שני" },
+    { short: "ג׳", long: "יום שלישי" },
+    { short: "ד׳", long: "יום רביעי" },
+    { short: "ה׳", long: "יום חמישי" },
+    { short: "ו׳", long: "יום שישי" },
+    { short: "ש׳", long: "יום שבת" },
+  ],
+};
 
 /**
  * The words the UI kit says on its own behalf.

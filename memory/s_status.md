@@ -14,8 +14,8 @@ as **one consolidated PR** once all are implemented and reviewed.
 | --- | --- | --- |
 | S1 | The illustration behind every page | **approved**, committed locally as `cefdb2c` (2026-12-31), not pushed |
 | S1.1 | The board's header and filters centred, "Option C" | **approved**, committed locally as `ca1a4be` (2026-12-31), not pushed |
-| S2 | The registration panel, "Option A" | **approved** (2026-12-31), committed locally, not pushed |
-| S3 | A date and time picker of our own | design approved, **not implemented** |
+| S2 | The registration panel, "Option A" | **approved**, committed locally as `49253a3` (2026-12-31), not pushed |
+| S3 | A date and time picker of our own | **approved** (2026-12-31), with its date limits, shared date state and validation refinements; committed locally as `feat: add custom date and time picker`, not pushed |
 
 Desktop comes first: people use the application from desktop computers. Phone
 width must not regress, but gets no design work of its own.
@@ -66,12 +66,34 @@ width must not regress, but gets no design work of its own.
   - **Seen, not S2's:** after the window is resized, a draft's page can scroll 6px
     sideways between 761 and 1280 px. A hidden tooltip of the host's buttons is the
     likely cause; `ca1a4be` does the same.
-- **S3, as approved:** no new dependency; Hebrew, RTL, weeks from Sunday, month
-  and year navigation, keyboard use, and the locked and error states kept. The
-  date is picked in the calendar; the time is typed as HH:mm, any minute, with
-  quarter hours only suggested. **Dates show with slashes**, 31/12/2026, in the
-  picker alone. This is display only: values, parsing, payloads, time zone,
-  validation, locks and untouched stored timestamps stay exactly as they are.
+- **S3**: why and how in [dec_log.md](dec_log.md), 2026-12-31. The two native
+  date inputs of the event form became `DateTimePicker`, with no new dependency.
+  Values, parsing, payloads, time zone, validation, locks and untouched stored
+  timestamps are as they were; **31/12/2026 is display only**, in the picker alone.
+  - **Refined after the owner's review (2026-12-31):** the end calendar offered past
+    days, because the end had never had a minimum, before S3 either. Each picker
+    now offers only what a save would accept, the end following the chosen start;
+    a date gets one message rather than two; and a corrected date's message goes at
+    once. No selected value is changed or cleared.
+  - **Verified:** the full chain in [CLAUDE.md](../CLAUDE.md), with `check:dates`
+    extended to the calendar and typed times, and a production build under
+    `/MFT_EventsBoard`. In a browser, the application's own form and API routes
+    over an in-memory store, never a database, reading the requests sent: create,
+    and editing an upcoming, ongoing, ended, cancelled and draft event. A title-only
+    save, and one after browsing both calendars, sent no date and left stored
+    seconds and the second 01:30 of the autumn change exact; moving one date sent
+    only that one. After the refinement these were repeated, with a start moved past
+    its end and back, each message corrected in place, and unavailable days and times
+    refused to the mouse and the keyboard. Keyboard only, refused times, both themes, and twelve widths
+    from 320 to 1440 px, with no popup cut off and no sideways scrolling.
+  - **Not verified:** saving to SQL Server, the organization's browser, a real
+    phone, and a screen reader.
+- **How the owner reviews a slice by hand:** the application itself in `personas`
+  mode over an in-memory store, from a copy outside the repository, with the
+  database module replaced, no environment file and no network. It is temporary:
+  nothing in the repository depends on it, and it proves nothing about SQL Server.
+- **Next:** one review of the whole initiative, with verification against the DEV
+  database, then the owner's approval before the pull request.
 
 **Organizational compliance** (approved 2026-12-24) — **merged as PR #68
 (`0cc6400`, 2026-12-28)**, from

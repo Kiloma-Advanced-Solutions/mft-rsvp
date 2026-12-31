@@ -53,10 +53,13 @@ const SHAPES = {
     </>
   ),
   /*
-    Drawn pointing left, which is "forward" in the right-to-left interface: a
+    The first points left, which is "forward" in the right-to-left interface: a
     directional glyph is authored for the reading direction, not mirrored.
   */
   chevronLeft: <path d="M14.5 6l-6 6 6 6" />,
+  chevronRight: <path d="M9.5 6l6 6-6 6" />,
+  chevronsLeft: <path d="M11.5 6l-6 6 6 6M18.5 6l-6 6 6 6" />,
+  chevronsRight: <path d="M12.5 6l6 6-6 6M5.5 6l6 6-6 6" />,
   edit: (
     <>
       <path d="M4 20h4L18.5 9.5l-4-4L4 16v4z" />

@@ -45,7 +45,7 @@ Then open <http://localhost:3000>, which redirects to the board at `/events`.
 | `npm run check:redaction` | Self-check that connection-string secrets and the server host are masked (no database needed) |
 | `npm run check:auth` | Self-check sessions, the authentication modes, the IIS identity check, personas, page redirects and `fetchJson` (no database or server needed) |
 | `npm run check:env` | Self-check the environment-file layout, how the database scripts load it, the seed guards, and that Git ignores every real env file (no database needed) |
-| `npm run check:dates` | Self-check that the dates shown and the dates typed into the event form are Jerusalem's in any time zone, when an event is ongoing or over, which dates may still move, and that an edit keeps untouched dates (no database needed) |
+| `npm run check:dates` | Self-check that the dates shown and the dates typed into the event form are Jerusalem's in any time zone, the date picker's calendar and typed times, when an event is ongoing or over, which dates may still move, and that an edit keeps untouched dates (no database needed) |
 | `npm run check:soft-delete` | Self-check that deleting an event and revoking an invitation keep the row and hide it from every read, against an in-memory model of the database — not SQL Server |
 | `npm run check:http` | Self-check the API's routes and methods, the JSON content type every `POST` needs, and the delete, withdraw and revoke answers (no database or server needed) |
 | `npm run check:clipboard` | Self-check Copy Link and its plain-HTTP fallback, against a stand-in browser |

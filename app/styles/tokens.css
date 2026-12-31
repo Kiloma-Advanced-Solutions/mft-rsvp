@@ -347,6 +347,11 @@
   --rail-width: 80px;
   --shell-bar-height: 56px;
   --persona-menu-width: 290px;
+  /* The date and time picker: the time's own box, the month, and the list of
+     quarter hours, which shows seven at a time. */
+  --time-field-width: 112px;
+  --calendar-width: 316px;
+  --time-list-max-height: 252px;
   /*
     The space between the shell's main area and the content column, on wide
     screens and at phone width. Read by both page frames, and by the backdrop,

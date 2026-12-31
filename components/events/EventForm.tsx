@@ -9,6 +9,7 @@ import {
   Card,
   Checkbox,
   Chip,
+  DateTimePicker,
   Field,
   FieldRow,
   Icon,
@@ -21,7 +22,10 @@ import {
 } from "@/components/ui";
 import { RequestError, fetchJson } from "@/lib/api";
 import { cx } from "@/lib/cx";
-import { toDateTimeLocalValue } from "@/lib/date";
+import { toDateTimeEntry } from "@/lib/calendar";
+import type { DateTimeEntry } from "@/lib/calendar";
+import { dateLimits, reviewDates, settleDateErrors } from "@/lib/eventDates";
+import type { EventDates } from "@/lib/eventDates";
 import {
   UNLIMITED,
   keepStoredDates,
@@ -42,7 +46,6 @@ import {
   scheduleRefusalNote,
 } from "@/lib/labels";
 import { useAppRouter } from "@/lib/navigation";
-import { isStartInFuture } from "@/lib/permissions";
 import type {
   EventLocation,
   EventRecord,
@@ -66,9 +69,10 @@ import styles from "./EventForm.module.css";
  * the field that caused it. The refusal that matters happens on the server,
  * which validates again and does not trust this having passed.
  *
- * Values are uncontrolled and read from the DOM at submit. The three pieces of
- * state below are the ones that change what is on screen rather than merely
- * what will be sent.
+ * Values are uncontrolled and read from the DOM at submit. The state below is
+ * what changes something on screen rather than merely what will be sent: the
+ * two dates are here because the start decides which ends are on offer, and
+ * neither picker can see the other.
  */
 export function EventForm({
   mode,
@@ -82,7 +86,13 @@ export function EventForm({
    */
   mode:
     | { kind: "create" }
-    | { kind: "edit"; eventId: string; startsAt: string; endsAt: string };
+    | {
+        kind: "edit";
+        eventId: string;
+        status: EventRecord["status"];
+        startsAt: string;
+        endsAt: string;
+      };
   /** From `toFormValues()` when editing: the dates are Jerusalem's. */
   initialValues: EventFormValues;
   /**
@@ -97,8 +107,14 @@ export function EventForm({
     useHeightTransition(locationKind);
   const [category, setCategory] = useState(initialValues.category);
   const [access, setAccess] = useState(initialValues.access);
-  // The hint or error under each set of choices, which the choices point at.
+  const [dates, setDates] = useState<EventDates>(() => ({
+    startsAt: toDateTimeEntry(initialValues.startsAt),
+    endsAt: toDateTimeEntry(initialValues.endsAt),
+  }));
+  // The hint or error under each group of controls, which they point at.
   const messageIds = {
+    startsAt: useId(),
+    endsAt: useId(),
     locationKind: useId(),
     category: useId(),
     access: useId(),
@@ -118,6 +134,7 @@ export function EventForm({
   const toast = useToast();
 
   const creating = mode.kind === "create";
+  const stored = creating ? null : mode;
   const cancelHref = creating ? "/events" : `/events/${mode.eventId}`;
   // Busy until the request has answered *and* the navigation has landed, so the
   // button cannot be clicked twice for one save.
@@ -125,6 +142,18 @@ export function EventForm({
 
   const showsVenue = locationKind === "in_person" || locationKind === "hybrid";
   const showsLink = locationKind === "online" || locationKind === "hybrid";
+
+  /** A time still being typed: shown, and not judged yet. */
+  function changeDate(name: keyof EventDates, entry: DateTimeEntry) {
+    setDates({ ...dates, [name]: entry });
+  }
+
+  /** A date that was chosen, or typed and left: judged with the other one. */
+  function settleDate(name: keyof EventDates, entry: DateTimeEntry) {
+    const next = { ...dates, [name]: entry };
+    setDates(next);
+    setErrors(settleDateErrors(errors, name, next, stored, Date.now()));
+  }
 
   async function submit(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
@@ -142,20 +171,12 @@ export function EventForm({
         });
 
     const parsed = parseEventForm(values);
-    if (!parsed.ok) {
-      setErrors(parsed.errors);
-      setFormError(null);
-      return;
-    }
-
-    // The schedule rule's one check the browser can make on its own: a start
-    // that was changed has to be in the future. The server checks again against
-    // its own clock and the stored event, and its answer is the one that counts.
-    if (
-      !kept.includes("startsAt") &&
-      !isStartInFuture(parsed.value.startsAt, Date.now())
-    ) {
-      setErrors({ startsAt: scheduleRefusalNote("start_not_future") });
+    // The dates are judged by the schedule rules as well, on this browser's
+    // clock. The server checks again against its own clock and the stored
+    // event, and its answer is the one that counts.
+    const dateErrors = reviewDates(dates, stored, Date.now());
+    if (!parsed.ok || dateErrors.startsAt || dateErrors.endsAt) {
+      setErrors({ ...(parsed.ok ? {} : parsed.errors), ...dateErrors });
       setFormError(null);
       return;
     }
@@ -269,22 +290,22 @@ export function EventForm({
             required
             hint={lockNote(scheduleLocks.startsAt)}
             error={errors.startsAt}
+            group="fields"
+            messageId={messageIds.startsAt}
           >
-            <Input
-              type="datetime-local"
+            <DateTimePicker
               name="startsAt"
-              defaultValue={initialValues.startsAt}
+              value={dates.startsAt}
+              onChange={(entry) => changeDate("startsAt", entry)}
+              onSettle={(entry) => settleDate("startsAt", entry)}
+              after={() => dateLimits(dates, stored, Date.now()).startsAt}
               disabled={scheduleLocks.startsAt !== undefined}
-              aria-invalid={invalid(errors.startsAt)}
-              // The earliest start the picker offers: now, in Jerusalem, from
-              // the browser's clock at the moment it is used. Set on focus
-              // rather than rendered, so the server's markup never carries a
-              // time the client disagrees with.
-              onFocus={(focused) => {
-                focused.currentTarget.min = toDateTimeLocalValue(
-                  new Date().toISOString(),
-                );
-              }}
+              invalid={Boolean(errors.startsAt)}
+              describedBy={
+                errors.startsAt || scheduleLocks.startsAt
+                  ? messageIds.startsAt
+                  : undefined
+              }
             />
           </Field>
           <Field
@@ -292,13 +313,22 @@ export function EventForm({
             required
             hint={lockNote(scheduleLocks.endsAt)}
             error={errors.endsAt}
+            group="fields"
+            messageId={messageIds.endsAt}
           >
-            <Input
-              type="datetime-local"
+            <DateTimePicker
               name="endsAt"
-              defaultValue={initialValues.endsAt}
+              value={dates.endsAt}
+              onChange={(entry) => changeDate("endsAt", entry)}
+              onSettle={(entry) => settleDate("endsAt", entry)}
+              after={() => dateLimits(dates, stored, Date.now()).endsAt}
               disabled={scheduleLocks.endsAt !== undefined}
-              aria-invalid={invalid(errors.endsAt)}
+              invalid={Boolean(errors.endsAt)}
+              describedBy={
+                errors.endsAt || scheduleLocks.endsAt
+                  ? messageIds.endsAt
+                  : undefined
+              }
             />
           </Field>
         </FieldRow>
@@ -572,7 +602,7 @@ function Section({
   );
 }
 
-/** Why a date input is disabled, or nothing when it is not. */
+/** Why a date is disabled, or nothing when it is not. */
 function lockNote(reason: ScheduleLockReason | undefined): ReactNode {
   if (reason === undefined) return undefined;
   return (

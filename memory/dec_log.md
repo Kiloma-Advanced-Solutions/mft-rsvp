@@ -6151,3 +6151,62 @@ title and the status are one heading, so a list of headings still says what
 
 Consequences: the band's minimum is written for two lines at the current type
 sizes; a larger type size, or a longer note for going or pending, needs it raised.
+
+---
+
+## 2026-12-31 — The event form has its own date and time picker
+
+Context: the form used `<input type="datetime-local">`, whose calendar, language,
+date order and 12- or 24-hour clock are the browser's. The owner approved a
+picker of our own from an interactive mockup outside the repository, with dates
+written 31/12/2026, and required that no stored date change by itself.
+
+Decision: `DateTimePicker` in `components/ui/`. It keeps the native input's
+contract with the form: a hidden input submits the same
+`YYYY-MM-DDTHH:mm`, read from the form's DOM at submit. Parsing, `keepStoredDates()`, the locks, the payload and the API are untouched.
+Calendar arithmetic is in `lib/calendar.ts`, apart from `lib/date.ts`: a day there
+is a text, never an instant, so it has no time zone to get wrong.
+`Field` gains `group="fields"`, for a value made of several controls.
+
+Rationale: a date library would be a dependency for about a hundred lines. State
+lifted into the form would have rewritten the code that protects stored
+timestamps; the entry below lifts only the two entries, not the values submitted.
+The time is a text box because any minute is allowed; the list only
+suggests. What is typed is tidied ("930" to 09:30) but never corrected or rounded:
+text that is not a time submits as empty, which the existing validation refuses.
+
+Consequences: the start's minimum is now a day, where the native one was a
+minute, so an hour already past today is refused on submit rather than greyed out.
+Left is the next day, as drawn right to left. In a narrow field the weekday's name
+is hidden so that the date is always whole.
+
+---
+
+## 2026-12-31 — The form owns its two dates, and offers only what a save accepts
+
+Context: reviewing S3, the owner could choose a past end. The end had never had a
+minimum, not even as a native input; only the start did. An invalid time also got
+two messages, the picker's and the form's, and a corrected date kept its message
+until the next save.
+
+Decision: the start and end entries are lifted from the pickers into `EventForm`,
+and the pickers become controlled. The end's limit is derived from the start on
+each render, so nothing has to be kept in step. `lib/eventDates.ts` derives limits
+and messages from the existing rules; `parseSchedule()` was cut out of
+`parseEventForm()`, unchanged, so the dates can be judged alone. The hidden inputs,
+`keepStoredDates()`, the locks, the payload and the server are untouched.
+
+Rationale: a copy of the start inside the end's picker, or an effect to
+synchronise them, would be a second source of truth. A picker told only "later
+than this moment" stays generic, and comparing instants rather than clock texts
+is right on the nights the clocks change. "Never before today" was not used for
+every end: a draft whose start has passed may have a past end, and that rule did
+not change. A start moved past its end leaves the end as it was, with a message,
+because the form cannot know which of the two is wrong. Messages change when a
+date settles, not on each keystroke, or "1" on the way to "14:43" would be an error.
+
+Consequences: the browser now runs the whole of `checkEventSchedule()`, so an end in
+the past on an ongoing event is refused beside the field without a request. It uses
+the browser's clock, as the start's check always did. The edit page passes the
+event's status for it. With a start at 23:59 the same day has no later minute, so
+the end's calendar begins on the next day.
