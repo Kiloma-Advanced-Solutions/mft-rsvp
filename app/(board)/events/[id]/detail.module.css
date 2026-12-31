@@ -1,6 +1,10 @@
 /* ---- cancelled notice --------------------------------------------------- */
 
-/* A tinted block in the cancelled tone, its dot level with the first line. */
+/*
+  A tinted block in the cancelled tone, its dot level with the first line. The
+  tint is translucent in dark, so the page's own colour is laid under it: it
+  looks the same, and the illustration behind the page does not show through.
+*/
 .cancelledNotice {
   display: flex;
   align-items: flex-start;
@@ -8,7 +12,9 @@
   margin-bottom: var(--space-card-gap);
   padding: var(--space-4) var(--space-5);
   border-radius: var(--radius-card);
-  background: var(--tone-blocked-bg);
+  background:
+    linear-gradient(var(--tone-blocked-bg), var(--tone-blocked-bg)),
+    var(--color-bg);
   color: var(--tone-blocked-fg);
 }
 

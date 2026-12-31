@@ -957,8 +957,8 @@ logic that lives in the route is turning that answer into a status code. See
   `ShareEventActions` (`ShareMenu` and its email dialog), and the
   `EventMeta` family (`DateBlock`, `AccessBadge`, `EventStatusBadge`,
   `RegistrationBadge`, `ViewerRegistrationBadge`, `EventMetaLine`,
-  `EventMetaDetails`, `CapacityMeter`), and `EventBackdrop`, the board's
-  decorative illustration.
+  `EventMetaDetails`, `CapacityMeter`), and `EventBackdrop`, the
+  application's decorative illustration, rendered by the two page frames.
 - `layout/` — the app frame: `AppShell` (the navigation rail, or the top bar on a
   narrow screen), `RailLink`, `PersonaSwitcher` (development only) and
   `CurrentUser` (its read-only replacement elsewhere, announced once at every
@@ -1411,16 +1411,21 @@ navigation commits — with the results, never ahead of them — and a click
 `QueuedNavigation` holds moves it only once replayed. The cards and the
 section's content are not animated.
 
-**The illustration.** Behind the board, and only the board, is a decorative
-drawing of an invitation and of planning an event:
+**The illustration.** Behind every page is a decorative drawing of an
+invitation and of planning an event:
 [components/events/EventBackdrop.tsx](../components/events/EventBackdrop.tsx),
 a Server Component of static inline SVG that reads no data, so it can reveal
-nothing. It covers the shell's `<main>`, which is positioned for it but is
-not a stacking context, at `z-index: -1`, and it lines its art up with the
+nothing. The two page frames, `AppShell` and `StandalonePage`, render it once
+each, and no page does. It covers the frame's `<main>`, which is positioned for
+it but is not a stacking context, at `z-index: -1`, and it lines its art up with the
 content column through the shell's `--shell-padding-*` tokens. It is hidden from
 assistive technology, ignores the pointer, and is hidden in forced colours and
 in print. At phone width it becomes one small mark in the corner above the
-page action.
+page action, and is left out on a page with breadcrumbs, which run through that
+corner: `PageHeader` marks its trail `data-breadcrumbs`, and the stylesheet
+looks for it. A translucent tint laid straight on the page needs the page's
+colour under it, as the cancelled notice and the form's error have, or the
+drawing shows through in dark.
 
 Why the board works this way: [dec_log.md](dec_log.md).
 

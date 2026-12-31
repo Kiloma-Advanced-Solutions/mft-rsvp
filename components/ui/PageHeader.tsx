@@ -88,7 +88,8 @@ export function PageHeader({
  * truncate, with the full label in `title` -- so in edit mode the event's
  * title shortens while "the board" and "edit" stay whole. With one or two
  * steps, the current page is the one that gives way. The separator is
- * decorative.
+ * decorative. `data-breadcrumbs` is how a stylesheet outside this component
+ * can tell that the page has a trail; `EventBackdrop` makes room for it.
  */
 function Breadcrumbs({ steps }: { steps: Breadcrumb[] }) {
   const last = steps.length - 1;
@@ -96,7 +97,11 @@ function Breadcrumbs({ steps }: { steps: Breadcrumb[] }) {
     last <= 1 ? index === last : index > 0 && index < last;
 
   return (
-    <nav aria-label={UI_LABELS.breadcrumbs} className={styles.breadcrumbs}>
+    <nav
+      aria-label={UI_LABELS.breadcrumbs}
+      className={styles.breadcrumbs}
+      data-breadcrumbs
+    >
       <ol className={styles.trail}>
         {steps.map((step, index) => (
           <li

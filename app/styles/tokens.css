@@ -343,7 +343,7 @@
   --persona-menu-width: 290px;
   /*
     The space between the shell's main area and the content column, on wide
-    screens and at phone width. Read by the shell, and by the board's backdrop,
+    screens and at phone width. Read by both page frames, and by the backdrop,
     which lines its art up with the column and crops it at the area's top edge.
   */
   --shell-padding-top: calc(var(--space-8) + var(--space-1));
@@ -353,7 +353,7 @@
 
   /* ---- Backdrop -------------------------------------------------------- */
   /*
-    The board's decorative illustration, `EventBackdrop`: an invitation still
+    The application's decorative illustration, `EventBackdrop`: an invitation still
     life low in the corner beside the page action, and a line drawing of the
     plan along the top. Its inks are translucent so it stays behind the
     interface in either theme; the invitation is held at half strength.

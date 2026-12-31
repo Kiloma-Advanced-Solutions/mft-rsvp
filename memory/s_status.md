@@ -5,7 +5,44 @@ progresses — it is current state, not a changelog.
 
 ## Active milestone
 
-**Organizational compliance** (approved 2026-12-24) — on
+**UI/UX refinements** (designs approved 2026-12-30) — on
+`yardenah/ui-ux-refinements`, created from `yardenah/events-board` at `0cc6400`
+(PR #68's merge, verified as the latest on the remote). Three slices, going out
+as **one consolidated PR** once all are implemented and reviewed.
+
+| Slice | What | State |
+| --- | --- | --- |
+| S1 | The illustration behind every page | implemented and verified locally, awaiting the owner's review |
+| S2 | The registration panel, "Option A" | design approved, **not implemented** |
+| S3 | A date and time picker of our own | design approved, **not implemented** |
+
+Desktop comes first: people use the application from desktop computers. Phone
+width must not regress, but gets no design work of its own.
+
+- **S1**, uncommitted: why and how in [dec_log.md](dec_log.md), 2026-12-30.
+  - **Verified:** the full chain in [CLAUDE.md](../CLAUDE.md); a production build
+    under `/MFT_EventsBoard` as well, whose `/server-error` and `/unauthorized`
+    were served without the prefix, as a front end that strips it would ask. In a
+    browser, the application's own pages over an in-memory copy of the fixtures,
+    never a database: board, details, draft, cancelled, create, edit, not-found
+    and the standalone pages, as an organizer and a member, at ten widths from
+    375 to 1920 px. Every page had one illustration and no sideways scrolling.
+    Both themes were looked at on representative pages.
+  - **Not verified:** the organization's browser, a real phone, forced colours
+    and print, and sign-in under the prefix.
+- **S2, as approved:** the status-led panel of the reviewed mockup, with its two
+  new phrases, "ההרשמה פתוחה" and "ההרשמה סגורה", and no other new copy. The
+  panel keeps its height between registering and withdrawing. The states and
+  permissions do not change.
+- **S3, as approved:** no new dependency; Hebrew, RTL, weeks from Sunday, month
+  and year navigation, keyboard use, and the locked and error states kept. The
+  date is picked in the calendar; the time is typed as HH:mm, any minute, with
+  quarter hours only suggested. **Dates show with slashes**, 31/12/2026, in the
+  picker alone. This is display only: values, parsing, payloads, time zone,
+  validation, locks and untouched stored timestamps stay exactly as they are.
+
+**Organizational compliance** (approved 2026-12-24) — **merged as PR #68
+(`0cc6400`, 2026-12-28)**, from
 `yardenah/organizational-compliance-fixes`, created from `b7e2318`. One body of
 work in six slices, going out as **one consolidated deployment**.
 
@@ -22,7 +59,7 @@ work in six slices, going out as **one consolidated deployment**.
 Why: [dec_log.md](dec_log.md), 2026-12-27 (nine entries) and 2026-12-28. How to deploy it:
 [docs/deployment.md](../docs/deployment.md) "The pending release".
 
-- **Nothing is committed, pushed or deployed.** Migration `0006` is applied to the
+- **Merged; no deployment is recorded here.** Migration `0006` is applied to the
   external DEV database only (2026-12-27).
 - **Verified, slice by slice, as each was finished:** the check chain of the time;
   deletion, revoking and inviting again against the real external DEV database;
@@ -42,8 +79,7 @@ Why: [dec_log.md](dec_log.md), 2026-12-27 (nine entries) and 2026-12-28. How to 
   still says withdrawing takes no lock, untrue since C5.
 - **Not verified:** anything in the organization (V37–V41 below, and V21 for a
   delivered email).
-- **Next, each on its own approval:** commit, push and a pull request; its
-  review and merge; then one deployment package.
+- **Next, on its own approval:** one deployment package.
 - **For that package:** what differs in the organization, and the files its last
   package did not carry over, are in the runbook, "Where the organization
   differs from this repository".
@@ -1134,8 +1170,10 @@ Verification requirements and their sources are in
 
 ---
 
-Last updated: 2026-12-28 — the organizational-compliance work reviewed as a
-whole, email recipients in BCC included (all approved, all uncommitted). Before that, 2026-12-23 — the public
+Last updated: 2026-12-30 — the UI/UX refinements: designs approved, S1
+implemented and uncommitted. Before that, 2026-12-28 — the
+organizational-compliance work, email recipients in BCC included, merged as
+PR #68 (`0cc6400`). Before that, 2026-12-23 — the public
 prefix, merged as PR #67 (`b7e2318`); 2026-12-17 — the space before the time in
 the share email's start and end rows, merged as PR #66 (`beed6a2`).
 Before that, multi-day event display

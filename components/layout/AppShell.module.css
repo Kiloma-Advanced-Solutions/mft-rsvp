@@ -77,7 +77,7 @@
 /* ---- main --------------------------------------------------------------- */
 
 /*
-  Positioned so a page's backdrop can cover exactly this area -- see
+  Positioned so the backdrop can cover exactly this area -- see
   `EventBackdrop`. Deliberately no z-index and no isolation: either would make
   this a stacking context, and a menu opened in the content could then no
   longer draw over the bar across the top at phone width. Nor a background,

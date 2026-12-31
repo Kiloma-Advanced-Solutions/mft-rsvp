@@ -1,7 +1,6 @@
 import { BoardFilters } from "@/components/events/BoardFilters";
 import { BoardGreeting } from "@/components/events/BoardGreeting";
 import { BoardSectionNav } from "@/components/events/BoardSectionNav";
-import { EventBackdrop } from "@/components/events/EventBackdrop";
 import { EventCard, EventGrid } from "@/components/events/EventCard";
 import {
   AppLink,
@@ -103,9 +102,6 @@ export default async function BoardPage({ searchParams }: PageProps<"/events">) 
 
   return (
     <div>
-      {/* Only the board carries the illustration, and it takes no data. */}
-      <EventBackdrop />
-
       <PageHeader
         // Above the title, which stays the page's heading. From the viewer
         // already resolved above: no lookup of its own.

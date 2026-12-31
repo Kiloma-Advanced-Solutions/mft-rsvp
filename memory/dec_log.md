@@ -6070,3 +6070,34 @@ it active the person chosen is in no field. `check:logging` holds the new
 fields. Verified against a local mock only, which accepts anything: that the
 organization's service delivers this application's emails this way is still to be
 seen, in deployment acceptance ([docs/deployment.md](../docs/deployment.md) E6).
+
+---
+
+## 2026-12-30 — The illustration is behind every page, drawn by the two page frames
+
+Context: the entry of 2026-11-08 kept the illustration on the board, because on
+other screens it met the host's header actions and, at phone width, the
+breadcrumbs. The owner then reviewed it on every page, in an interactive mockup
+outside the repository, and approved it for all of them, with desktop as the
+target that matters.
+
+Decision: `AppShell` and `StandalonePage` each render `EventBackdrop` once, and
+the board page no longer does. The drawing and its placement are unchanged. The
+host's buttons may cover part of it: they are opaque and stay readable. At phone
+width the small mark is hidden on a page with breadcrumbs, found by
+`.backdrop:has(~ * [data-breadcrumbs])`. The cancelled notice and the form's
+error, translucent in dark, have the page's colour laid under their tint.
+
+Rationale: in the frames, a new page gets the illustration without asking and
+cannot draw a second one. A layout does not know which page it holds, so the
+phone rule is CSS: a prop is not possible from there, and reading the path in the
+browser would add client code and a list of routes to keep. A browser without
+`:has()` only shows the mark behind the breadcrumbs. The solid layer is
+`--color-bg`, so both notices look as they did; an opaque tone token would have
+changed every badge that shares it.
+
+Consequences: supersedes the 2026-11-08 entry on where the illustration appears;
+the rest stands. `components/layout/` now imports from `components/events/`, for
+this one component, which reads no event. The form's error sits far below the
+drawing today, so its layer is a precaution. The placements still follow the
+board's header, so a change there needs every page looked at.

@@ -253,7 +253,7 @@ function eventCount(n: number): string {
 }
 
 /**
- * The words drawn into the board's decorative illustration, `EventBackdrop`.
+ * The words drawn into the application's decorative illustration, `EventBackdrop`.
  * It is hidden from assistive technology, but people still see them.
  *
  * `day` is a bare numeral on purpose: the drawing shows a date leaf, never a

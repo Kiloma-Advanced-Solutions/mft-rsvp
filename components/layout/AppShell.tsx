@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { EventBackdrop } from "@/components/events/EventBackdrop";
 import { AppLink, Icon } from "@/components/ui";
 import { tohenWhiteLogo } from "@/emails/images/tohenWhite";
 import { personasEnabled } from "@/lib/auth/mode";
@@ -38,6 +39,9 @@ import styles from "./AppShell.module.css";
  * `next/image`, which would bring client code and has nothing to optimise in
  * a fixed-size inline image. It comes last in the rail so the navigation and
  * the person's controls always come first.
+ *
+ * The illustration behind the content, `EventBackdrop`, is drawn here once
+ * for every page in the frame, so no page renders its own.
  */
 export async function AppShell({ children }: { children: ReactNode }) {
   const [currentUser, users] = await Promise.all([
@@ -84,6 +88,7 @@ export async function AppShell({ children }: { children: ReactNode }) {
       </header>
 
       <main className={styles.main}>
+        <EventBackdrop />
         <div className={styles.page}>{children}</div>
       </main>
     </div>
